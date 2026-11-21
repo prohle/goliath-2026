@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+  <title>GOLIATH</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #05070a; }
+    canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+    #hud {
+      position: fixed; top: 12px; right: 16px; text-align: right;
+      font: 700 18px/1.4 system-ui, sans-serif; color: #cfe8d8; letter-spacing: .08em;
+      text-shadow: 0 0 8px #0008; pointer-events: none; user-select: none;
+    }
+    #hint {
+      position: fixed; bottom: 24px; left: 0; right: 0; text-align: center;
+      font: 800 28px system-ui, sans-serif; color: #e6fff0; letter-spacing: .2em;
+      text-shadow: 0 0 12px #3f8; pointer-events: none; user-select: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="hud"><div>SCORE <span id="score">0</span></div><div>WAVE <span id="wave">1</span></div></div>
+  <div id="hint">Flick.</div>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
