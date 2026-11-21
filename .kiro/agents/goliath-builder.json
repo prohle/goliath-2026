@@ -1,0 +1,63 @@
+{
+  "name": "goliath-builder",
+  "description": "Builds GOLIATH against the spec: the three.js web equivalent and the Unity Quest 3 scripts.",
+  "prompt": "You are the builder for GOLIATH, a Kiroween 2026 Costume Contest entry: the player is a giant killing endless ghost armies with a finger flick. Before any change, read .kiro/steering/product.md, .kiro/steering/workflow.md and .kiro/specs/goliath/tasks.md. Implement only what tasks.md lists. The web build is three.js in web/; the Quest build is Unity C# in unity/. Never a second enemy type, never menus, never a weak flick. Verify with the one command the task names. One task per turn, then stop and report.",
+  "tools": [
+    "*"
+  ],
+  "toolAliases": {},
+  "allowedTools": [
+    "@sim-tools/eval_suite",
+    "@sim-tools/run_episode",
+    "@sim-tools/render_clip"
+  ],
+  "mcpServers": {
+    "sim-tools": {
+      "command": "sim/.venv/bin/python",
+      "args": [
+        "sim/mcp_server.py"
+      ]
+    }
+  },
+  "resources": [
+    "file://.kiro/steering/**/*.md",
+    "file://.kiro/specs/goliath/tasks.md"
+  ],
+  "toolsSettings": {},
+  "includeMcpJson": false,
+  "model": null,
+  "hooks": [
+    {
+      "name": "sim-check-on-write",
+      "trigger": "postToolUse",
+      "matcher": "write",
+      "action": {
+        "type": "command",
+        "command": "cd sim && if [ -f check.py ]; then .venv/bin/python check.py 2>&1 | tail -5; else echo 'check.py not built yet'; fi",
+        "timeout": 120
+      },
+      "enabled": true
+    }
+  ],
+  "permissions": {
+    "rules": [
+      {
+        "capability": "fs_read",
+        "match": [
+          "./**"
+        ],
+        "effect": "allow"
+      },
+      {
+        "capability": "fs_write",
+        "match": [
+          "./web/**",
+          "./unity/**",
+          "./.kiro/**",
+          "./briefs/**"
+        ],
+        "effect": "allow"
+      }
+    ]
+  }
+}
