@@ -13,7 +13,8 @@ Ordered. Each task leaves the repo runnable. One task per turn. The 3-day gate i
       a kill reads as physical at 60 fps; the gate is judged by the PM from a screen recording.
 - [ ] **GATE, day 3: flick-kill feels good. If not, stop the project.**
 
-## Phase 2 — the horde (24–27 Nov)
+## Phase 2 — the horde (WEB QUEUE DEAD - founder's order 2026-11-22: no further web work, no credits on web.
+Tasks 2.7-2.15 will not run; the web build stays as the playable URL at its current state.)
 
 - [ ] 2.1 Waves: spawn at the screen edge, march at the player, per-ghost drift, wave scaling per the
       design constants. 100 ghosts at 60 fps.
@@ -40,9 +41,15 @@ Ordered. Each task leaves the repo runnable. One task per turn. The 3-day gate i
 - [ ] 2.11 The art pass: Blender-scripted (headless, Python) bodies for the 8 silhouettes with
       emissive materials, exported as glTF, loaded by both the web build and Unity. No hand modelling.
 
+- [ ] 3.5 The horror pass on-device: the crawler (9th body), blood/ectoplasm drips, and the skull's
+      collectible bone scatter - built in Blender and Unity, never web.
+
 ## Phase 3 — the Quest build (PRIORITY per founder 2026-11-22: the Quest play comes first;
 the web queue 2.7-2.11 is on hold until the founder is satisfied with the on-device game)
 
+- [ ] 3.0 The Blender art pass: model the 8 body silhouettes procedurally with craft, export the
+      registry's 100 variants as a contact sheet PNG (the founder reviews it) and the 8 bodies as
+      glTF for Unity. data/registry.json becomes the shared frozen data.
 - [ ] 3.1 `unity/` project scaffold: Unity 6, URP, Meta XR SDK, passthrough scene, hand tracking
       registered. Acceptance: the entrant opens the editor and sees passthrough with tracked hands.
 - [ ] 3.2 The flick from the real finger: index-finger flick classification, same constants as web.
