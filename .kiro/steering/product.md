@@ -19,8 +19,11 @@ by flicking your finger. Two artifacts:
 ## What it must never do
 
 - **Never ship a dead end.** The web build must be playable in one click, no install, no tutorial.
-- **Every enemy is one ability, one look, one funny death.** The roster is fixed at five; a sixth is
-  a spec error. Projectiles (arrows, fireballs) are flickable - the same verb kills and deflects.
+- **Every enemy is one ability, one look, one funny death, drawn from a fixed parameter space.** The
+  roster is a seeded registry of 100 variants (haiku-generated, reproducible); abilities come from a
+  fixed pool of eight; HP runs 1-5. A 101st bespoke enemy is a spec error. Projectiles are flickable.
+- **Two verbs only:** the flick (1 damage, skill) and the fist smash (instant kill in a radius,
+  3 s cooldown, panic). No third verb ever.
 - **Never build menus, levels or story.** One start button, endless waves, one score.
 - **Never let the flick feel weak.** A kill squashes, shakes, thuds, and scores within 50 ms of the
   flick ending. If juice is missing, the game is not done.
