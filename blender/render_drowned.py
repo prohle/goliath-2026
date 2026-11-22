@@ -9,6 +9,7 @@ import sys
 import time
 import traceback
 
+import bmesh
 import bpy
 from mathutils import Vector
 
@@ -87,7 +88,8 @@ def setup_render(scene, res, samples):
     scene.render.resolution_x, scene.render.resolution_y = res
     scene.render.resolution_percentage = 100
     for attr, val in (('taa_render_samples', samples), ('use_raytracing', False), ('use_shadows', True),
-                      ('shadow_ray_count', 2), ('use_gtao', True)):
+                      ('shadow_ray_count', 2), ('use_gtao', True), ('volumetric_end', 30.0),
+                      ('volumetric_tile_size', '4'), ('use_volumetric_shadows', True), ('shadow_pool_size', '1024')):
         try:
             setattr(scene.eevee, attr, val)
         except (AttributeError, TypeError):
@@ -101,33 +103,67 @@ def setup_render(scene, res, samples):
 
 
 def stage(scene, width):
-    """Dark wet floor and backdrop with caustics, a cool overhead 'water surface' light, a warm key,
-    and teal rims from behind. Lights are kept out of glossy reflections."""
-    world = bpy.data.worlds.new('Deep')
+    """Dead things at night: a near-black wet floor and backdrop in thin cold fog, one hard
+    moonlight key from above and to the side, a weak cold fill, and strong rims from behind.
+    Only the key and rims make specular, so wet skin shines only where light hits."""
+    world = bpy.data.worlds.new('Night')
     scene.world = world
-    world.color = (0.001, 0.0025, 0.003)
-    if world.node_tree:
-        bg = next((n for n in world.node_tree.nodes if n.type == 'BACKGROUND'), None)
-        if bg:
-            bg.inputs['Color'].default_value = (0.001, 0.0025, 0.003, 1)
+    sky = (0.00015, 0.0002, 0.0003)
+    world.color = sky
+    try:
+        world.use_nodes = True
+    except (AttributeError, TypeError):
+        pass
+    nt = world.node_tree
+    bg = next((n for n in nt.nodes if n.type == 'BACKGROUND'), None)
+    if bg:
+        bg.inputs['Color'].default_value = (*sky, 1)
+    out = next((n for n in nt.nodes if n.type == 'OUTPUT_WORLD'), None)
     W = width * 2 + 8
+    # thin cold ground fog, only behind the row (a world fog lit by the moon washes the frame out)
+    fog_me = bpy.data.meshes.new('Fog')
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    bm.to_mesh(fog_me)
+    bm.free()
+    fog_mat = bpy.data.materials.new('Fog')
+    fog_mat.use_nodes = True
+    fnt = fog_mat.node_tree
+    fnt.nodes.clear()
+    vol = fnt.nodes.new('ShaderNodeVolumePrincipled')
+    vol.inputs['Color'].default_value = (0.55, 0.65, 0.75, 1)
+    vol.inputs['Density'].default_value = 0.05
+    vol.inputs['Anisotropy'].default_value = 0.4
+    fout = fnt.nodes.new('ShaderNodeOutputMaterial')
+    fnt.links.new(vol.outputs['Volume'], fout.inputs['Volume'])
+    fog_me.materials.append(fog_mat)
+    fog = bpy.data.objects.new('Fog', fog_me)
+    fog.location = (0, 1.5, 0.35)
+    fog.scale = (W, 2.0, 0.7)
+    scene.collection.objects.link(fog)
     floor = bpy.data.meshes.new('Floor')
     floor.from_pydata([(-W, -8, 0), (W, -8, 0), (W, 2.6, 0), (-W, 2.6, 0)], [], [(0, 1, 2, 3)])
-    floor.materials.append(caustic_material('FloorCaustic', (0.010, 0.013, 0.015), (0.3, 0.85, 0.8), 0.45, 2.2, 0.5))
+    floor.materials.append(caustic_material('FloorCaustic', (0.004, 0.005, 0.006), (0.3, 0.85, 0.8), 0.08, 2.2, 0.35))
     scene.collection.objects.link(bpy.data.objects.new('Floor', floor))
     wall = bpy.data.meshes.new('Backdrop')
     wall.from_pydata([(-W, 2.6, 0), (W, 2.6, 0), (W, 2.6, 9), (-W, 2.6, 9)], [], [(0, 1, 2, 3)])
-    wall.materials.append(caustic_material('WallCaustic', (0.004, 0.006, 0.008), (0.2, 0.6, 0.7), 0.12, 1.2, 0.9))
+    wall.materials.append(caustic_material('WallCaustic', (0.0015, 0.002, 0.0025), (0.2, 0.6, 0.7), 0.015, 1.2, 0.9))
     scene.collection.objects.link(bpy.data.objects.new('Backdrop', wall))
-    rig = [area(scene, 'Key', (-width * 0.3, -5.5, 4.2), (0, 0, 0.7), 3.0, 1700, (1.0, 0.92, 0.82)),
-           area(scene, 'Fill', (width * 0.4, -4.5, 1.4), (0, 0, 0.6), 4.0, 500, (0.7, 0.85, 1.0)),
-           area(scene, 'Surface', (0, -0.4, 4.5), (0, -0.2, 0), width, 1500, (0.5, 0.95, 0.9))]
-    for k, xr in enumerate((-0.38, 0.0, 0.38)):
-        rig.append(area(scene, f'Rim{k}', (xr * width, 2.0, 2.6), (xr * width, 0, 0.9), 1.6, 650, (0.4, 0.9, 1.0)))
-    for ob in rig:
-        for attr in ('visible_glossy', 'visible_camera'):
+
+    sun_d = bpy.data.lights.new('Moon', 'SUN')
+    sun_d.energy = 2.2
+    sun_d.color = (0.72, 0.82, 1.0)
+    sun_d.angle = math.radians(0.6)  # hard-edged shadows
+    moon = bpy.data.objects.new('Moon', sun_d)
+    moon.rotation_euler = (Vector((0, 0, 0)) - Vector((-0.55, -0.45, 1.0))).to_track_quat('-Z', 'Y').to_euler()
+    scene.collection.objects.link(moon)
+    fill = area(scene, 'Fill', (width * 0.45, -4.5, 1.2), (0, 0, 0.6), 4.0, 60, (0.45, 0.6, 0.85))
+    rims = [area(scene, f'Rim{k}', (xr * width, 1.6, 2.4), (xr * width, 0, 1.0), 0.9, 1400, (0.55, 0.8, 1.0))
+            for k, xr in enumerate((-0.4, -0.13, 0.13, 0.4))]
+    for ob, glossy in [(fill, False)] + [(r, True) for r in rims]:
+        for attr, val in (('visible_glossy', glossy), ('visible_camera', False)):
             try:
-                setattr(ob, attr, False)
+                setattr(ob, attr, val)
             except AttributeError:
                 pass
 

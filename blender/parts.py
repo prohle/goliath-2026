@@ -1312,8 +1312,8 @@ def net_wrap(c, cell=0.075, depth=0.012, colour='accent'):
             while z <= z1 + 1e-6:
                 d = i * dd + sign * s * (z - z0)
                 pts.append(c.outer(z, d, sunk)[0])
-                z += 0.012
-            c.add(tube(pts, [cr] * len(pts), sides=6), m, 'net')
+                z += 0.024
+            c.add(tube(pts, [cr] * len(pts), sides=4), m, 'net')
     nodes, cells = [], []
     vmax = int((z1 - z0) * s / dd)
     for i in range(lines):
@@ -1333,8 +1333,8 @@ def net_wrap(c, cell=0.075, depth=0.012, colour='accent'):
         if limb not in c.limbs:
             continue
         for k in range(5):
-            pts = [c.on_limb(limb, 0.05 + 0.85 * u, TAU * 1.5 * u + k * TAU / 5, off=-0.0015)[0] for u in [j / 20 for j in range(21)]]
-            c.add(tube(pts, [cr * 0.9] * len(pts), sides=5), m, 'net')
+            pts = [c.on_limb(limb, 0.05 + 0.85 * u, TAU * 1.5 * u + k * TAU / 5, off=-0.0015)[0] for u in [j / 12 for j in range(13)]]
+            c.add(tube(pts, [cr * 0.9] * len(pts), sides=4), m, 'net')
     sh = c.anchor('l_shoulder')[0]
     for j in range(7):  # the loose fold of net dragging from the left shoulder to the floor
         for sign in (1, -1):
@@ -1343,7 +1343,7 @@ def net_wrap(c, cell=0.075, depth=0.012, colour='accent'):
                 u = i / 13
                 x = sh.x + 0.02 + 0.06 * u + sign * 0.02 * math.sin(u * 14 + j) + 0.012 * j
                 pts.append(Vector((x, sh.y + 0.04 + 0.08 * u + 0.01 * j, sh.z * (1 - u) + 0.008)))
-            c.add(tube(pts, [0.0026] * 14, sides=5), m, 'net')
+            c.add(tube(pts, [0.0026] * 14, sides=4), m, 'net')
 
 
 @part('prosthetic')
@@ -1458,9 +1458,11 @@ def flesh_bulge(c, pattern='net'):
     Serves: flesh_bulging_in_diamonds."""
     if pattern != 'net':
         return UNBUILT
-    skin = c.mat('skin')
-    for p, n in c.sites.get('net_cells', []):
-        c.add(lump(c.rng, p - n * 0.002, (0.019, 0.007, 0.024), rot=frame(n), amp=0.12, u=10, v=8), skin, 'bulge', subd=1)
+    # No extra geometry: the skin itself swells between the cords (the assembler's skin pass
+    # displaces skin vertices by these fields and fades them to zero against the cords).
+    c.sites.setdefault('bulges', [])
+    for p, _n in c.sites.get('net_cells', []):
+        c.sites['bulges'].append((p, 0.022, c.rng.uniform(0.006, 0.009)))
 
 
 @part('fluid')

@@ -146,6 +146,125 @@ def scale_rgb(c, k):
     return tuple(min(1.0, x * k) for x in c)
 
 
+# ---------------------------------------------------------------------------- the gross look
+# Dead things at night: every palette colour is pushed down in value before it reaches a shader
+# (emission is not), and every skin gets the condition of its theme - real vertex displacement
+# (it survives into the glb) plus a shader bump, decay mottling and a little subsurface warmth.
+
+DARK = dict(skin=0.42, cloth=0.38, bone=0.55, other=0.45)
+
+# condition -> lump (amp m, freq /m), pores (amp, freq), max outward m, roughness, coat,
+#              subsurface weight, decay colour (hex), decay amount, crack (voronoi) strength
+CONDITIONS = {
+    'bloated': dict(lump=(0.0055, 7.0), pore=(0.0011, 70.0), out=0.0025, rough=0.3, coat=0.25,
+                    sss=0.25, decay='#2c3a1c', decay_amt=0.55, bruise='#3a1f33', crack=0.0),
+    'charred': dict(lump=(0.0025, 14.0), pore=(0.0008, 90.0), out=0.0, rough=0.85, coat=0.0,
+                    sss=0.0, decay='#0b0806', decay_amt=0.7, bruise='#5a0d08', crack=1.0),
+    'tight': dict(lump=(0.0035, 16.0), pore=(0.0009, 110.0), out=0.0, rough=0.62, coat=0.05,
+                  sss=0.08, decay='#4a4228', decay_amt=0.45, bruise='#2a2a30', crack=0.0),
+    'frozen': dict(lump=(0.0025, 10.0), pore=(0.0008, 80.0), out=0.0, rough=0.35, coat=0.4,
+                   sss=0.15, decay='#2a3a4a', decay_amt=0.5, bruise='#1e2040', crack=0.3),
+    'decay': dict(lump=(0.0035, 10.0), pore=(0.0010, 80.0), out=0.0015, rough=0.5, coat=0.1,
+                  sss=0.15, decay='#33361e', decay_amt=0.5, bruise='#3b1c28', crack=0.0),
+}
+THEME_CONDITION = {'The Drowned': 'bloated', 'The Burned': 'charred', 'The Starved': 'tight',
+                   'The Frozen': 'frozen'}
+
+
+def _mix_rgb(nt, fac, a, b):
+    """A colour mix that works on 4.x and 5.x (ShaderNodeMix in RGBA mode)."""
+    mix = nt.nodes.new('ShaderNodeMix')
+    mix.data_type = 'RGBA'
+    ins = [s for s in mix.inputs if s.type == 'RGBA']
+    out = next(s for s in mix.outputs if s.type == 'RGBA')
+    nt.links.new(fac, mix.inputs[0])
+    for sock, v in ((ins[0], a), (ins[1], b)):
+        if isinstance(v, tuple):
+            sock.default_value = (*v, 1)
+        else:
+            nt.links.new(v, sock)
+    return out
+
+
+def _set(bsdf, key, val):
+    if key in bsdf.inputs:
+        bsdf.inputs[key].default_value = val
+
+
+def skin_shader(name, rgb, cond, seed, wrinkle=False):
+    """Skin that is never one flat tone: fine mottle, large decay and bruise patches, pores and
+    lumps in the bump, voronoi cracks for the charred, subsurface warmth for the fleshy."""
+    k = CONDITIONS[cond]
+    mat = gb.principled(name, rgb, rough=k['rough'], coat=k['coat'])
+    nt = mat.node_tree
+    bsdf = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+    _set(bsdf, 'Subsurface Weight', k['sss'])
+    _set(bsdf, 'Subsurface Radius', (1.0, 0.3, 0.15))
+    _set(bsdf, 'Subsurface Scale', 0.012)
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    mp = nt.nodes.new('ShaderNodeMapping')
+    mp.inputs['Location'].default_value = (seed * 3.17, seed * 1.31, seed * 2.03)
+    nt.links.new(tc.outputs['Object'], mp.inputs['Vector'])
+    vec = mp.outputs['Vector']
+
+    def noise(scale, detail, rough=0.55):
+        n = nt.nodes.new('ShaderNodeTexNoise')
+        n.inputs['Scale'].default_value = scale
+        n.inputs['Detail'].default_value = detail
+        if 'Roughness' in n.inputs:
+            n.inputs['Roughness'].default_value = rough
+        nt.links.new(vec, n.inputs['Vector'])
+        return n.outputs['Fac']
+
+    def ramp(fac, lo, hi):
+        r = nt.nodes.new('ShaderNodeValToRGB')
+        r.color_ramp.elements[0].position, r.color_ramp.elements[1].position = lo, hi
+        nt.links.new(fac, r.inputs['Fac'])
+        return r.outputs['Color']
+
+    fine, patch, bruise, pores = noise(22.0, 8.0), noise(2.6, 4.0), noise(4.5, 3.0), noise(160.0, 4.0, 0.7)
+    col = _mix_rgb(nt, ramp(fine, 0.3, 0.7), scale_rgb(rgb, 0.55), rgb)
+    a = k['decay_amt']
+    col = _mix_rgb(nt, ramp(patch, 0.62 - 0.25 * a, 0.72), col, hexrgb(k['decay']))
+    col = _mix_rgb(nt, ramp(bruise, 0.6, 0.78), col, hexrgb(k['bruise']))
+    height = nt.nodes.new('ShaderNodeMath')
+    height.operation = 'MULTIPLY_ADD'
+    nt.links.new(pores, height.inputs[0])
+    height.inputs[1].default_value = 0.35
+    nt.links.new(fine, height.inputs[2])
+    height = height.outputs['Value']
+    if k['crack']:
+        vor = nt.nodes.new('ShaderNodeTexVoronoi')
+        vor.feature = 'DISTANCE_TO_EDGE'
+        vor.inputs['Scale'].default_value = 28.0
+        nt.links.new(vec, vor.inputs['Vector'])
+        crack = ramp(vor.outputs['Distance'], 0.0, 0.05 * k['crack'])  # 0 in the crack, 1 on the plate
+        col = _mix_rgb(nt, crack, hexrgb('#4a0a06'), col)
+        add = nt.nodes.new('ShaderNodeMath')
+        add.operation = 'MULTIPLY'
+        nt.links.new(height, add.inputs[0])
+        nt.links.new(crack, add.inputs[1])
+        height = add.outputs['Value']
+    nt.links.new(col, bsdf.inputs['Base Color'])
+    b = nt.nodes.new('ShaderNodeBump')
+    b.inputs['Strength'].default_value = 0.45
+    b.inputs['Distance'].default_value = 0.004
+    if wrinkle:
+        w = nt.nodes.new('ShaderNodeTexWave')
+        w.inputs['Scale'].default_value = 26.0
+        w.inputs['Distortion'].default_value = 9.0
+        nt.links.new(vec, w.inputs['Vector'])
+        mul = nt.nodes.new('ShaderNodeMath')
+        mul.operation = 'MULTIPLY_ADD'
+        nt.links.new(w.outputs['Fac'], mul.inputs[0])
+        mul.inputs[1].default_value = 0.6
+        nt.links.new(height, mul.inputs[2])
+        height = mul.outputs['Value']
+    nt.links.new(height, b.inputs['Height'])
+    nt.links.new(b.outputs['Normal'], bsdf.inputs['Normal'])
+    return mat
+
+
 # ---------------------------------------------------------------------------- materials
 
 def shader(name, rgb, rough=0.5, metal=0.0, coat=0.0, alpha=1.0, emit=None, strength=0.0,
@@ -187,10 +306,10 @@ def shader(name, rgb, rough=0.5, metal=0.0, coat=0.0, alpha=1.0, emit=None, stre
 
 STYLES = {  # style -> shader kwargs
     'skin': dict(rough=0.45, coat=0.45, mottle=1.0, bump=0.3, scale=18.0, dark=0.48),
-    'cloth': dict(rough=0.92, mottle=0.9, bump=0.35, scale=14.0, dark=0.55),
-    'bone': dict(rough=0.55, coat=0.15, mottle=0.7, bump=0.2, scale=35.0, dark=0.7),
-    'wet': dict(rough=0.07, coat=1.0, mottle=0.4, scale=18.0, dark=0.75),
-    'raw': dict(rough=0.2, coat=0.9, mottle=0.9, bump=0.4, scale=40.0, dark=0.45),
+    'cloth': dict(rough=0.92, mottle=0.9, bump=0.6, scale=14.0, dark=0.45),
+    'bone': dict(rough=0.55, coat=0.15, mottle=0.7, bump=0.35, scale=35.0, dark=0.6),
+    'wet': dict(rough=0.15, coat=0.6, mottle=0.4, scale=18.0, dark=0.6),
+    'raw': dict(rough=0.15, coat=0.7, mottle=0.9, bump=0.4, scale=40.0, dark=0.4),
     'metal': dict(rough=0.36, metal=0.55, coat=0.3, mottle=0.9, bump=0.15, scale=9.0, dark=0.5),
     'glass': dict(rough=0.04, coat=1.0, alpha=0.32),
     'plant': dict(rough=0.35, coat=0.6, mottle=0.8, bump=0.3, scale=20.0, dark=0.5),
@@ -246,6 +365,8 @@ class Creature:
         self.layers = []      # outer-surface providers: (zmin, zmax, fn(z, th) -> (x, y))
         self.lights = []      # (pos, rgb, watts)
         self.mats, self.mat_index = [], {}
+        self.cond = THEME_CONDITION.get(rec['theme'], 'decay')
+        self.skin_slots = set()
         self.skipped, self.applied, self.dead = [], [], set()
         self.phase = 'shape'
 
@@ -273,27 +394,33 @@ class Creature:
             sk = self.p['skin_key']
             if sk == 'bone':
                 return self.mat('bone')
-            args = dict(STYLES['skin'])
-            if 'wrinkle' in self.p['skin_style']:
-                args.update(wave=0.55, bump=0.0, coat=0.5)
             if 'wraps' in self.p['skin_style']:
                 args = dict(STYLES['cloth'])
-            args.update(kw)
-            m = shader(name, hexrgb(self.skin_hex), **args)
+                args.update(kw)
+                m = shader(name, scale_rgb(hexrgb(self.skin_hex), DARK['cloth']), **args)
+            else:
+                m = skin_shader(name, scale_rgb(hexrgb(self.skin_hex), DARK['skin']), self.cond, self.id,
+                                wrinkle='wrinkle' in self.p['skin_style'])
+                self.skin_slots.add(len(self.mats))
         elif key == 'skin_clear':  # translucent belly skin, lit from inside
-            rgb = hexrgb(self.skin_hex)
+            rgb = scale_rgb(hexrgb(self.skin_hex), DARK['skin'])
             m = shader(name, rgb, rough=0.3, coat=0.6, alpha=kw.get('alpha', 0.42),
                        emit=hexrgb(self.pal['accent']), strength=kw.get('glow', 3.5), mottle=0.9, scale=12.0, dark=0.3)
         elif key == 'cloth':
-            m = shader(name, hexrgb(self.colour('cloth')), **STYLES['cloth'])
+            m = shader(name, scale_rgb(hexrgb(self.colour('cloth')), DARK['cloth']), **STYLES['cloth'])
         elif key == 'bone':
-            m = shader(name, hexrgb(self.pal['bone']), **STYLES['bone'])
+            m = shader(name, scale_rgb(hexrgb(self.pal['bone']), DARK['bone']), **STYLES['bone'])
         elif key == 'fluid':
             m = shader(name, hexrgb(self.pal['fluid']), **dict(STYLES['wet'], **kw))
-        elif key == 'eye':
-            kind = self.p['eye']
-            rgb = (0.92, 0.95, 1.0) if kind == 'milky' else scale_rgb(hexrgb(self.pal['bone']), 1.15)
-            m = shader(name, rgb, rough=0.15, coat=1.0, emit=rgb, strength=2.2 if kind == 'milky' else 0.9)
+        elif key == 'eye':  # the eyeball itself: dark, wet, sunk; the light is in the pin
+            m = shader(name, (0.03, 0.03, 0.028), rough=0.15, coat=1.0)
+        elif key == 'eye_pin':  # the brightest thing in the frame
+            if self.p['eye'] == 'milky':
+                rgb = (0.75, 0.88, 1.0)
+            else:
+                b = hexrgb(self.pal['bone'])
+                rgb = tuple(x / max(b) for x in b)
+            m = shader(name, rgb, rough=0.2, emit=rgb, strength=60.0)
         elif key == 'pupil':
             m = shader(name, (0.02, 0.012, 0.01), rough=0.1, coat=1.0)
         elif key == 'void':
@@ -306,6 +433,8 @@ class Creature:
             rgb = hexrgb(self.colour(key))
             args = dict(STYLES[style or 'matte'])
             args.update(kw)
+            if style not in ('wet', 'glass') and not kw.get('emit'):
+                rgb = scale_rgb(rgb, DARK['skin'] if style == 'skin' else DARK['other'])
             m = shader(name, rgb, **args)
         self.mats.append(m)
         self.mat_index[ident] = len(self.mats) - 1
@@ -575,13 +704,13 @@ class Figure:
         for s, sg in (('l', 1), ('r', -1)):
             e, n = c.anchors[f'{s}_eye']
             empty = s in p['no_eye'] or 'both' in p['no_eye']
-            sock = P.blob(e + Vector((0, 0.003, 0)), (0.0135 * p['head'], 0.007, 0.0105 * p['head']))
+            sock = P.blob(e + Vector((0, 0.003, 0)), (0.0165 * p['head'], 0.008, 0.0135 * p['head']))
             c.add(sock, c.mat('void'), 'head')
-            if not empty:
-                c.add(P.blob(e + Vector((0, -0.003, 0)), (0.0105 * p['head'],) * 3), c.mat('eye'), 'eyes')
-                if p['eye'] not in ('milky',):
-                    c.add(P.blob(e + Vector((sg * 0.001, -0.0128 * p['head'], 0.0)), (0.0042, 0.0016, 0.0042)), c.mat('pupil'), 'eyes')
-                lid = P.blob(e + Vector((0, -0.004, 0.0075)), (0.0125 * p['head'], 0.009, 0.0048))
+            if not empty:  # the eyeball sits back in the dark; only a pin of light shows
+                c.add(P.blob(e + Vector((0, 0.002, -0.001)), (0.0088 * p['head'],) * 3), c.mat('eye'), 'eyes')
+                c.add(P.blob(e + Vector((sg * 0.001, -0.0066 * p['head'], -0.001)), (0.0026 * p['head'],) * 3, u=8, v=6),
+                      c.mat('eye_pin'), 'eyes')
+                lid = P.blob(e + Vector((0, -0.003, 0.0064)), (0.0135 * p['head'], 0.0095, 0.0052))
                 c.add(lid, skin, 'head')
             c.add(P.blob(c.anchors[f'{s}_ear'][0], (0.006, 0.013, 0.02), rot=(0, 0, sg * 0.3)), skin, 'head')
         if p['head_cover'] != 'helmet_flat':
@@ -622,6 +751,10 @@ class Figure:
         c.add_mesh(skull, 'head')
         for s in (1, -1):
             c.add(P.blob(hc + Vector((s * 0.025 * c.p['head'], -b * 0.72, h * 0.1)), (0.012, 0.01, 0.012)), c.mat('void'), 'head')
+            side = 'l' if s > 0 else 'r'
+            if side not in c.p['no_eye'] and 'both' not in c.p['no_eye']:
+                c.add(P.blob(hc + Vector((s * 0.025 * c.p['head'], -b * 0.8, h * 0.08)), (0.0024,) * 3, u=8, v=6),
+                      c.mat('eye_pin'), 'eyes')
         for i in range(7):  # upper teeth
             phi = -0.6 + 1.2 * i / 6
             c.add(gb.box(hc + Vector((0.034 * math.sin(phi), -b * 0.82 * math.cos(phi) + 0.004, -h * 0.5)),
@@ -904,7 +1037,8 @@ def build_special(c):
         top = 1.7
     for s, sg in (('l', 1), ('r', -1)):
         e = Vector((sg * 0.04, -0.2 if kind != 'tree' else -0.15, top * 0.78))
-        c.add(P.blob(e, (0.014, 0.01, 0.014)), c.mat('eye'), 'eyes')
+        c.add(P.blob(e, (0.016, 0.01, 0.014)), c.mat('void'), 'eyes')
+        c.add(P.blob(e + Vector((0, -0.008, 0)), (0.0035,) * 3, u=8, v=6), c.mat('eye_pin'), 'eyes')
     for name in ('head', 'face', 'chest', 'belly', 'back', 'body', 'crown', 'base'):
         c.anchors[name] = (Vector((0, -0.2, top * 0.6)), Vector((0, -1, 0)))
 
@@ -952,6 +1086,58 @@ def run_parts(c, phase):
             c.applied.append(label)
 
 
+def gross_skin(c, me, fade=0.012):
+    """Displace every skin vertex by its theme's condition: big lumps plus pores, mostly inward,
+    plus any bulge fields parts left (flesh swelling between net cords). Near any non-skin
+    geometry (cloth, cords, eyes, wounds) the offset fades to zero and may only go inward, so
+    nothing pokes through what sits on the skin."""
+    from mathutils import bvhtree, kdtree, noise
+    if not c.skin_slots:
+        return 0
+    k = CONDITIONS[c.cond]
+    (la, lf), (pa, pf) = k['lump'], k['pore']
+    polys = me.polygons
+    skin_v, other_tris = set(), []
+    for p in polys:
+        if p.material_index in c.skin_slots:
+            skin_v.update(p.vertices)
+    verts = [v.co.copy() for v in me.vertices]
+    for p in polys:
+        if p.material_index not in c.skin_slots:
+            other_tris.append(tuple(p.vertices))
+    bvh = bvhtree.BVHTree.FromPolygons(verts, other_tris) if other_tris else None
+    bulges = c.sites.get('bulges', []) if not (c.p['twin'] or c.p['crawl']) else []
+    kd = None
+    if bulges:
+        kd = kdtree.KDTree(len(bulges))
+        for i, (pos, _r, _a) in enumerate(bulges):
+            kd.insert(pos, i)
+        kd.balance()
+    seed = Vector((c.id * 1.7, c.id * 2.9, c.id * 0.6))
+    normals = [v.normal.copy() for v in me.vertices]  # cached: moving verts dirties them
+    for i in skin_v:
+        co, n = verts[i], normals[i]
+        q = co * lf + seed
+        lump = noise.fractal(q, 1.0, 2.0, 3)               # about -1..1, low frequency
+        pore = noise.noise(co * pf + seed)
+        d = la * (lump - 0.35) + pa * pore
+        if kd is not None:
+            for pos, j, dist in kd.find_range(co, 0.05):
+                r, a = bulges[j][1], bulges[j][2]
+                d += a * math.exp(-(dist / r) ** 2)
+        d = min(d, k['out'] + (0.012 if kd is not None else 0.0))
+        if bvh is not None:
+            hit = bvh.find_nearest(co, fade)
+            if hit[0] is not None:
+                w = hit[3] / fade
+                d = min(d * w, 0.0) if d > 0 else d * w
+        me.vertices[i].co = co + n * d
+    return len(skin_v)
+
+
+EXPORT_TRIS = 14500  # Quest budget per creature; render meshes keep full detail
+
+
 def build_creature(rec, pmap):
     """Build one bestiary record. Returns the Creature with its merged mesh in c.mesh."""
     c = Creature(rec, plan(rec, pmap))
@@ -971,6 +1157,8 @@ def build_creature(rec, pmap):
                 me.transform(m)
     run_parts(c, 'build')
     me = gb.merge(f'Creature_{c.id:03d}', [m for _t, m in c.meshes], c.mats)
+    c.skin_verts = gross_skin(c, me)
+    me.update()
     lo = min(v.co.z for v in me.vertices)
     if lo < 0:
         me.transform(Matrix.Translation((0, 0, -lo)))
@@ -1034,9 +1222,20 @@ def main():
             for o in scene.objects:
                 o.select_set(o is ob)
             bpy.context.view_layer.objects.active = ob
+            tris = gb.triangles(c.mesh)
+            if tris > EXPORT_TRIS:
+                dec = ob.modifiers.new('budget', 'DECIMATE')
+                dec.decimate_type = 'COLLAPSE'
+                dec.ratio = EXPORT_TRIS / tris * 0.97
+            ev = ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            out_tris = gb.triangles(ev.to_mesh())
+            ev.to_mesh_clear()
             path = os.path.join(out_dir, f'{c.id:03d}.glb')
             bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_yup=True,
                                       export_apply=True, export_materials='EXPORT')
+            print(f'EXPORT #{c.id:03d} tris={out_tris} -> {path}')
+            if out_tris > EXPORT_TRIS:
+                raise RuntimeError(f'#{c.id} exports {out_tris} triangles, over the {EXPORT_TRIS} budget')
             built += 1
         else:
             stub += 1
