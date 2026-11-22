@@ -122,3 +122,75 @@ console.log('ok: thud fires; multi-kill is a fifth lower and louder');
 const r = spawnSync('npm', ['run', 'build', '--silent'], { stdio: 'inherit' });
 assert.equal(r.status, 0, 'build exits 0');
 console.log('ok: build exits 0');
+
+// --- 2.1: the horde ---
+const bundle = async (entry) =>
+  import(
+    'data:text/javascript;base64,' +
+      Buffer.from(
+        (await build({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'node', write: false, logLevel: 'silent' }))
+          .outputFiles[0].text,
+      ).toString('base64')
+  );
+const W = await bundle('src/waves.ts');
+const comp = [1, 2, 3, 4, 5].map((n) => `w${n}=${W.waveSize(n)}`).join(' ');
+assert.equal(W.waveSize(5), 16, 'wave 5 spawns 16 ghosts');
+const t5 = W.spawnTimes(5);
+assert.equal(t5.length, 16);
+assert.ok(t5[0] === 0 && t5.at(-1) < 5000 && t5.at(-1) > 4000, 'wave 5 spawns over 5 s');
+near(W.waveSpeedMul(5), Math.pow(1.04, 4));
+console.log(`ok: wave composition ${comp}; wave 5 = 16 ghosts over ${(t5.at(-1) / 1000).toFixed(2)} s, speed x${W.waveSpeedMul(5).toFixed(3)}`);
+
+let seed = 7;
+const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+const edges = new Set();
+for (let i = 0; i < 5000; i++) {
+  const p = W.spawnEdgePoint(rnd);
+  edges.add(p.edge);
+  assert.ok(p.y < 0.5 && p.edge !== 'top', 'no spawn on the top edge');
+  assert.ok(Math.abs(p.x) === 1 || p.y === -1, 'spawn point is on the border');
+}
+assert.deepEqual([...edges].sort(), ['bottom', 'left', 'right']);
+console.log('ok: 5000 spawn points, all on left/right/bottom, none on top');
+
+const g1 = W.makeMarchGhost(0, -10, 1, () => 0);
+const g2 = W.makeMarchGhost(0, -10, 1, () => 0.5);
+g2.speed = g1.speed;
+for (let i = 0; i < 60; i++) { W.stepGhost(g1, 1 / 60, 0, 5); W.stepGhost(g2, 1 / 60, 0, 5); }
+assert.ok(Math.hypot(g1.x - g2.x, g1.z - g2.z) > 0.01, 'same target, different drift');
+for (let i = 0; i < 60 * 30; i++) W.stepGhost(g1, 1 / 60, 0, 5);
+assert.equal(g1.idle, true, 'ghost idles at reach distance');
+assert.ok(Math.hypot(g1.bx, g1.bz - 5) >= W.GHOST_REACH_DIST - 1e-6, 'ghost stops at reach distance');
+console.log('ok: drift separates ghosts with one target; ghost idles at GHOST_REACH_DIST');
+
+const dir = new W.WaveDirector();
+let spawned = 0;
+for (let ms = 0; ms < 6000; ms += 16) spawned += dir.update(16);
+assert.equal(spawned, 8, 'wave 1 = 8 ghosts');
+assert.equal(dir.wave, 1);
+dir.killed(8);
+let n2 = 0;
+for (let ms = 0; ms < 1900; ms += 16) n2 += dir.update(16);
+assert.equal(dir.wave, 1, 'pause holds the next wave');
+for (let ms = 0; ms < 400; ms += 16) dir.update(16);
+assert.equal(dir.wave, 2, 'wave 2 follows the 2 s pause');
+console.log('ok: wave ends when all dead, 2 s pause, next wave');
+
+const H = await bundle('src/hash.ts');
+const F = await bundle('src/flick.ts');
+const hash = new H.ScreenHash();
+hash.begin();
+const targets = [];
+for (let i = 0; i < 100; i++) {
+  const x = (i % 10) * 190 + 40, y = Math.floor(i / 10) * 100 + 40;
+  hash.add(x, y, 30);
+  targets.push({ pos: { x, y }, size: 30 });
+}
+const sk = { start: { x: 0, y: 40 }, end: { x: 150, y: 40 } };
+const viaHash = F.sweepHash(sk, hash).sort((a, b) => a - b);
+const brute = F.sweepCapsule(sk, targets);
+assert.deepEqual(viaHash, brute, 'hash sweep matches brute force');
+assert.ok(hash.lastScanned <= 10, `sweep scanned ${hash.lastScanned} of 100`);
+const mainSrc = (await import('node:fs')).readFileSync('src/main.ts', 'utf8');
+assert.ok(mainSrc.includes('sweepHash(') && !mainSrc.includes('sweepCapsule('), 'main sweeps through the hash');
+console.log(`ok: sweep scanned ${hash.lastScanned}/100 ghosts, same hits as brute force; main uses the hash`);

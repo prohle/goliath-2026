@@ -1,5 +1,7 @@
 // Pure flick logic. No DOM, no three.js. Units: screen px and ms.
 
+import type { ScreenHash } from './hash';
+
 export interface Vec2 {
   x: number;
   y: number;
@@ -57,6 +59,16 @@ function distToSegment(p: Vec2, a: Vec2, b: Vec2): number {
   const len2 = dx * dx + dy * dy;
   const t = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0;
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+/** Ids inside the stroke's capsule, scanning only the hash cells under the stroke. */
+export function sweepHash(stroke: Pick<Stroke, 'start' | 'end'>, hash: ScreenHash): number[] {
+  const hit: number[] = [];
+  for (const id of hash.candidates(stroke.start, stroke.end, FLICK_MARGIN_PX)) {
+    const p = { x: hash.xs[id], y: hash.ys[id] };
+    if (distToSegment(p, stroke.start, stroke.end) <= hash.sizes[id] + FLICK_MARGIN_PX) hit.push(id);
+  }
+  return hit;
 }
 
 /** Indices of targets inside the stroke's capsule (radius = size + margin). */

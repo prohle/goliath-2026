@@ -16,7 +16,16 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three';
-import { animateGhost, createGhost } from './ghost';
+import { createHordeMeshes, ghostMatrix, HORDE_CAPACITY } from './horde';
+import { ScreenHash } from './hash';
+import {
+  SPAWN_MAX_DIST,
+  WaveDirector,
+  makeMarchGhost,
+  spawnEdgePoint,
+  stepGhost,
+  type MarchGhost,
+} from './waves';
 import {
   MULTI_KILL,
   PARTICLE_CAPACITY,
@@ -34,7 +43,7 @@ import {
   FLICK_TRAIL_MS,
   FLICK_WINDOW_MS,
   sampleStroke,
-  sweepCapsule,
+  sweepHash,
   type Vec2,
 } from './flick';
 
@@ -49,6 +58,7 @@ scene.fog = new Fog(0x05070a, 6, 22);
 const camera = new PerspectiveCamera(55, 1, 0.1, 60);
 camera.position.set(0, 1.8, 5);
 camera.lookAt(0, 1.2, 0);
+camera.updateMatrixWorld(); // static camera: matrices valid before the first frame
 
 const ground = new Mesh(
   new PlaneGeometry(80, 80),
@@ -65,8 +75,18 @@ const glow = new PointLight(0x66ffaa, 8, 8);
 glow.position.set(0, 2.6, 1.5);
 scene.add(glow);
 
-const ghost = createGhost();
-scene.add(ghost.root);
+const horde = createHordeMeshes();
+scene.add(horde.body, horde.eyes);
+
+interface HordeGhost extends MarchGhost {
+  dyingAt: number; // performance.now() of the kill, -1 = alive
+  bobT: number;
+}
+const ghosts: HordeGhost[] = [];
+const director = new WaveDirector();
+const hash = new ScreenHash();
+const idleEl = document.getElementById('idle')!;
+const waveEl = document.getElementById('wave')!;
 
 // one shared particle system: 12 quads per kill, one InstancedMesh
 const particles = new ParticleSystem();
@@ -106,7 +126,6 @@ function thud(multi: boolean): void {
 }
 
 // --- kill juice state ---
-let dyingAt = -1; // performance.now() of the kill, -1 = alive
 let shakeAt = -1e9;
 let shakeMulti = false;
 let popAt = -1e9;
@@ -127,17 +146,21 @@ function floatText(text: string, at: Vec2, multi: boolean): void {
   );
   anim.onfinish = () => el.remove();
 }
-function killGhost(multi: boolean, kills: number, at: Vec2): void {
+function killGhosts(ids: number[]): void {
   const now = performance.now();
-  dyingAt = now;
-  particles.spawn(0, 1.1, 0);
+  const multi = ids.length >= MULTI_KILL;
+  for (const i of ids) {
+    const g = ghosts[i];
+    g.dyingAt = now;
+    particles.spawn(g.x, 1.1, g.z);
+  }
   shakeAt = now;
   shakeMulti = multi;
   popAt = now;
   thud(multi);
-  score += kills * POINTS_PER_KILL;
+  score += ids.length * POINTS_PER_KILL;
   scoreEl.textContent = String(score);
-  floatText(killLabel(kills), at, multi);
+  floatText(killLabel(ids.length), { x: hash.xs[ids[0]], y: hash.ys[ids[0]] }, multi);
 }
 function resize(): void {
   const w = window.innerWidth;
@@ -150,7 +173,6 @@ window.addEventListener('resize', resize);
 resize();
 
 // --- the flick ---
-const RESPAWN_MS = 1000; // 1.2-only scaffold; waves arrive in 2.1
 const overlay = document.createElement('canvas');
 overlay.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none';
 document.body.appendChild(overlay);
@@ -163,21 +185,45 @@ interface Sample extends Vec2 {
 }
 let samples: Sample[] = [];
 let pressed = false;
-let respawnAt = 0;
 let trail: { a: Vec2; b: Vec2; t0: number } | null = null;
 
-const centre = new Vector3();
-function ghostTarget(): { pos: Vec2; size: number } {
+const v3 = new Vector3();
+const spawnDir = new Vector3();
+const PX_PER_UNIT_AT_1 = () => window.innerHeight / 2 / Math.tan((camera.fov * Math.PI) / 360);
+const GHOST_RADIUS = 0.6; // world units, for the screen-space hit circle
+
+/** Rebuild the screen hash from the live ghosts: O(ghosts) once per frame. */
+function rebuildHash(): void {
   const w = window.innerWidth;
   const h = window.innerHeight;
-  const proj = (v: Vector3): Vec2 => {
-    const p = v.clone().project(camera);
-    return { x: ((p.x + 1) / 2) * w, y: ((1 - p.y) / 2) * h };
-  };
-  centre.set(0, 1.1, 0);
-  const c = proj(centre);
-  const e = proj(centre.clone().add(new Vector3(0.6, 0, 0)));
-  return { pos: c, size: Math.abs(e.x - c.x) };
+  const k = PX_PER_UNIT_AT_1();
+  hash.begin();
+  for (const g of ghosts) {
+    v3.set(g.x, 1.1, g.z).applyMatrix4(camera.matrixWorldInverse);
+    const depth = -v3.z;
+    if (depth < 0.1 || g.dyingAt >= 0) {
+      hash.add(0, 0, 0);
+      continue;
+    }
+    v3.applyMatrix4(camera.projectionMatrix);
+    hash.add(((v3.x + 1) / 2) * w, ((1 - v3.y) / 2) * h, (GHOST_RADIUS * k) / depth);
+  }
+}
+
+/** A point on the left/right/bottom screen edge, dropped onto the ground. Never the top. */
+function spawnGhost(): void {
+  if (ghosts.length >= HORDE_CAPACITY) {
+    director.killed(); // over capacity: the ghost never existed
+    return;
+  }
+  const e = spawnEdgePoint();
+  spawnDir.set(e.x, e.y, 0.5).unproject(camera).sub(camera.position);
+  const horiz = Math.hypot(spawnDir.x, spawnDir.z) || 1;
+  const t = spawnDir.y < -0.02 ? -camera.position.y / spawnDir.y : Infinity;
+  const dist = Math.min(t * horiz, SPAWN_MAX_DIST);
+  const x = camera.position.x + (spawnDir.x / horiz) * dist;
+  const z = camera.position.z + (spawnDir.z / horiz) * dist;
+  ghosts.push({ ...makeMarchGhost(x, z, director.wave), dyingAt: -1, bobT: Math.random() * 10 });
 }
 
 function onMove(e: PointerEvent): void {
@@ -191,12 +237,9 @@ function onMove(e: PointerEvent): void {
   if (!stroke.isFlick) return;
   samples = []; // one flick, one sweep
   trail = { a: stroke.start, b: stroke.end, t0: performance.now() };
-  const target = ghostTarget();
-  if (ghost.root.visible && dyingAt < 0 && sweepCapsule(stroke, [target]).length) {
-    // same event handler: well inside 50 ms of stroke end
-    respawnAt = performance.now() + RESPAWN_MS;
-    killGhost(1 >= MULTI_KILL, 1, target.pos);
-  }
+  // same event handler: well inside 50 ms of stroke end
+  const hit = sweepHash(stroke, hash).filter((i) => ghosts[i].dyingAt < 0);
+  if (hit.length) killGhosts(hit);
 }
 canvas.addEventListener('pointerdown', (e) => {
   audio ??= new AudioContext();
@@ -245,16 +288,33 @@ renderer.setAnimationLoop((ms: number) => {
   const now = performance.now();
   const dt = Math.min(now - lastFrame, 50);
   lastFrame = now;
-  if (!ghost.root.visible && now >= respawnAt) {
-    ghost.root.visible = true;
-    ghost.root.scale.set(1, 1, 1);
-    dyingAt = -1;
+  const dtS = dt / 1000;
+  for (let n = director.update(dt); n > 0; n--) spawnGhost();
+  let idle = 0;
+  for (let i = ghosts.length - 1; i >= 0; i--) {
+    const g = ghosts[i];
+    if (g.dyingAt >= 0 && !squashScale(now - g.dyingAt)) {
+      director.killed();
+      ghosts[i] = ghosts[ghosts.length - 1];
+      ghosts.pop();
+    }
   }
-  if (dyingAt >= 0 && ghost.root.visible) {
-    const sc = squashScale(now - dyingAt);
-    if (sc) ghost.root.scale.set(sc.x, sc.y, sc.z);
-    else ghost.root.visible = false;
-  }
+  ghosts.forEach((g, i) => {
+    stepGhost(g, dtS, camera.position.x, camera.position.z);
+    g.bobT += dtS;
+    if (g.idle && g.dyingAt < 0) idle++;
+    const sc = g.dyingAt >= 0 ? squashScale(now - g.dyingAt)! : { x: 1, y: 1, z: 1 };
+    const yaw = Math.atan2(camera.position.x - g.x, camera.position.z - g.z);
+    const m = ghostMatrix(g.x, g.z, yaw, g.bobT, g.idle, sc.x, sc.y, sc.z);
+    horde.body.setMatrixAt(i, m);
+    horde.eyes.setMatrixAt(i, m);
+  });
+  horde.body.count = horde.eyes.count = ghosts.length;
+  horde.body.instanceMatrix.needsUpdate = horde.eyes.instanceMatrix.needsUpdate = true;
+  camera.updateMatrixWorld();
+  rebuildHash();
+  idleEl.textContent = String(idle);
+  waveEl.textContent = String(director.wave);
   particles.update(dt);
   drawParticles();
   const amp = shakeAmplitude(now - shakeAt, shakeMulti);
@@ -266,7 +326,6 @@ renderer.setAnimationLoop((ms: number) => {
   const pop = popScale(now - popAt);
   scoreEl.style.display = 'inline-block';
   scoreEl.style.transform = `scale(${pop})`;
-  animateGhost(ghost, ms / 1000);
   renderer.render(scene, camera);
   drawTrail(performance.now());
 });
