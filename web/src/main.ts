@@ -3,16 +3,33 @@ import {
   Color,
   DirectionalLight,
   Fog,
+  InstancedMesh,
+  Matrix4,
   Mesh,
+  MeshBasicMaterial,
   MeshStandardMaterial,
   PerspectiveCamera,
   PlaneGeometry,
+  Quaternion,
   PointLight,
   Scene,
   Vector3,
   WebGLRenderer,
 } from 'three';
 import { animateGhost, createGhost } from './ghost';
+import {
+  MULTI_KILL,
+  PARTICLE_CAPACITY,
+  PARTICLE_LIFE_MS,
+  ParticleSystem,
+  killLabel,
+  playThud,
+  popScale,
+  POINTS_PER_KILL,
+    shakeAmplitude,
+  squashScale,
+  type AudioCtxLike,
+} from './juice';
 import {
   FLICK_TRAIL_MS,
   FLICK_WINDOW_MS,
@@ -51,6 +68,77 @@ scene.add(glow);
 const ghost = createGhost();
 scene.add(ghost.root);
 
+// one shared particle system: 12 quads per kill, one InstancedMesh
+const particles = new ParticleSystem();
+const quads = new InstancedMesh(
+  new PlaneGeometry(0.12, 0.12),
+  new MeshBasicMaterial({ color: 0xcfffe0, transparent: true, opacity: 0.9, depthWrite: false }),
+  PARTICLE_CAPACITY,
+);
+quads.frustumCulled = false;
+quads.count = 0;
+scene.add(quads);
+const mtx = new Matrix4();
+const camQ = new Quaternion();
+const pPos = new Vector3();
+const pScl = new Vector3();
+function drawParticles(): void {
+  camQ.copy(camera.quaternion);
+  let n = 0;
+  for (let i = 0; i < PARTICLE_CAPACITY; i++) {
+    const a = particles.age[i];
+    if (a < 0) continue;
+    const s = 1 - a / PARTICLE_LIFE_MS; // fade by shrinking
+    pPos.set(particles.x[i], particles.y[i], particles.z[i]);
+    pScl.set(s, s, s);
+    quads.setMatrixAt(n++, mtx.compose(pPos, camQ, pScl));
+  }
+  quads.count = n;
+  quads.instanceMatrix.needsUpdate = true;
+}
+
+// --- audio: created on the first pointerdown (browser gesture rule) ---
+let audio: AudioContext | null = null;
+function thud(multi: boolean): void {
+  if (!audio) return;
+  if (audio.state === 'suspended') void audio.resume();
+  playThud(audio as unknown as AudioCtxLike, multi);
+}
+
+// --- kill juice state ---
+let dyingAt = -1; // performance.now() of the kill, -1 = alive
+let shakeAt = -1e9;
+let shakeMulti = false;
+let popAt = -1e9;
+let lastFrame = performance.now();
+function floatText(text: string, at: Vec2, multi: boolean): void {
+  const el = document.createElement('div');
+  el.textContent = text;
+  el.style.cssText = `position:fixed;left:${at.x}px;top:${at.y}px;transform:translate(-50%,-50%);
+    font:800 ${multi ? 34 : 26}px system-ui,sans-serif;color:${multi ? '#ffe36b' : '#e6fff0'};
+    text-shadow:0 0 10px #3f8;pointer-events:none;user-select:none`;
+  document.body.appendChild(el);
+  const anim = el.animate(
+    [
+      { transform: 'translate(-50%,-50%)', opacity: 1 },
+      { transform: 'translate(-50%,-190%)', opacity: 0 },
+    ],
+    { duration: 700, easing: 'ease-out' },
+  );
+  anim.onfinish = () => el.remove();
+}
+function killGhost(multi: boolean, kills: number, at: Vec2): void {
+  const now = performance.now();
+  dyingAt = now;
+  particles.spawn(0, 1.1, 0);
+  shakeAt = now;
+  shakeMulti = multi;
+  popAt = now;
+  thud(multi);
+  score += kills * POINTS_PER_KILL;
+  scoreEl.textContent = String(score);
+  floatText(killLabel(kills), at, multi);
+}
 function resize(): void {
   const w = window.innerWidth;
   const h = window.innerHeight;
@@ -103,13 +191,15 @@ function onMove(e: PointerEvent): void {
   if (!stroke.isFlick) return;
   samples = []; // one flick, one sweep
   trail = { a: stroke.start, b: stroke.end, t0: performance.now() };
-  if (ghost.root.visible && sweepCapsule(stroke, [ghostTarget()]).length) {
-    ghost.root.visible = false; // same event handler: well inside 50 ms of stroke end
+  const target = ghostTarget();
+  if (ghost.root.visible && dyingAt < 0 && sweepCapsule(stroke, [target]).length) {
+    // same event handler: well inside 50 ms of stroke end
     respawnAt = performance.now() + RESPAWN_MS;
-    scoreEl.textContent = String(++score);
+    killGhost(1 >= MULTI_KILL, 1, target.pos);
   }
 }
 canvas.addEventListener('pointerdown', (e) => {
+  audio ??= new AudioContext();
   pressed = true;
   samples = [{ x: e.clientX, y: e.clientY, t: e.timeStamp }];
 });
@@ -152,7 +242,30 @@ function drawTrail(now: number): void {
 }
 
 renderer.setAnimationLoop((ms: number) => {
-  if (!ghost.root.visible && performance.now() >= respawnAt) ghost.root.visible = true;
+  const now = performance.now();
+  const dt = Math.min(now - lastFrame, 50);
+  lastFrame = now;
+  if (!ghost.root.visible && now >= respawnAt) {
+    ghost.root.visible = true;
+    ghost.root.scale.set(1, 1, 1);
+    dyingAt = -1;
+  }
+  if (dyingAt >= 0 && ghost.root.visible) {
+    const sc = squashScale(now - dyingAt);
+    if (sc) ghost.root.scale.set(sc.x, sc.y, sc.z);
+    else ghost.root.visible = false;
+  }
+  particles.update(dt);
+  drawParticles();
+  const amp = shakeAmplitude(now - shakeAt, shakeMulti);
+  const sx = amp ? (Math.random() * 2 - 1) * amp : 0;
+  const sy = amp ? (Math.random() * 2 - 1) * amp : 0;
+  const tf = amp ? `translate(${sx}px,${sy}px)` : '';
+  canvas.style.transform = tf;
+  overlay.style.transform = tf;
+  const pop = popScale(now - popAt);
+  scoreEl.style.display = 'inline-block';
+  scoreEl.style.transform = `scale(${pop})`;
   animateGhost(ghost, ms / 1000);
   renderer.render(scene, camera);
   drawTrail(performance.now());
