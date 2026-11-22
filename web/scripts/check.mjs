@@ -194,3 +194,53 @@ assert.ok(hash.lastScanned <= 10, `sweep scanned ${hash.lastScanned} of 100`);
 const mainSrc = (await import('node:fs')).readFileSync('src/main.ts', 'utf8');
 assert.ok(mainSrc.includes('sweepHash(') && !mainSrc.includes('sweepCapsule('), 'main sweeps through the hash');
 console.log(`ok: sweep scanned ${hash.lastScanned}/100 ghosts, same hits as brute force; main uses the hash`);
+
+// --- registry: 100 ghost variants (frozen) ---
+const RG = await bundle('src/registry.ts');
+const REG = RG.REGISTRY;
+const BODIES = ['hood', 'blob', 'skull', 'tall', 'squat', 'spindly', 'crowned', 'horned'];
+const ABILITIES = ['march', 'arrow', 'fireball', 'fast-dodge', 'splitter', 'healer', 'tank', 'bomber'];
+assert.equal(REG.length, 100, 'registry has exactly 100 entries');
+const ids = new Set(REG.map((v) => v.id));
+assert.equal(ids.size, 100, 'ids are unique');
+for (let i = 1; i <= 100; i++) assert.ok(ids.has(i), `id ${i} present`);
+const names = new Set();
+const bodyCount = Object.fromEntries(BODIES.map((b) => [b, 0]));
+const abilCount = Object.fromEntries(ABILITIES.map((a) => [a, 0]));
+const hueBand = new Array(12).fill(0);
+let hp5 = 0;
+for (const v of REG) {
+  const where = `registry id ${v.id}`;
+  assert.deepEqual(
+    Object.keys(v).sort(),
+    ['ability', 'body', 'emissive', 'hp', 'hue', 'id', 'name', 'opacity', 'size', 'speed'],
+    `${where}: shape`,
+  );
+  assert.equal(typeof v.name, 'string', `${where}: name is a string`);
+  assert.equal(v.name.trim().split(/\s+/).length, 2, `${where}: name is two words`);
+  const key = v.name.toLowerCase();
+  assert.ok(!names.has(key), `${where}: duplicate name "${v.name}"`);
+  names.add(key);
+  assert.ok(BODIES.includes(v.body), `${where}: body ${v.body}`);
+  assert.ok(ABILITIES.includes(v.ability), `${where}: ability ${v.ability}`);
+  assert.ok(v.hue >= 0 && v.hue <= 360, `${where}: hue range`);
+  assert.ok(v.emissive >= 0.2 && v.emissive <= 1.0, `${where}: emissive range`);
+  assert.ok(v.opacity >= 0.5 && v.opacity <= 0.9, `${where}: opacity range`);
+  assert.ok(v.size >= 0.5 && v.size <= 2.2, `${where}: size range`);
+  assert.ok(Number.isInteger(v.hp) && v.hp >= 1 && v.hp <= 5, `${where}: hp 1..5`);
+  assert.ok(v.speed >= 0.6 && v.speed <= 1.4, `${where}: speed range`);
+  bodyCount[v.body]++;
+  abilCount[v.ability]++;
+  hueBand[Math.min(11, Math.floor(v.hue / 30))]++;
+  if (v.hp === 5) {
+    hp5++;
+    assert.ok(v.size >= 2.0, `${where}: hp 5 is a mini-boss (size >= 2.0)`);
+    assert.ok(v.speed <= 0.7, `${where}: hp 5 is slow (speed <= 0.7)`);
+  }
+}
+for (const b of BODIES) assert.ok(bodyCount[b] >= 8, `body ${b} >= 8 (has ${bodyCount[b]})`);
+for (const a of ABILITIES) assert.ok(abilCount[a] >= 8, `ability ${a} >= 8 (has ${abilCount[a]})`);
+hueBand.forEach((n, b) => assert.ok(n >= 6, `hue band ${b * 30}-${b * 30 + 29} >= 6 (has ${n})`));
+assert.equal(hp5, 5, 'exactly 5 hp-5 mini-bosses');
+const hpDist = [1, 2, 3, 4, 5].map((h) => REG.filter((v) => v.hp === h).length);
+console.log(`ok: registry 100 entries; bodies ${BODIES.map((b) => bodyCount[b]).join('/')}; abilities ${ABILITIES.map((a) => abilCount[a]).join('/')}; hp ${hpDist.join('/')}; min hue band ${Math.min(...hueBand)}`);
