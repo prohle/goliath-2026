@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { REGISTRY } from '../src/registry.ts';
 
-const BODIES = ['hood', 'blob', 'skull', 'tall', 'squat', 'spindly', 'crowned', 'horned'];
+const BODIES = ['hood', 'blob', 'skull', 'tall', 'squat', 'spindly', 'crowned', 'horned', 'crawler'];
 const errors = [];
 const ids = new Set();
 for (const g of REGISTRY) {

@@ -1,4 +1,4 @@
-# GOLIATH ghost bodies: the 8 silhouettes, built procedurally with bmesh + subdivision.
+# GOLIATH ghost bodies: the 9 silhouettes, built procedurally with bmesh + subdivision.
 # Shared by build_bodies.py (glTF export) and render_sheet.py (contact sheet). No assets.
 #
 # Conventions: Blender units are meters, Z up, the ghost faces -Y, its base sits at z = 0 and a
@@ -14,7 +14,7 @@ from mathutils import Euler, Matrix, Vector
 
 TAU = 2 * math.pi
 FRONT = -math.pi / 2
-BODIES = ('hood', 'blob', 'skull', 'tall', 'squat', 'spindly', 'crowned', 'horned')
+BODIES = ('hood', 'blob', 'skull', 'tall', 'squat', 'spindly', 'crowned', 'horned', 'crawler')
 BODY, EYE, VOID, ACCENT = range(4)
 SLOTS = ('Body', 'Eye', 'Void', 'Accent')
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -528,8 +528,158 @@ def body_skull():
     return parts
 
 
+class Torn(Hooded):
+    """The crawler's torso: a hood cut through the waist, the rim torn into uneven teeth."""
+
+    def point(self, i, z, r, th):
+        x, y, z2 = super().point(i, z, r, th)
+        k = clamp((0.09 - z) / 0.09)
+        if k > 0:
+            rag = (0.7 * max(0.0, math.sin(7 * th + 1.0)) ** 3 + 0.5 * max(0.0, math.sin(4 * th + 2.2)) ** 4
+                   + 0.3 * max(0.0, math.sin(11 * th + 0.4)) ** 6)
+            z2 -= 0.075 * rag * k
+            x, y = x * (1 + 0.07 * k * rag), y * (1 + 0.07 * k * rag)
+        return x, y, z2
+
+
+def _bend(phi0, phi1, zt, origin):
+    """Map a straight lathe frame (axis +Z, front -Y) onto a spine that starts lying at phi0 from
+    vertical and arches up to phi1 by local height zt. y > 0 (the back) rotates toward +Z."""
+    def phi(z):
+        t = clamp(z / zt)
+        return phi0 + (phi1 - phi0) * t * t * (3 - 2 * t)
+
+    step, table = 0.002, [Vector((0, 0, 0))]
+    for k in range(int(0.6 / step)):
+        a = phi((k + 0.5) * step)
+        table.append(table[-1] + Vector((0, -math.sin(a), math.cos(a))) * step)
+
+    def spine(z):
+        if z <= 0:
+            return table[0] + Vector((0, -math.sin(phi0), math.cos(phi0))) * z
+        f = min(z / step, len(table) - 1.001)
+        k = int(f)
+        return table[k].lerp(table[k + 1], f - k)
+
+    def xf(p):
+        a = phi(p.z)
+        return origin + spine(p.z) + Vector((p.x, p.y * math.cos(a), p.y * math.sin(a)))
+    return xf
+
+
+def _rigid(phi, origin):
+    def xf(p):
+        return origin + Vector((p.x, p.y * math.cos(phi) - p.z * math.sin(phi), p.y * math.sin(phi) + p.z * math.cos(phi)))
+    return xf
+
+
+def _apply(me, xf):
+    for v in me.vertices:
+        v.co = xf(v.co)
+    me.update()
+    return me
+
+
+def _ik(sh, wr, l1, l2, pole):
+    d = wr - sh
+    dist = min(d.length, l1 + l2 - 1e-3)
+    n = d.normalized()
+    a = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist)
+    h = math.sqrt(max(l1 * l1 - a * a, 0.0))
+    side = (pole - n * pole.dot(n)).normalized()
+    return sh + n * a + side * h, sh + n * dist
+
+
+CRAWL_POSES = {  # wrist targets (x, y, z) for the right hand; the left mirrors with a small offset
+    'drag': (Vector((0.40, -0.50, 0.05)), Vector((-0.38, -0.47, 0.05)), 0.40),   # planted beside the face
+    'reach': (Vector((0.31, -0.84, 0.10)), Vector((-0.27, -0.78, 0.13)), 0.22),  # flung out ahead
+}
+
+
+def body_crawler(pose='drag'):
+    """Half a ghost, cut through the waist, dragging itself on two long arms. Lies at ~12 degrees,
+    the spine arches up to the shoulders, the cowl tips back so the eyes look up at the giant.
+    The flourish: the spine itself trails out of the torn waist, five vertebrae on the floor."""
+    torso = Torn([(0.05, 0.13), (0.0, 0.205), (0.07, 0.21), (0.14, 0.215), (0.21, 0.212), (0.26, 0.19),
+                  (0.30, 0.14), (0.33, 0.06)],
+                 recess_z=2.0, recess_depth=0.0, brim=0.0, folds=0.16, fold_top=0.14, hem_wave=0.0,
+                 shoulder=0.36, shoulder_z=0.215, sy=0.68, tip_back=0.0, tip_side=0.0, segs=14)
+    head = Hooded([(0.0, 0.13), (0.04, 0.17), (0.08, 0.188), (0.115, 0.194), (0.15, 0.192),
+                   (0.185, 0.18), (0.22, 0.16), (0.255, 0.12), (0.28, 0.06)],
+                  recess_z=0.125, recess_h=0.062, recess_w=0.78, folds=0.0, hem_wave=0.0, shoulder=0.0,
+                  brim=0.26, tip_back=0.09, tip_side=0.03, segs=16)
+
+    t_me = torso.mesh()
+    t_me.polygons.foreach_set('material_index', [VOID if p.center.z < 0.09 and p.normal.z < -0.5 else BODY
+                                                 for p in t_me.polygons])
+    xf0 = _bend(math.radians(84), math.radians(60), 0.30, Vector((0, 0, 0)))
+    lift = -min(xf0(v.co).z for v in t_me.vertices)
+    t_xf = _bend(math.radians(84), math.radians(60), 0.30, Vector((0, 0, lift)))
+    _apply(t_me, t_xf)
+    neck = t_xf(Vector((0, 0.03, 0.25)))
+    h_xf = _rigid(math.radians(-14), neck)  # the cowl tips back: the face looks 14 degrees up
+    parts = [t_me, _apply(head.mesh(), h_xf)]
+    for side in (1, -1):  # eye pits, low-poly: they sit deep in the cowl
+        e = head.surface(head.recess_z, FRONT + side * 0.46) + Vector((0, -0.018, 0))
+        parts.append(_apply(finish(ellipsoid(e, (0.027, 0.018, 0.031), u=8, v=6), role=EYE, subd=0), h_xf))
+
+    def tube(pts, radii, sides, role=BODY, flat=(1.0, 1.0)):
+        for p in pts:
+            p.z = max(p.z, 0.004)
+        parts.append(finish(sweep(pts, radii, sides=sides, flat=flat), role=role, subd=0))
+
+    down = Vector((0, 0, -1))
+    right, left, curl = CRAWL_POSES[pose]
+    for side, wr in ((1, right), (-1, left)):
+        sh = t_xf(Vector((side * 0.25, 0.03, 0.215)))
+        el, wr = _ik(sh, wr, 0.31, 0.37, Vector((side * 0.8, 0.25, 1.0)))
+        pts = [sh.lerp(el, t / 4) for t in range(5)] + [el.lerp(wr, t / 5) for t in range(1, 6)]
+        radii = [0.05, 0.043, 0.037, 0.034, 0.034, 0.03, 0.028, 0.026, 0.024, 0.022]
+        tube(pts, radii, 7)
+        fwd = Vector((wr.x - el.x, wr.y - el.y, 0)).normalized()
+        lat = fwd.cross(Vector((0, 0, 1)))
+        parts.append(finish(ellipsoid(wr + fwd * 0.02 + Vector((0, 0, -0.012)), (0.042, 0.05, 0.018),
+                                      rot=(0, 0, math.atan2(fwd.x, -fwd.y)), u=8, v=5), subd=0))
+        for k in (-1, 0, 1):  # three long claws, raked into the floor
+            p = wr + fwd * 0.04 + lat * 0.022 * k
+            d = (fwd + lat * 0.28 * k + down * 0.15).normalized()
+            fp, fr = [p.copy()], [0.011]
+            for step in range(1, 6):
+                d = (d + down * curl * (1.3 if side < 0 and k == 1 else 1.0)).normalized()
+                p = p + d * (0.12 / 5)
+                fp.append(p.copy())
+                fr.append(0.011 - 0.0017 * step)
+            tube(fp, fr, 4)
+
+    for k, th in enumerate((FRONT + 0.5, FRONT - 1.1, FRONT + 1.9, -FRONT - 0.6)):  # torn strips
+        p0 = t_xf(Vector(torso.point(0, 0.0, 0.205, th)) * 0.97)
+        n = 6
+        pts = [Vector((p0.x + 0.03 * math.sin(2.3 * i + k), p0.y + (0.05 + 0.012 * k) * i,
+                       p0.z * (1 - i / (n - 1)) ** 2)) for i in range(n)]
+        tube(pts, [0.024 * (1 - i / n) + 0.004 for i in range(n)], 4, flat=(1.0, 0.4))
+
+    base = t_xf(Vector((0, 0.02, 0.03)))  # the flourish: the spine drags out of the torn waist
+    for i in range(5):
+        s = 1 - 0.1 * i
+        c = Vector((0.022 * math.sin(1.4 * i), base.y + 0.062 * i, max(0.024 * s, base.z - 0.075 * i)))
+        parts.append(finish(ellipsoid(c, (0.03 * s, 0.024 * s, 0.022 * s), u=6, v=4), role=ACCENT, subd=0))
+        parts.append(finish(ellipsoid(c + Vector((0, 0.004, 0.012 * s)), (0.052 * s, 0.011, 0.01), u=4, v=3),
+                            role=ACCENT, subd=0))
+
+    lo = min(v.co.y for me in parts for v in me.vertices)
+    hi = max(v.co.y for me in parts for v in me.vertices)
+    for me in parts:  # origin at the middle of the footprint, nothing under the floor
+        for v in me.vertices:
+            v.co.y -= (lo + hi) / 2
+            v.co.z = max(v.co.z, 0.003)
+    CRAWL_HAND_Y[pose] = (right.y + left.y) / 2 - (lo + hi) / 2
+    return parts
+
+
+CRAWL_HAND_Y = {}  # filled by body_crawler: the planted hands' y in the exported mesh frame
+
 BUILDERS = dict(hood=body_hood, blob=body_blob, skull=body_skull, tall=body_tall, squat=body_squat,
-                spindly=body_spindly, crowned=body_crowned, horned=body_horned)
+                spindly=body_spindly, crowned=body_crowned, horned=body_horned, crawler=body_crawler)
 
 
 # ---------------------------------------------------------------------------- materials
@@ -583,6 +733,8 @@ def template_materials(body):
     base, glow, eye = ghost_colors(200, 0.5)
     accent = (principled(f'{body}_Accent', srgb_to_linear((0.95, 0.72, 0.25)), rough=0.25, metallic=1.0)
               if body == 'crowned' else
+              principled(f'{body}_Accent', srgb_to_linear((0.86, 0.8, 0.66)), rough=0.6, coat=0.2)  # bone
+              if body == 'crawler' else
               principled(f'{body}_Accent', srgb_to_linear((0.16, 0.12, 0.11)), rough=0.35, coat=0.6))
     return [principled(f'{body}_Body', base, glow, 0.8, alpha=0.8, rough=0.45, coat=0.3),
             principled(f'{body}_Eye', eye, eye, 8.0, rough=0.2),
@@ -591,7 +743,7 @@ def template_materials(body):
 
 
 def build_all():
-    """Build the 8 template meshes. Returns {body: mesh}."""
+    """Build the 9 template meshes. Returns {body: mesh}."""
     out = {}
     for body in BODIES:
         out[body] = merge(f'ghost_{body}', BUILDERS[body](), template_materials(body))

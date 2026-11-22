@@ -50,6 +50,14 @@ the web queue 2.7-2.11 is on hold until the founder is satisfied with the on-dev
 - [ ] 3.0 The Blender art pass: model the 8 body silhouettes procedurally with craft, export the
       registry's 100 variants as a contact sheet PNG (the founder reviews it) and the 8 bodies as
       glTF for Unity. data/registry.json becomes the shared frozen data.
+- [ ] 3.6 THE BESTIARY (the founder rejected the parameter-space sheet 2026-11-22: "the ghosts are
+      very much the same"): Opus designs all 100 individually - appearance, colours, movement, gross
+      detail, death - as data/bestiary.json + design/bestiary.md, with a uniqueness validator. No
+      duplicates. This is the spec for everything visual from here.
+- [ ] 3.7 The creature builder: Blender implements the bestiary - each creature built from its own
+      design entry (mutations are real geometry: exposed ribs, wounds, lost bones, hanging parts), not
+      from a shared template with colour swaps. Re-render the sheet.
+- [ ] 3.8 Movement mapping: each bestiary entry's movement spec becomes Unity gait parameters.
 - [ ] 3.0b Deploy procedure: unity/DEPLOY.md + unity/deploy.ps1, adapted from the verified Kiln
       guide (clean install, OCMS fallback, launch + logcat verify). One command, APK to headset.
 - [ ] 3.1 `unity/` project scaffold: Unity 6, URP, Meta XR SDK, passthrough scene, hand tracking

@@ -135,7 +135,7 @@ public class KillJuice : MonoBehaviour
         float s = factory.WorldScale;
         float h = sweep != null ? sweep.HitCentreHeight : 1.1f;
         for (int i = 0; i < killed.Count; i++)
-            SpawnParticles(killed[i].transform.position + Vector3.up * (h * s));
+            SpawnParticles(killed[i].transform.position + Vector3.up * (h * s * killed[i].HeightK));
         shakeAt = Time.unscaledTime;
         shakeMulti = multi;
         source.PlayOneShot(multi ? thudMulti : thud);

@@ -19,6 +19,7 @@ included in the built APK under their own licences.
 | Universal Render Pipeline | `com.unity.render-pipelines.universal` | Unity Companion License |
 | TextMeshPro (inside uGUI) and its essential-resources font | `com.unity.ugui` | Unity Companion License |
 | XR Plug-in Management, Oculus XR Plugin | `com.unity.xr.management`, `com.unity.xr.oculus` | Unity Companion License |
+| glTFast (imports `Assets/Art/*.glb`; optional, for the crawler) | `com.unity.cloud.gltfast` | Apache License 2.0 |
 
 ## Open licence question for the entrant
 

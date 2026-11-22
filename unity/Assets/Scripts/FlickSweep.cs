@@ -81,7 +81,7 @@ public class FlickSweep : MonoBehaviour
         {
             Ghost g = live[i];
             if (!g.Alive) continue;
-            Vector3 centre = g.transform.position + Vector3.up * (hitCentreHeight * scale);
+            Vector3 centre = g.transform.position + Vector3.up * (hitCentreHeight * scale * g.HeightK);
             if (!recognizer.Project(centre, out Vector2 p, out float depth)) continue;
             float r = ghostRadius * scale * k / depth;
             if (DistToSegment(p, f.StartPx, f.EndPx) <= r + marginPx) hits.Add(g);

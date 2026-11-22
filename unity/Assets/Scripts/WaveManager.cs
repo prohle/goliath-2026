@@ -22,6 +22,8 @@ public class WaveManager : MonoBehaviour
     [Header("Spawn bounds (Unity-only)")]
     [Tooltip("Ring fallback radius in metres around the head (the brief's 3 m ring).")]
     [SerializeField] float spawnRingRadius = 3f;
+    [Tooltip("Crawlers come only from the front edge: this arc of the ring, centred on where the head looks.")]
+    [SerializeField] float crawlerFrontArcDeg = 60f;
 
     GhostFactory factory;
     int size;
@@ -92,9 +94,13 @@ public class WaveManager : MonoBehaviour
 
     void SpawnOne()
     {
-        float a = Random.value * Mathf.PI * 2f;
+        bool crawl = factory.HasCrawler && Random.value < factory.CrawlerShare;
+        Vector3 fwd = factory.HeadForwardLocal;
+        float a = crawl
+            ? Mathf.Atan2(fwd.z, fwd.x) + (Random.value - 0.5f) * crawlerFrontArcDeg * Mathf.Deg2Rad
+            : Random.value * Mathf.PI * 2f;
         Vector3 head = factory.HeadLocal;
         Vector3 p = new Vector3(head.x + Mathf.Cos(a) * spawnRingRadius, 0f, head.z + Mathf.Sin(a) * spawnRingRadius);
-        if (!factory.Spawn(p, Mathf.Pow(speedGrowth, Wave - 1))) Killed(); // over capacity: never existed
+        if (!factory.Spawn(p, Mathf.Pow(speedGrowth, Wave - 1), crawl)) Killed(); // over capacity: never existed
     }
 }

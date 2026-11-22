@@ -2,6 +2,8 @@
 # name, rendered with EEVEE to tools/out/ghost-sheet.png (4096x4096).
 #   blender -b --python blender/render_sheet.py                 # full render
 #   blender -b --python blender/render_sheet.py -- --preview    # 1024 px, 16 samples
+#   blender -b --python blender/render_sheet.py -- --crawler-only   # just tools/out/crawler-preview.png
+# Every run also renders tools/out/crawler-preview.png (the crawler mid-drag and reaching).
 import math
 import os
 import sys
@@ -55,7 +57,7 @@ def main():
         for slot, mat in ((0, body_mat), (1, eye_mat)):
             ob.material_slots[slot].link = 'OBJECT'
             ob.material_slots[slot].material = mat
-        hover = 0.0 if g['body'] in ('blob', 'squat') else 0.05 * g['size']
+        hover = 0.0 if g['body'] in ('blob', 'squat', 'crawler') else 0.05 * g['size']
         ob.location = (x, y, hover)
         ob.scale = (g['size'],) * 3
         jitter = math.radians(((g['id'] * 37) % 13 - 6))
@@ -101,9 +103,31 @@ def main():
     print(f'RENDER engine={scene.render.engine} {res[0]}x{res[1]} seconds={dt:.1f} bytes={size} -> {scene.render.filepath}')
 
 
+def crawler_preview():
+    """tools/out/crawler-preview.png: the crawler alone and large, mid-drag (left) and reaching (right),
+    on the bodies-preview studio."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    mats = gb.template_materials('crawler')
+    for x, pose in ((-0.75, 'drag'), (0.75, 'reach')):
+        me = gb.merge(f'crawler_{pose}', gb.body_crawler(pose), mats)
+        ob = bpy.data.objects.new(me.name, me)
+        scene.collection.objects.link(ob)
+        ob.location = (x, 0, 0)
+        ob.rotation_euler = (0, 0, math.radians(-62))  # three-quarter side: the drag reads along the floor
+        print(f'CRAWLER {pose:5s} tris={gb.triangles(me)} size_m={ob.dimensions.x:.2f}x{ob.dimensions.y:.2f}x{ob.dimensions.z:.2f}')
+    coords = [(x, y, z) for x in (-1.35, 1.35) for y in (-0.6, 0.6) for z in (0.0, 0.6)]
+    gb.studio(scene, coords, az_deg=22, el_deg=22, lens=70, res=(2400, 1200), samples=32)
+    scene.render.filepath = os.path.join(gb.REPO, 'tools', 'out', 'crawler-preview.png')
+    bpy.ops.render.render(write_still=True)
+    print('PREVIEW', scene.render.filepath)
+
+
 if __name__ == '__main__':
     try:
-        main()
+        if '--crawler-only' not in sys.argv:
+            main()
+        crawler_preview()
     except Exception:
         traceback.print_exc()
         sys.exit(1)

@@ -198,7 +198,8 @@ console.log(`ok: sweep scanned ${hash.lastScanned}/100 ghosts, same hits as brut
 // --- registry: 100 ghost variants (frozen) ---
 const RG = await bundle('src/registry.ts');
 const REG = RG.REGISTRY;
-const BODIES = ['hood', 'blob', 'skull', 'tall', 'squat', 'spindly', 'crowned', 'horned'];
+const BODIES = ['hood', 'blob', 'skull', 'tall', 'squat', 'spindly', 'crowned', 'horned', 'crawler'];
+const CRAWLER_ABILITIES = ['march', 'fast-dodge', 'splitter', 'bomber', 'healer'];
 const ABILITIES = ['march', 'arrow', 'fireball', 'fast-dodge', 'splitter', 'healer', 'tank', 'bomber'];
 assert.equal(REG.length, 100, 'registry has exactly 100 entries');
 const ids = new Set(REG.map((v) => v.id));
@@ -229,6 +230,12 @@ for (const v of REG) {
   assert.ok(v.size >= 0.5 && v.size <= 2.2, `${where}: size range`);
   assert.ok(Number.isInteger(v.hp) && v.hp >= 1 && v.hp <= 5, `${where}: hp 1..5`);
   assert.ok(v.speed >= 0.6 && v.speed <= 1.4, `${where}: speed range`);
+  if (v.body === 'crawler') {
+    assert.equal(v.hp, 2, `${where}: crawler hp 2`);
+    assert.ok(v.speed <= 0.7, `${where}: crawler speed <= 0.7`);
+    assert.ok(v.size >= 0.7 && v.size <= 1.1, `${where}: crawler size 0.7-1.1`);
+    assert.ok(CRAWLER_ABILITIES.includes(v.ability), `${where}: crawler cannot have ${v.ability}`);
+  }
   bodyCount[v.body]++;
   abilCount[v.ability]++;
   hueBand[Math.min(11, Math.floor(v.hue / 30))]++;
@@ -238,7 +245,12 @@ for (const v of REG) {
     assert.ok(v.speed <= 0.7, `${where}: hp 5 is slow (speed <= 0.7)`);
   }
 }
-for (const b of BODIES) assert.ok(bodyCount[b] >= 8, `body ${b} >= 8 (has ${bodyCount[b]})`);
+for (const b of BODIES) assert.equal(bodyCount[b], b === 'crawler' ? 12 : 11, `body ${b} count (has ${bodyCount[b]})`);
+{
+  const fs = await import('node:fs');
+  const json = JSON.parse(fs.readFileSync(new URL('../../data/registry.json', import.meta.url), 'utf8'));
+  assert.deepEqual(json.ghosts, REG, 'data/registry.json matches src/registry.ts (run node scripts/export-registry.mjs)');
+}
 for (const a of ABILITIES) assert.ok(abilCount[a] >= 8, `ability ${a} >= 8 (has ${abilCount[a]})`);
 hueBand.forEach((n, b) => assert.ok(n >= 6, `hue band ${b * 30}-${b * 30 + 29} >= 6 (has ${n})`));
 assert.equal(hp5, 5, 'exactly 5 hp-5 mini-bosses');

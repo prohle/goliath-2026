@@ -20,9 +20,11 @@ by flicking your finger. The chimera is the entry: many models, many engines, on
 ## What it must never do
 
 - **Never ship a dead end.** The web build must be playable in one click, no install, no tutorial.
-- **Every enemy is one ability, one look, one funny death, drawn from a fixed parameter space.** The
-  roster is a seeded registry of 100 variants (haiku-generated, reproducible); abilities come from a
-  fixed pool of eight; HP runs 1-5. A 101st bespoke enemy is a spec error. Projectiles are flickable.
+- **Every one of the 100 is an individually designed creature** - the bestiary comes first: each has
+  its own appearance, its own colours, its own movement, its own gross detail. No two may share a
+  design. The bestiary is the spec; the build implements it, never the reverse.
+- **Gross beats cute.** Blood, exposed bone, wounds, decay - gothic and alive. The comedy stays in
+  the grumbles and the deaths, not in the design.
 - **Three verbs only:** the flick (1 damage, fast stroke), the fist smash (instant kill in a radius,
   3 s cooldown), and the lift (a slow drag on a ghost grabs it; it dangles and argues; release drops
   it for 1 damage). No fourth verb ever.

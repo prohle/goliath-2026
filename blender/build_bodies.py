@@ -1,4 +1,4 @@
-# Build the 8 GOLIATH body templates and export each as unity/Assets/Art/<body>.glb
+# Build the 9 GOLIATH body templates and export each as unity/Assets/Art/<body>.glb
 # (selected object only, Y-up, meters, named materials).
 #   blender -b --python blender/build_bodies.py                  # export
 #   blender -b --python blender/build_bodies.py -- --preview     # also render tools/out/bodies-preview.png
@@ -40,11 +40,12 @@ def main():
         dims = ob.dimensions
         print(f'BODY {body:8s} tris={tris:5d} size_m={dims.x:.2f}x{dims.y:.2f}x{dims.z:.2f} -> {path}')
     print(f'BODIES {len(objects)} total_tris={total}')
+    print(f"CRAWLER planted hands at mesh y={gb.CRAWL_HAND_Y['drag']:.3f} (Unity z={-gb.CRAWL_HAND_Y['drag']:.3f})")
 
     if '--preview' in argv:
         for i, ob in enumerate(objects.values()):
-            ob.location = ((i - 3.5) * 1.0, 0, 0)
-        coords = [(x, y, z) for x in (-4.0, 4.0) for y in (-0.5, 0.5) for z in (0.0, 1.6)]
+            ob.location = ((i - (len(objects) - 1) / 2) * 1.0, 0, 0)
+        coords = [(x, y, z) for x in (-4.5, 4.5) for y in (-0.5, 0.5) for z in (0.0, 1.6)]
         gb.studio(scene, coords, az_deg=20, el_deg=12, lens=70, res=(2400, 700), samples=24)
         scene.render.filepath = os.path.join(gb.REPO, 'tools', 'out', 'bodies-preview.png')
         bpy.ops.render.render(write_still=True)

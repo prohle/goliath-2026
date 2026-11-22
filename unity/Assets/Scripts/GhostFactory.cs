@@ -5,7 +5,8 @@ using UnityEngine;
 /// Builds the one ghost soldier and owns the live horde. The mesh is a procedural copy of web
 /// ghost.ts (capsule torso, cone hood, two eye pits): 172 triangles, two submeshes (body, eyes).
 /// All ghosts live under a runtime "Horde" root that KillJuice rotates about the head for the shake.
-/// One enemy type, forever.
+/// One enemy type, forever, with one ninth body: the crawler (task 3.5), the Blender crawler.glb
+/// dragging itself on its hands. It is the same enemy (same flick, same squash), just low and slow.
 /// </summary>
 public class GhostFactory : MonoBehaviour
 {
@@ -29,6 +30,30 @@ public class GhostFactory : MonoBehaviour
     [SerializeField] float speedJitter = 0.2f;
     [SerializeField] int capacity = 512; // web: horde.ts HORDE_CAPACITY
 
+    [Header("Crawler (task 3.5; Unity-only)")]
+    [Tooltip("Assets/Art/crawler.glb, imported by glTFast. Unassigned = no crawlers, the soldier only.")]
+    [SerializeField] GameObject crawlerModel;
+    [Tooltip("Share of spawns that crawl: 12 of the registry's 100 variants are crawlers.")]
+    [SerializeField] float crawlerShare = 0.12f;
+    [Tooltip("Blender metres to web units: the Blender hood is 1.04 m, the web soldier 2.25 units.")]
+    [SerializeField] float crawlerMeshScale = 2.2f;
+    [SerializeField] float crawlerSpeedMul = 0.5f;
+    [Tooltip("Crawlers are already low: they stop nearer than the soldier's 2 m.")]
+    [SerializeField] float crawlerReachDist = 1.2f;
+    [Tooltip("One reach-and-plant plus one pull, seconds.")]
+    [SerializeField] float crawlCycleS = 0.9f;
+    [Tooltip("Mesh metres: the planted hands sit this far ahead of the origin (build_bodies.py prints it).")]
+    [SerializeField] float crawlHandForward = 0.428f;
+    [Tooltip("Mesh metres: the torn waist rests this far behind the origin.")]
+    [SerializeField] float crawlRearBack = 0.4f;
+    [SerializeField] float crawlReachPitchDeg = 7f;
+    [SerializeField] float crawlPullPitchDeg = 9f;
+    [SerializeField] float crawlRollDeg = 5f;
+    [Tooltip("Share of the march speed kept during the reach beat; the pull beat makes up the rest.")]
+    [SerializeField] float crawlCreep = 0.15f;
+    [Tooltip("Mesh metres: hit and particle centre height (the chest), against the soldier's 1.1.")]
+    [SerializeField] float crawlerHitHeight = 0.3f;
+
     [Header("Walk (web horde.ts ghostMatrix)")]
     [SerializeField] float stepRate = 6f;
     [SerializeField] float bobHeight = 0.12f;
@@ -50,6 +75,8 @@ public class GhostFactory : MonoBehaviour
 
     readonly List<Ghost> live = new List<Ghost>();
     Mesh mesh;
+    Mesh crawlerMesh;
+    Material[] crawlerSlots; // per submesh: null = the ghost's own body material
     Material bodyTemplate;
     Material eyeMaterial;
     Transform horde;
@@ -61,6 +88,20 @@ public class GhostFactory : MonoBehaviour
     public Transform Horde => horde;
     public Material UnlitMaterial => unlitMaterial;
     public Vector3 HeadLocal { get; private set; }
+    public Vector3 HeadForwardLocal { get; private set; } = Vector3.forward;
+    public bool HasCrawler => crawlerMesh != null;
+    public float CrawlerShare => crawlerShare;
+    public float CrawlerReachDist => crawlerReachDist;
+    public float CrawlerMeshScale => crawlerMeshScale;
+    public float CrawlCycleS => crawlCycleS;
+    public float CrawlHandForward => crawlHandForward;
+    public float CrawlRearBack => crawlRearBack;
+    public float CrawlReachPitchDeg => crawlReachPitchDeg;
+    public float CrawlPullPitchDeg => crawlPullPitchDeg;
+    public float CrawlRollDeg => crawlRollDeg;
+    public float CrawlCreep => crawlCreep;
+    /// <summary>Hit centre height as a multiple of FlickSweep's soldier height (1.1).</summary>
+    public float CrawlerHeightK => crawlerHitHeight * crawlerMeshScale / 1.1f;
     public float WorldScale => worldScale;
     public float ReachDist => reachDist;
     public float DriftAmplitude => driftAmplitude;
@@ -97,32 +138,72 @@ public class GhostFactory : MonoBehaviour
         bodyTemplate.SetColor("_EmissionColor", emissiveColor * emissiveIntensity);
         eyeMaterial = new Material(unlitMaterial);
         eyeMaterial.SetColor("_BaseColor", Color.black); // web: MeshBasicMaterial 0x000000
+        SetUpCrawler();
+    }
+
+    /// <summary>Take the mesh out of the imported glb and map its slots (Body, Eye, Void, Accent) by name.</summary>
+    void SetUpCrawler()
+    {
+        if (crawlerModel == null) return;
+        MeshFilter mf = crawlerModel.GetComponentInChildren<MeshFilter>(true);
+        MeshRenderer src = crawlerModel.GetComponentInChildren<MeshRenderer>(true);
+        if (mf == null || mf.sharedMesh == null || src == null)
+        {
+            Debug.LogError("GhostFactory: Crawler Model has no mesh; is glTFast installed? Crawlers are off.");
+            return;
+        }
+        crawlerMesh = mf.sharedMesh;
+        Material glow = new Material(unlitMaterial);
+        glow.SetColor("_BaseColor", new Color(0.85f, 1f, 0.92f, 1f));
+        Material bone = new Material(ghostMaterial);
+        bone.SetColor("_BaseColor", new Color(0.86f, 0.8f, 0.66f, 1f));
+        bone.DisableKeyword("_EMISSION");
+        Material[] imported = src.sharedMaterials;
+        crawlerSlots = new Material[crawlerMesh.subMeshCount];
+        for (int i = 0; i < crawlerSlots.Length; i++)
+        {
+            string n = i < imported.Length && imported[i] != null ? imported[i].name : "Body";
+            crawlerSlots[i] = n.Contains("Eye") ? glow : n.Contains("Void") ? eyeMaterial : n.Contains("Accent") ? bone : null;
+        }
     }
 
     void Update()
     {
         if (recognizer != null && recognizer.Head != null)
+        {
             HeadLocal = horde.InverseTransformPoint(recognizer.Head.position);
+            Vector3 fwd = horde.InverseTransformDirection(recognizer.Head.forward);
+            fwd.y = 0f;
+            if (fwd.sqrMagnitude > 1e-6f) HeadForwardLocal = fwd.normalized;
+        }
     }
 
     /// <summary>Spawn one ghost at a Horde-local floor point. False when over capacity (web: it never existed).</summary>
-    public bool Spawn(Vector3 local, float waveSpeedMul)
+    public bool Spawn(Vector3 local, float waveSpeedMul, bool crawler = false)
     {
+        crawler &= HasCrawler;
         if (live.Count >= capacity) return false;
         GameObject root = new GameObject("Ghost");
         root.transform.SetParent(horde, false);
         GameObject bodyGo = new GameObject("Body");
         bodyGo.transform.SetParent(root.transform, false);
-        bodyGo.AddComponent<MeshFilter>().sharedMesh = mesh;
+        bodyGo.AddComponent<MeshFilter>().sharedMesh = crawler ? crawlerMesh : mesh;
         MeshRenderer mr = bodyGo.AddComponent<MeshRenderer>();
         Material mat = new Material(bodyTemplate);
-        mr.sharedMaterials = new[] { mat, eyeMaterial };
+        if (crawler)
+        {
+            Material[] slots = new Material[crawlerSlots.Length];
+            for (int i = 0; i < slots.Length; i++) slots[i] = crawlerSlots[i] != null ? crawlerSlots[i] : mat;
+            mr.sharedMaterials = slots;
+        }
+        else mr.sharedMaterials = new[] { mat, eyeMaterial };
         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         mr.receiveShadows = false;
 
         Ghost g = root.AddComponent<Ghost>();
         float speed = baseSpeed * waveSpeedMul * (1f - speedJitter * 0.5f + Random.value * speedJitter);
-        g.Init(this, bodyGo.transform, mat, local, speed, Random.value * Mathf.PI * 2f, Random.value * 10f);
+        if (crawler) speed *= crawlerSpeedMul;
+        g.Init(this, bodyGo.transform, mat, local, speed, Random.value * Mathf.PI * 2f, Random.value * 10f, crawler);
         live.Add(g);
         return true;
     }

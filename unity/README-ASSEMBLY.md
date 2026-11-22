@@ -104,7 +104,7 @@ Then build this, top to bottom. Prefabs are in the Project window under
 | 3 | `OVRCameraRig/TrackingSpace/CenterEyeAnchor` | already in the prefab | Camera (tag **MainCamera**) | Camera → **Environment → Background Type: Solid Color**, colour **(0,0,0) with A = 0**. **Rendering → Post Processing off**. The scripts find the head as `Camera.main`, else by the name `CenterEyeAnchor`. |
 | 4 | `OVRHandPrefab` (left) | drag prefab `OVRHandPrefab` onto `TrackingSpace/LeftHandAnchor` | OVRHand, OVRSkeleton, OVRMesh, OVRMeshRenderer, SkinnedMeshRenderer | OVRHand **Hand Type: Hand Left**; OVRSkeleton **Skeleton Type: Hand Left**; OVRMesh **Mesh Type: Hand Left**. Optional: untick **Skinned Mesh Renderer** so your real hand shows through passthrough. |
 | 5 | `OVRHandPrefab` (right) | drag prefab onto `TrackingSpace/RightHandAnchor` | same as #4 | same as #4 with **Right**. |
-| 6 | `Game` | GameObject → Create Empty, position (0,0,0) | **FlickRecognizer**, **FlickSweep**, **GhostFactory**, **WaveManager**, **KillJuice**, **GameManager**, AudioSource (added by KillJuice) | **GhostFactory → Ghost Material** (`ghostMaterial`) = `M_Ghost`; **GhostFactory → Unlit Material** (`unlitMaterial`) = `M_Unlit`. Nothing else to wire. |
+| 6 | `Game` | GameObject → Create Empty, position (0,0,0) | **FlickRecognizer**, **FlickSweep**, **GhostFactory**, **WaveManager**, **KillJuice**, **GameManager**, AudioSource (added by KillJuice) | **GhostFactory → Ghost Material** (`ghostMaterial`) = `M_Ghost`; **GhostFactory → Unlit Material** (`unlitMaterial`) = `M_Unlit`. Optional, the crawler: **GhostFactory → Crawler Model** (`crawlerModel`) = `Assets/Art/crawler.glb` (see "The crawler"). Nothing else to wire. |
 
 Add all six scripts to the one `Game` object: they find each other with `GetComponent`, and they
 find the hands at runtime (any `OVRSkeleton` with an `OVRHand` on the same object; the fingertip is
@@ -128,6 +128,21 @@ How it plays: raise a hand, flick your index finger across a ghost as seen from 
 flick starts the game; ghosts spawn around you, march at your head, and cost a life when they get
 within 2 m (web `GHOST_REACH_DIST`). Three lives. Game over shows the score and "Flick."; a flick at
 least 2 s later restarts.
+
+## The crawler (task 3.5)
+
+12% of spawns are crawlers (12 of the registry's 100 variants): the half-torso from
+`Assets/Art/crawler.glb` dragging itself on its hands, at half the march speed, from the 60° arc of the
+ring in front of where you look. They stop 1.2 m from you, not 2 m. To turn them on:
+
+1. **Window → Package Manager → + → Add package by name** `com.unity.cloud.gltfast` (glTFast,
+   Apache-2.0). Unity then imports every `Assets/Art/*.glb` as a model.
+2. Drag `Assets/Art/crawler.glb` onto **GhostFactory → Crawler Model** (`crawlerModel`).
+
+If Crawler Model is empty, the game runs with the soldier only. The crawl is two beats per 0.9 s
+and uses no rig or Animator. On the reach beat the body rears up about its torn waist and creeps
+forward. On the pull beat it pitches over the planted hands and surges forward. It rolls toward a
+different hand each cycle.
 
 ## Spawn bounds: which fallback applies
 
