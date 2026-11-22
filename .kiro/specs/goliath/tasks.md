@@ -50,6 +50,8 @@ the web queue 2.7-2.11 is on hold until the founder is satisfied with the on-dev
 - [ ] 3.0 The Blender art pass: model the 8 body silhouettes procedurally with craft, export the
       registry's 100 variants as a contact sheet PNG (the founder reviews it) and the 8 bodies as
       glTF for Unity. data/registry.json becomes the shared frozen data.
+- [ ] 3.0b Deploy procedure: unity/DEPLOY.md + unity/deploy.ps1, adapted from the verified Kiln
+      guide (clean install, OCMS fallback, launch + logcat verify). One command, APK to headset.
 - [ ] 3.1 `unity/` project scaffold: Unity 6, URP, Meta XR SDK, passthrough scene, hand tracking
       registered. Acceptance: the entrant opens the editor and sees passthrough with tracked hands.
 - [ ] 3.2 The flick from the real finger: index-finger flick classification, same constants as web.
