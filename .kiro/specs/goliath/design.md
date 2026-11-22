@@ -32,7 +32,8 @@ Every ghost is drawn from a parameter space, not modelled by hand:
 
 | dimension | range |
 |---|---|
-| body | 8 silhouettes (hood, blob, skull, tall, squat, spindly, crowned, horned) |
+| body | 9 silhouettes (hood, blob, skull, tall, squat, spindly, crowned, horned, **crawler**) - the
+  crawler is a half-torso that drags itself forward on clawing arms, no legs |
 | palette | 12 hues (pale green to violet to bone white), emissive strength 0.2-1.0, opacity 0.5-0.9 |
 | size | 0.5-2.2 world units (the 2.2 ones are mini-bosses) |
 | ability | one of 8: march, arrow, fireball, fast-dodge, splitter (dies into 2 minis), healer (heals neighbours), tank (armoured, HP 5), bomber (explodes on reach) |
@@ -43,6 +44,23 @@ Every ghost is drawn from a parameter space, not modelled by hand:
 `web/src/registry.ts` holds the 100 entries, generated once by the cheap model (claude-haiku-5.5)
 with a fixed seed, reviewed by the PM, then frozen - the file is committed, not generated at runtime.
 One flick deals 1 damage; HP is the life bar. Arrows and fireballs remain flickable.
+
+## The horror pass
+
+Three bounded upgrades, web first, Unity inherits them from this design:
+
+- **The crawler:** the ninth silhouette. A half torso, no legs, arms clawing the ground ahead and
+  dragging the body behind in a two-beat cycle (reach, pull). Slower than a walker, lower to the
+  ground (half the height, so the flick must aim lower), hp 2. Funny: it gets mud on its chin.
+- **The drips:** every ghost gains a slow drip from its base - crimson-hued variants drip blood-red,
+  everything else drips ectoplasm-green. A drip is one quad stretching downward, detaching, falling,
+  splashing as a 3-particle burst on the ground. Max 2 live drips per ghost, rate once per 2-4 s.
+  Vertices wobble subtly (a shader offset) so the whole body feels liquid.
+- **The bone scatter:** skull-body ghosts die differently - they burst into 6 bone pieces (small
+  capsule and wedge meshes) that tumble to the ground with real little bounces, sit for 3 s, then
+  sink. A flick or a click on a bone **collects it: +5 each**, a tick sound, a small "+5" float.
+  Collecting is optional - the wave does not wait for it, uncollected bones sink and vanish. Six bones
+  is the cap per skeleton death; a skeleton that dies to the fist scatters too.
 
 ## The fist
 
