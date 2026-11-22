@@ -22,8 +22,13 @@ by flicking your finger. Two artifacts:
 - **Every enemy is one ability, one look, one funny death, drawn from a fixed parameter space.** The
   roster is a seeded registry of 100 variants (haiku-generated, reproducible); abilities come from a
   fixed pool of eight; HP runs 1-5. A 101st bespoke enemy is a spec error. Projectiles are flickable.
-- **Two verbs only:** the flick (1 damage, skill) and the fist smash (instant kill in a radius,
-  3 s cooldown, panic). No third verb ever.
+- **Three verbs only:** the flick (1 damage, fast stroke), the fist smash (instant kill in a radius,
+  3 s cooldown), and the lift (a slow drag on a ghost grabs it; it dangles and argues; release drops
+  it for 1 damage). No fourth verb ever.
+- **Three repel items, no more:** garlic, cross, grave - each an AoE knockback with its own cooldown,
+  dropped at the cursor. They push, they never kill.
+- **Ghosts argue when lifted.** Their lines are a frozen haiku corpus, spoken through the browser's
+  own speech synthesis - no audio files, no licences, no live model in the game.
 - **Never build menus, levels or story.** One start button, endless waves, one score.
 - **Never let the flick feel weak.** A kill squashes, shakes, thuds, and scores within 50 ms of the
   flick ending. If juice is missing, the game is not done.

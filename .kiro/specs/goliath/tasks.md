@@ -32,6 +32,14 @@ Ordered. Each task leaves the repo runnable. One task per turn. The 3-day gate i
 - [ ] 2.7 The ability pool: arrow, fireball, fast-dodge, splitter, healer, tank, bomber wired from
       the registry; projectiles flickable.
 
+- [ ] 2.9 The lift and the arguing ghosts: slow-drag grabs a ghost (it dangles, wiggles, argues in a
+      speech bubble with the browser's speech synthesis, pitch-shifted per body type); release drops
+      it for 1 damage; a fast stroke while held throws it. Lines from the frozen haiku corpus.
+- [ ] 2.10 The repel items: garlic (small radius, strong knockback), cross (medium), grave (large,
+      slow field) - dropped at the cursor, own cooldowns, procedural meshes, push never kill.
+- [ ] 2.11 The art pass: Blender-scripted (headless, Python) bodies for the 8 silhouettes with
+      emissive materials, exported as glTF, loaded by both the web build and Unity. No hand modelling.
+
 ## Phase 3 — the Quest build (24–29 Nov, parallel with 2.x)
 
 - [ ] 3.1 `unity/` project scaffold: Unity 6, URP, Meta XR SDK, passthrough scene, hand tracking
