@@ -351,3 +351,47 @@ for (const m of MOMENTS) {
   }
 }
 console.log(`ok: grumbles ${GRUMBLE_LIST.length} lines; ${MOMENTS.map((m) => `${m} ${momentCount[m]}`).join(', ')}; all <= 12 words, no duplicates, 5 mini-boss lines`);
+
+// --- Unity parity: C# structure, and every default tagged `// web: <file> <NAME>` equals the web constant ---
+{
+  const fs = await import('node:fs');
+  const scripts = new URL('../../unity/Assets/Scripts/', import.meta.url);
+  const readme = new URL('../../unity/README-ASSEMBLY.md', import.meta.url);
+  if (fs.existsSync(scripts)) {
+    const srcCache = {};
+    const webConst = (file, name) => {
+      const src = (srcCache[file] ??= fs.readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'));
+      if (name === 'camera.fov') return Number(src.match(/new PerspectiveCamera\(\s*([\d.]+)/)?.[1]);
+      const m = src.match(new RegExp(`\\bconst ${name}\\s*=\\s*(-?[\\d.]+)\\s*;`));
+      return m ? Number(m[1]) : undefined;
+    };
+    const guide = fs.readFileSync(readme, 'utf8');
+    const files = fs.readdirSync(scripts).filter((f) => f.endsWith('.cs'));
+    let tagged = 0;
+    for (const f of files) {
+      const text = fs.readFileSync(new URL(f, scripts), 'utf8');
+      const code = text
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/.*$/gm, '')
+        .replace(/\$?@?"(?:\\.|[^"\\])*"/g, '""')
+        .replace(/'(?:\\.|[^'\\])'/g, "''");
+      for (const [o, c] of ['{}', '()', '[]']) {
+        assert.equal(code.split(o).length, code.split(c).length, `unity ${f}: unbalanced ${o}${c}`);
+      }
+      const cls = f.replace(/\.cs$/, '');
+      assert.ok(new RegExp(`\\b(class|struct) ${cls}\\b`).test(code), `unity ${f}: declares ${cls}`);
+      assert.ok(guide.includes(cls), `unity README-ASSEMBLY names ${cls}`);
+      for (const m of text.matchAll(/=\s*(-?[\d.]+)f?\s*;\s*\/\/ web: (\S+) (\S+)/g)) {
+        const want = webConst(m[2], m[3]);
+        assert.ok(Number.isFinite(want), `unity ${f}: web constant ${m[2]} ${m[3]} not found`);
+        assert.ok(Math.abs(Number(m[1]) - want) < 1e-9, `unity ${f}: ${m[3]} = ${m[1]}, web says ${want}`);
+        tagged++;
+      }
+      for (const m of code.matchAll(/\[SerializeField\]\s+(?:Material|Transform|GameObject)\s+(\w+)/g)) {
+        assert.ok(guide.includes(m[1]), `unity README-ASSEMBLY names the ${cls}.${m[1]} reference`);
+      }
+    }
+    assert.ok(tagged >= 30, `unity: only ${tagged} tagged web constants`);
+    console.log(`ok: unity ${files.length} C# files balanced and named in README-ASSEMBLY; ${tagged} defaults equal their web constants`);
+  }
+}

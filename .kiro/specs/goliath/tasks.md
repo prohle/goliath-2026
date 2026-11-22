@@ -40,7 +40,8 @@ Ordered. Each task leaves the repo runnable. One task per turn. The 3-day gate i
 - [ ] 2.11 The art pass: Blender-scripted (headless, Python) bodies for the 8 silhouettes with
       emissive materials, exported as glTF, loaded by both the web build and Unity. No hand modelling.
 
-## Phase 3 — the Quest build (24–29 Nov, parallel with 2.x)
+## Phase 3 — the Quest build (PRIORITY per founder 2026-11-22: the Quest play comes first;
+the web queue 2.7-2.11 is on hold until the founder is satisfied with the on-device game)
 
 - [ ] 3.1 `unity/` project scaffold: Unity 6, URP, Meta XR SDK, passthrough scene, hand tracking
       registered. Acceptance: the entrant opens the editor and sees passthrough with tracked hands.
