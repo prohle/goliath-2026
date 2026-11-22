@@ -26,6 +26,9 @@ Ordered. Each task leaves the repo runnable. One task per turn. The 3-day gate i
 - [ ] 2.5 HP and life bars: 1 flick = 1 damage, HP 1-5, a bar above every ghost, death at 0.
 - [ ] 2.6 The fist smash: right-click / double-tap ground-pound, instant kill in radius, 3 s cooldown,
       big shake, no score bonus.
+- [ ] 2.8 The haunting: procedural WebAudio ambience - wind bed, layered whispers (filtered noise
+      with vowel formants), distant moans; a deep voice taunt on each wave start and a whisper when a
+      ghost reaches the player. No audio files, no licences. Volume under the thud.
 - [ ] 2.7 The ability pool: arrow, fireball, fast-dodge, splitter, healer, tank, bomber wired from
       the registry; projectiles flickable.
 
