@@ -21,6 +21,10 @@ Ordered. Each task leaves the repo runnable. One task per turn. The 3-day gate i
       screen in the corner.
 - [ ] 2.3 Sound design: thud, multi-kill, life lost - all WebAudio-generated, no files.
 
+- [ ] 2.4 The roster, web: Bone Archer + arrow (flickable), Fire Imp + fireball (flickable),
+      Grave Runner, all per the design table. Arrows and fireballs use the same sweep test as enemies.
+- [ ] 2.5 The Ogre every 5th wave: 5-hit squash ladder, slow topple, ground shake. Score bonus.
+
 ## Phase 3 — the Quest build (24–29 Nov, parallel with 2.x)
 
 - [ ] 3.1 `unity/` project scaffold: Unity 6, URP, Meta XR SDK, passthrough scene, hand tracking

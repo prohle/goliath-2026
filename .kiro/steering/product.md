@@ -19,7 +19,8 @@ by flicking your finger. Two artifacts:
 ## What it must never do
 
 - **Never ship a dead end.** The web build must be playable in one click, no install, no tutorial.
-- **Never model a second enemy type.** One ghost soldier, done well, forever.
+- **Every enemy is one ability, one look, one funny death.** The roster is fixed at five; a sixth is
+  a spec error. Projectiles (arrows, fireballs) are flickable - the same verb kills and deflects.
 - **Never build menus, levels or story.** One start button, endless waves, one score.
 - **Never let the flick feel weak.** A kill squashes, shakes, thuds, and scores within 50 ms of the
   flick ending. If juice is missing, the game is not done.

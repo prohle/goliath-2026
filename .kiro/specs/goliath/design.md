@@ -26,6 +26,20 @@ documentation.
 - Spawns at the room's edge (web: the screen edge; Quest: the passthrough room bounds), marches
   straight at the player, no pathfinding, slight per-ghost drift so the horde reads as a crowd.
 
+## The roster (five, fixed)
+
+| enemy | look | ability | the counter | funny death |
+|---|---|---|---|---|
+| **Ghost Soldier** | pale translucent green, hooded | marches, melee | flick | squash + poof |
+| **Bone Archer** | rattling skeleton, bow | stops at 60% range, fires a slow arrow every ~3 s | **flick the arrow out of the air** | collapses into a bouncing bone pile |
+| **Fire Imp** | small, red-orange, cackles | zigzag run, lobs an arcing fireball every ~4 s | flick the fireball mid-air | pops like a balloon, spark puff, squeak |
+| **Grave Runner** | tiny skeleton, huge feet | fast, weaves, low HP | flick early | tumbles head over heels with stars |
+| **The Ogre** | big, slow, wobbles | 5 flick-hits to kill, appears every 5th wave | flick five times, he squashes angrier each hit | slow-motion topple, ground shake |
+
+Rules of the roster: every body is procedural low-poly (under 400 triangles), every walk is a bob and
+lean, every projectile is slow enough to see coming (~2 s travel), and every death is funny before it
+is gory. Projectiles use the same capsule sweep as enemies - the flick does not need a second gesture.
+
 ## Waves
 
 `wave n = 6 + 2n ghosts, spawn over n seconds, speed up 4% per wave.` Endless. No wave banner past
