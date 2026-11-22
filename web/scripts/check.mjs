@@ -244,3 +244,71 @@ hueBand.forEach((n, b) => assert.ok(n >= 6, `hue band ${b * 30}-${b * 30 + 29} >
 assert.equal(hp5, 5, 'exactly 5 hp-5 mini-bosses');
 const hpDist = [1, 2, 3, 4, 5].map((h) => REG.filter((v) => v.hp === h).length);
 console.log(`ok: registry 100 entries; bodies ${BODIES.map((b) => bodyCount[b]).join('/')}; abilities ${ABILITIES.map((a) => abilCount[a]).join('/')}; hp ${hpDist.join('/')}; min hue band ${Math.min(...hueBand)}`);
+
+// --- 2.5: HP, the life bar, seeded waves ---
+const C = await bundle('src/combat.ts');
+const mkG = (hp, x = 0, z = 0) => ({ hp, maxHp: hp, hitAt: -1e9, dyingAt: -1, x, z });
+
+const g3 = mkG(3);
+assert.equal(C.hitGhost(g3, 100), 'hit');
+assert.equal(g3.hitAt, 100, 'first flick flinches');
+assert.equal(C.hitGhost(g3, 200), 'hit');
+assert.equal(g3.hitAt, 200, 'second flick flinches');
+assert.equal(g3.hp, 1);
+assert.equal(C.barSpec(g3.hp, g3.maxHp, 1).frac, 1 / 3, 'bar at 1/3');
+assert.equal(g3.dyingAt, -1, 'still alive after two flicks');
+assert.equal(C.hitGhost(g3, 300), 'kill');
+assert.equal(g3.dyingAt, 300, 'dies on the third flick');
+assert.equal(C.hitGhost(g3, 310), 'none', 'a dying ghost takes no more damage');
+assert.ok(C.flashAmount(0) === 1 && C.flashAmount(80) === 0 && C.flinchOffset(0) === 0.1 && C.flinchOffset(150) === 0);
+console.log('ok: hp-3 ghost: 2 flinches, bar 1/3, dies on flick 3');
+
+assert.equal(C.barSpec(4, 4, 1), null, 'bar hidden at full hp');
+const dmg = C.barSpec(3, 4, 1);
+assert.ok(dmg && dmg.width <= 0.8 * 1 + 1e-9, 'bar visible after damage, no wider than the ghost');
+assert.equal(C.barSpec(2, 2, 2.1), null);
+assert.ok(C.barSpec(4, 5, 2.1).width <= 0.8 * 2.1 + 1e-9, 'bar scales with size, never wider');
+assert.equal(C.barSpec(3, 5, 1).color, C.BAR_COLOR_GREEN, '3/5 green');
+assert.equal(C.barSpec(2, 4, 1).color, C.BAR_COLOR_AMBER, '1/2 amber (50% is not > 50%)');
+assert.equal(C.barSpec(2, 5, 1).color, C.BAR_COLOR_AMBER, '2/5 amber');
+assert.equal(C.barSpec(1, 4, 1).color, C.BAR_COLOR_AMBER, '1/4 amber (25% boundary)');
+assert.equal(C.barSpec(1, 5, 1).color, C.BAR_COLOR_RED, '1/5 red');
+const mainTxt = (await import('node:fs')).readFileSync('src/main.ts', 'utf8');
+assert.ok(/new InstancedMesh\(\s*new PlaneGeometry\(1, 1\)/.test(mainTxt) && !mainTxt.includes('new Sprite'), 'bars are one InstancedMesh');
+console.log('ok: bar hidden at full, visible after damage, green/amber/red thresholds');
+
+const waveIds = (n) => C.waveVariants(n).map((v) => v.id).join(',');
+assert.equal(waveIds(7), waveIds(7), 'wave 7 is identical across calls');
+assert.equal(C.waveVariants(7).length, W.waveSize(7));
+for (let n = 1; n <= 40; n++) {
+  const bosses = C.waveVariants(n).filter((v) => v.hp === 5).length;
+  assert.equal(bosses, n % 5 === 0 ? 1 : 0, `wave ${n}: ${bosses} mini-boss(es)`);
+}
+const w7 = C.waveVariants(7).slice(0, 5).map((v) => `${v.name}(hp${v.hp})`).join(', ');
+console.log(`ok: wave 7 seeded and stable; mini-boss only on waves 5,10,15...; wave 7 first 5: ${w7}`);
+
+// --- 2.6: the fist ---
+const f = new C.Fist();
+const crowd = [mkG(1, 0, 0), mkG(2, 1, 0), mkG(3, -1, 0.5), mkG(4, 0.5, -1.5), mkG(5, 1.4, 1.4), mkG(3, 2.5, 0)];
+const k = C.smash(crowd, 0, 0, f, 1000);
+assert.deepEqual(k, [0, 1, 2, 3, 4], '5 ghosts in radius die, including the hp-5');
+assert.ok(crowd.slice(0, 5).every((g) => g.hp === 0 && g.dyingAt === 1000 && g.byFist === true), 'instant, flagged as fist kills');
+assert.equal(crowd[5].dyingAt, -1, 'ghost outside the radius lives');
+assert.equal(crowd[5].hp, 3);
+const again = [mkG(1, 0, 0)];
+assert.equal(C.smash(again, 0, 0, f, 3999), null, 'second fist inside 3 s does nothing');
+assert.equal(again[0].dyingAt, -1);
+assert.deepEqual(C.smash(again, 0, 0, f, 4000), [0], 'fist is back at 3 s');
+const hasFlickFlag = crowd.every((g) => g.byFist === undefined || g.byFist === true);
+assert.ok(hasFlickFlag);
+assert.ok(mainTxt.includes("addEventListener('contextmenu'") && mainTxt.includes('e.button === 2') && !mainTxt.includes('dblclick'), 'right-click, no double-click');
+const fistScore = mainTxt.slice(mainTxt.indexOf('function scoreKills'), mainTxt.indexOf('function flickGhosts'));
+assert.ok(fistScore.includes('fistKill ? `+${ids.length * POINTS_PER_KILL}`'), 'fist kills: base points, no BANISHED');
+const thudFist = (() => {
+  const ff = []; const p = () => ({ setValueAtTime: (v) => ff.push(v), exponentialRampToValueAtTime: (v) => ff.push(v) });
+  const c = { currentTime: 0, destination: {}, createOscillator: () => ({ frequency: p(), connect() {}, start() {}, stop() {} }), createGain: () => ({ gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }) };
+  j.playThud(c, true, C.FIST_THUD_OCTAVES_BELOW_MULTI);
+  return ff.at(1);
+})();
+near(thudFist, j.THUD_HZ_MULTI * Math.SQRT1_2);
+console.log(`ok: fist kills 5 in radius (incl. hp 5), spares 1 outside, cooldown holds 3 s; thud ${thudFist.toFixed(1)} Hz`);

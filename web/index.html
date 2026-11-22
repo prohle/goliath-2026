@@ -17,11 +17,21 @@
       font: 800 28px system-ui, sans-serif; color: #e6fff0; letter-spacing: .2em;
       text-shadow: 0 0 12px #3f8; pointer-events: none; user-select: none;
     }
+    #fist {
+      --p: 360deg; position: fixed; top: 12px; left: 16px; width: 48px; height: 48px;
+      border-radius: 50%; display: grid; place-items: center; font-size: 24px;
+      background: conic-gradient(#8fe8b0 var(--p), #2a3038 0);
+      pointer-events: none; user-select: none; transition: none;
+    }
+    #fist span { width: 40px; height: 40px; border-radius: 50%; background: #0b1016; display: grid; place-items: center; }
+    #fist.cool span { filter: grayscale(1) brightness(.7); }
+    #fist.red { background: #f33; }
   </style>
 </head>
 <body>
   <canvas id="c"></canvas>
   <div id="hud"><div>SCORE <span id="score">0</span></div><div>WAVE <span id="wave">1</span></div><div>IDLE <span id="idle">0</span></div></div>
+  <div id="fist"><span>✊</span></div>
   <div id="hint">Flick.</div>
   <script type="module" src="main.js"></script>
 </body>

@@ -124,8 +124,8 @@ export interface AudioCtxLike {
   createGain(): { gain: AudioParamLike; connect(n: unknown): unknown };
 }
 
-export function playThud(ctx: AudioCtxLike, multi: boolean): { freq: number; gain: number } {
-  const freq = multi ? THUD_HZ_MULTI : THUD_HZ;
+export function playThud(ctx: AudioCtxLike, multi: boolean, octavesDown = 0): { freq: number; gain: number } {
+  const freq = (multi ? THUD_HZ_MULTI : THUD_HZ) * Math.pow(2, -octavesDown);
   const gain = multi ? THUD_GAIN_MULTI : THUD_GAIN;
   const t = ctx.currentTime;
   const osc = ctx.createOscillator();
