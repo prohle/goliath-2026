@@ -1,12 +1,13 @@
 # Product steering — GOLIATH
 
-> Kiroween 2026, category **Costume Contest**. A second entry beside Laundry (Resurrection); the two
-> are substantially different, as the rules require.
+> Kiroween 2026, category **Frankenstein**. Chosen over Costume Contest on 2026-11-22: the entry's
+> true story is a chimera - haiku wrote the ghosts' souls, Opus their bodies, Blender sculpted them,
+> WebAudio their moans, the browser's speech their arguing, the Quest 3 the player's finger.
 
 ## What this is
 
 You are the giant. Endless ghost armies crawl out of your real room and march on you. You kill them
-by flicking your finger. Two artifacts:
+by flicking your finger. The chimera is the entry: many models, many engines, one ghost. Two artifacts:
 
 - **Quest 3 (the truth):** MR passthrough, hand tracking, the flick is your actual finger. Demoed by
   in-game recordings.

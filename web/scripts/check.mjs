@@ -312,3 +312,42 @@ const thudFist = (() => {
 })();
 near(thudFist, j.THUD_HZ_MULTI * Math.SQRT1_2);
 console.log(`ok: fist kills 5 in radius (incl. hp 5), spares 1 outside, cooldown holds 3 s; thud ${thudFist.toFixed(1)} Hz`);
+
+// --- grumbles: the frozen lift corpus ---
+const GG = await bundle('src/grumbles.ts');
+const GRUMBLE_LIST = GG.GRUMBLES;
+const MOMENTS = ['lifted', 'held', 'dropped', 'thrown', 'killed'];
+const BODY_TYPES = ['hood', 'blob', 'skull', 'tall', 'squat', 'spindly', 'crowned', 'horned'];
+const BOSSES = ['GRAVE GUS', 'BONE BARON', 'BANSHEE BILL', 'MUMMY MOOSE', 'GRAVY SHERYL'];
+assert.equal(GRUMBLE_LIST.length, 155, 'grumbles: 155 entries');
+const momentCount = Object.fromEntries(MOMENTS.map((m) => [m, 0]));
+const seenLines = new Set();
+for (const g of GRUMBLE_LIST) {
+  assert.ok(MOMENTS.includes(g.moment), `grumble moment ${g.moment}`);
+  assert.ok([...BODY_TYPES, 'any'].includes(g.body), `grumble body ${g.body}`);
+  const words = g.line.trim().split(/\s+/).length;
+  assert.ok(words <= 12, `grumble "${g.line}" is ${words} words (max 12)`);
+  const key = g.line.toLowerCase();
+  assert.ok(!seenLines.has(key), `grumble duplicate: "${g.line}"`);
+  seenLines.add(key);
+  momentCount[g.moment]++;
+}
+for (const m of MOMENTS) {
+  const want = m === 'lifted' ? 35 : 30; // lifted = 30 generic + 5 mini-boss lines
+  assert.equal(momentCount[m], want, `grumbles: ${m} has ${momentCount[m]}, want ${want}`);
+}
+for (const boss of BOSSES) {
+  const hit = GRUMBLE_LIST.find((g) => g.moment === 'lifted' && g.body === 'any' && g.line.includes(boss));
+  assert.ok(hit, `grumbles: mini-boss line for ${boss} present`);
+}
+for (const m of MOMENTS) {
+  const generic = GRUMBLE_LIST.filter((g) => g.moment === m && !BOSSES.some((b) => g.line.includes(b)));
+  assert.equal(generic.length, 30, `grumbles: ${m} has 30 generic lines`);
+  const anyCount = generic.filter((g) => g.body === 'any').length;
+  assert.ok(anyCount <= 2, `grumbles: ${m} has ${anyCount} any-lines (max 2)`);
+  for (const b of BODY_TYPES) {
+    const n = generic.filter((g) => g.body === b).length;
+    assert.ok(n >= 3 && n <= 4, `grumbles: ${m} body ${b} has ${n} (want 3-4)`);
+  }
+}
+console.log(`ok: grumbles ${GRUMBLE_LIST.length} lines; ${MOMENTS.map((m) => `${m} ${momentCount[m]}`).join(', ')}; all <= 12 words, no duplicates, 5 mini-boss lines`);
