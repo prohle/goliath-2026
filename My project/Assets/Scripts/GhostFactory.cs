@@ -67,8 +67,8 @@ public class GhostFactory : MonoBehaviour
     [Header("Room walking (brief 24: raycasts on RoomScene's colliders)")]
     [Tooltip("Seconds between the forward (knee-height) probes.")]
     [SerializeField] float probeIntervalS = 0.1f;
-    [Tooltip("Seconds between the downward ground probes (the brief: every 500 ms).")]
-    [SerializeField] float groundProbeS = 0.5f;
+    [Tooltip("Seconds between the downward ground probes (brief 25: every 200 ms).")]
+    [SerializeField] float groundProbeS = 0.2f;
     [Tooltip("How far past the body's front the forward probe looks, metres.")]
     [SerializeField] float probeAheadM = 0.10f;
     [Tooltip("Knee height as a share of the body height: the forward probe's height and the biggest rise walked onto.")]
@@ -77,13 +77,35 @@ public class GhostFactory : MonoBehaviour
     [SerializeField] float bodyRadiusK = 0.18f;
     [Tooltip("A drop deeper than this under the feet is an edge: the ghost falls.")]
     [SerializeField] float stepDownM = 0.04f;
-    [Tooltip("The highest top climbed, metres above the current ground; anything higher is walked around.")]
-    [SerializeField] float climbMaxM = 1.0f;
+    [Tooltip("The highest top climbed, metres above the current ground; anything higher is walked around. Brief 25: 1.2.")]
+    [SerializeField] float climbMaxM = 1.2f;
     [Tooltip("The top is probed this far past the face, metres.")]
     [SerializeField] float topInsetM = 0.06f;
     [SerializeField] float climbSpeedMps = 0.15f;
     [Tooltip("Seconds a blocked ghost walks sideways along the obstacle before heading for the player again.")]
     [SerializeField] float detourS = 1.2f;
+    [Tooltip("Brief 25: a walkable drop up to this share of the body height is walked down, not fallen off.")]
+    [SerializeField] float stepDownK = 0.25f;
+    [Tooltip("Brief 25: vertical speed of following the ground between probes, metres per second.")]
+    [SerializeField] float groundFollowMps = 0.4f;
+
+    [Header("Surface labels (brief 25: the Quest's scene classification)")]
+    [SerializeField] float couchSpeedK = 0.8f;
+    [Tooltip("On a couch the ghost sinks into the cushion: body height x this.")]
+    [SerializeField] float couchSinkY = 0.9f;
+    [SerializeField] float tableSpeedK = 1.2f;
+    [Tooltip("On a bed each step bounces this share of the body height.")]
+    [SerializeField] float bedBounceK = 0.08f;
+    [Tooltip("Seconds to blend into a new surface's sink.")]
+    [SerializeField] float surfaceBlendS = 0.25f;
+
+    [Header("Sprinters (brief 25: bestiary speed >= sprinterMinSpeed)")]
+    [SerializeField] float sprinterMinSpeed = 1.25f;
+    [SerializeField] float sprintBurstS = 1f;
+    [SerializeField] float sprintPauseS = 0.5f;
+    [SerializeField] float sprintMul = 2f;
+    [SerializeField] float sprintWeaveDeg = 20f;
+    [SerializeField] float sprintWeaveHz = 0.67f;
 
     [Header("Lift (GhostGrab)")]
     [SerializeField] float struggleHz = 4f;
@@ -210,6 +232,19 @@ public class GhostFactory : MonoBehaviour
     public float TopInsetM => topInsetM;
     public float ClimbSpeedMps => climbSpeedMps;
     public float DetourS => detourS;
+    public float StepDownK => stepDownK;
+    public float GroundFollowMps => groundFollowMps;
+    public float SurfaceBlendS => surfaceBlendS;
+    public float BedBounceK => bedBounceK;
+    public float SprintBurstS => sprintBurstS;
+    public float SprintPauseS => sprintPauseS;
+    public float SprintMul => sprintMul;
+    public float SprintWeaveRad => sprintWeaveDeg * Mathf.Deg2Rad;
+    public float SprintWeaveHz => sprintWeaveHz;
+
+    /// <summary>Brief 25: walking speed multiplier and body height multiplier on a labelled surface.</summary>
+    public float LabelSpeedK(SurfaceLabel l) => l == SurfaceLabel.Couch ? couchSpeedK : l == SurfaceLabel.Table ? tableSpeedK : 1f;
+    public float LabelSinkY(SurfaceLabel l) => l == SurfaceLabel.Couch ? couchSinkY : 1f;
     /// <summary>After a climb: walk this far onto the top before the ground probe runs (centre past the lip).</summary>
     public float MountM(float bodyHeight) => 2f * bodyRadiusK * bodyHeight + topInsetM;
 
@@ -224,13 +259,27 @@ public class GhostFactory : MonoBehaviour
             : FloorY;
     }
 
-    /// <summary>A room face ahead within dist (walls, furniture sides). Up-facing hits are not faces.</summary>
-    public bool ForwardHit(Vector3 from, Vector3 dir, float dist, out Vector3 point)
+    /// <summary>Brief 25: the ground under a point, classified. No hit (a hole, an edge case): the walking
+    /// floor, Walkable, label None, so a ghost never falls through.</summary>
+    public RoomSurface GroundSurface(Vector3 from)
     {
-        point = default;
+        if (Physics.Raycast(from, Vector3.down, out RaycastHit hit, 10f, RoomScene.Mask, QueryTriggerInteraction.Ignore))
+        {
+            if (room != null) return room.Classify(hit);
+            return new RoomSurface { Kind = hit.normal.y > RoomScene.WalkDot ? SurfaceKind.Walkable : SurfaceKind.Obstacle,
+                                     Normal = hit.normal, Point = hit.point };
+        }
+        return new RoomSurface { Kind = SurfaceKind.Walkable, Normal = Vector3.up, Point = new Vector3(from.x, FloorY, from.z) };
+    }
+
+    /// <summary>Brief 25: a room face ahead within dist that this ghost cannot simply walk up (its normal is
+    /// steeper than walkDot: 0.7 walkers, 0.5 crawlers), classified.</summary>
+    public bool ForwardHit(Vector3 from, Vector3 dir, float dist, float walkDot, out RoomSurface face)
+    {
+        face = default;
         if (!Physics.Raycast(from, dir, out RaycastHit hit, dist, RoomScene.Mask, QueryTriggerInteraction.Ignore)) return false;
-        if (hit.normal.y > 0.7f) return false;
-        point = hit.point;
+        if (hit.normal.y > walkDot) return false;
+        face = room != null ? room.Classify(hit) : new RoomSurface { Kind = SurfaceKind.Obstacle, Normal = hit.normal, Point = hit.point };
         return true;
     }
 
@@ -426,7 +475,8 @@ public class GhostFactory : MonoBehaviour
     /// when crawlerGlb, else the fallback soldier). rnd = the wave's seeded generator.
     /// False when over capacity (web: it never existed).
     /// </summary>
-    public bool Spawn(Vector3 local, float waveSpeedMul, Bestiary.Record rec, bool crawlerGlb, Func<float> rnd)
+    public bool Spawn(Vector3 local, float waveSpeedMul, Bestiary.Record rec, bool crawlerGlb, Func<float> rnd,
+                      Vector3 spawnUp = default)
     {
         if (live.Count >= capacity) return false;
         Model model = null;
@@ -496,6 +546,8 @@ public class GhostFactory : MonoBehaviour
         float heightK = model.CentreY * meshK / soldier.CentreY;
         g.Init(this, bodyGo.transform, mr, colours, local, speed, rnd() * Mathf.PI * 2f, rnd() * 10f,
                crawls, hp, size, meshK, heightK, legs);
+        g.Sprinter = !crawls && rec != null && rec.speed >= sprinterMinSpeed;
+        g.SpawnOn(spawnUp);
         g.GrumbleBody = rec != null ? Bestiary.BaseBody(rec.archetype) : crawlerGlb ? "any" : "hood";
         live.Add(g);
         return true;

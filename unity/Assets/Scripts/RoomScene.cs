@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
+using Unity.Collections;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 /// <summary>
 /// One place a ghost can crawl out of the room: a segment (Direction is the full segment vector) or a
 /// point (Direction zero). Normal is horizontal and points into the room, the way the ghost steps out.
+/// Up is the surface normal the ghost materialises on (brief 25: the walkable triangle's normal; boxes: up).
 /// World space, which is also Horde space (the Horde root sits at the origin; only the 80 ms shake moves it).
 /// </summary>
 public struct SpawnEdge
@@ -12,9 +15,25 @@ public struct SpawnEdge
     public Vector3 Position;
     public Vector3 Direction;
     public Vector3 Normal;
-    public string Kind; // floor-wall | corner | furniture-foot | furniture-top
+    public Vector3 Up;
+    public string Kind; // floor-wall | corner | furniture-foot | furniture-top | top-back
 
     public Vector3 At(float t) => Position + Direction * t;
+}
+
+/// <summary>Brief 25: what a ghost may do on a room triangle (walker thresholds; crawlers read the normal).</summary>
+public enum SurfaceKind : byte { Walkable, Climbable, Obstacle }
+
+/// <summary>Brief 25: the Quest scene model's label for the furniture a surface belongs to.</summary>
+public enum SurfaceLabel : byte { None, Floor, Wall, Table, Couch, Bed, Storage, Other }
+
+/// <summary>One raycast hit on the room, classified.</summary>
+public struct RoomSurface
+{
+    public SurfaceKind Kind;
+    public SurfaceLabel Label;
+    public Vector3 Normal;
+    public Vector3 Point;
 }
 
 /// <summary>
@@ -31,7 +50,15 @@ public struct SpawnEdge
 ///   a footprint rectangle with a top height. Its four foot corners and four top corners are spawn points.
 /// Ghosts climb obstacles (SurfaceTop / SurfaceBelow) and spawn from the edges (TryPickSpawn).
 ///
-/// Fallback: no permission, no Space Setup, no anchors, or a fetch that fails or times out: Ready stays
+/// Brief 25, mode "mesh": when the scene model carries the reconstructed room mesh (the SceneMesh
+/// anchor's OVRTriangleMesh), that mesh is the terrain: one static MeshCollider on MeshLayer, no wall or
+/// furniture boxes. Every triangle is classified once, by its normal and height (Walkable dot(n, up) >
+/// 0.7; Climbable -0.3 < dot <= 0.7 and its top under climbMaxHeightM above the floor; else Obstacle),
+/// and labelled by the scene model volume or plane it sits in (couch, table, bed, ...). Spawn edges are the
+/// mesh's boundary edges, where a walkable triangle meets a non-walkable one. A safety floor box sits
+/// meshFloorDropM under the scene floor, for holes in the mesh.
+/// Mode "boxes": no room mesh (or it gave no usable spawn edge): the brief 24 box colliders and edges.
+/// Fallback "ring": no permission, no Space Setup, no anchors, or a fetch that fails or times out: Ready stays
 /// false and WaveManager uses its floor ring around the player (1-3 m); ghosts walk on the tracking
 /// floor (y 0) with nothing to climb. A later grant switches to the room on the next spawn.
 /// </summary>
@@ -53,10 +80,35 @@ public class RoomScene : MonoBehaviour
     [Tooltip("Brief 24: wall colliders are this thick, set behind the wall plane.")]
     [SerializeField] float wallThicknessM = 0.1f;
 
-    /// <summary>Brief 24: the physics layer of the room colliders (an unnamed user layer; the ghosts and
+    [Header("Room mesh (brief 25)")]
+    [Tooltip("A non-walkable triangle is climbable only when its top is under this height above the floor.")]
+    [SerializeField] float climbMaxHeightM = 1.2f;
+    [Tooltip("Vertices within this distance are one vertex when finding the mesh's boundary edges.")]
+    [SerializeField] float weldM = 0.005f;
+    [Tooltip("Boundary edges shorter than this are noise, not spawn edges.")]
+    [SerializeField] float minEdgeM = 0.03f;
+    [Tooltip("The other triangle must rise or drop this far from the edge (else it is floor noise).")]
+    [SerializeField] float edgeReliefM = 0.04f;
+    [SerializeField] int maxMeshEdges = 3000;
+    [Tooltip("The safety floor box sits this far under the scene floor in mesh mode (holes in the mesh).")]
+    [SerializeField] float meshFloorDropM = 0.03f;
+
+    /// <summary>Brief 24: the physics layer of the room box colliders (an unnamed user layer; the ghosts and
     /// hands have no colliders on it). Ghost raycasts use Mask.</summary>
     public const int Layer = 30;
-    public static int Mask => 1 << Layer;
+    /// <summary>Brief 25: the RoomMesh layer, the scene mesh's MeshCollider (unnamed user layer 29).</summary>
+    public const int MeshLayer = 29;
+    public static int Mask => (1 << Layer) | (1 << MeshLayer);
+    /// <summary>Walkers walk on dot(n, up) above this (45 degrees); crawlers above CrawlDot (60 degrees).</summary>
+    public const float WalkDot = 0.7f;
+    public const float CrawlDot = 0.5f;
+    const float ClimbDotMin = -0.3f;
+
+    sealed class Terrain
+    {
+        public byte[] Kind;
+        public byte[] Label;
+    }
 
     struct Obstacle
     {
@@ -66,11 +118,12 @@ public class RoomScene : MonoBehaviour
         public float Hu;   // half extents along U and V
         public float Hv;
         public float Top;  // world y of the top surface
+        public SurfaceLabel Label;
 
-        public bool Contains(float x, float z)
+        public bool Contains(float x, float z, float pad = 0f)
         {
             Vector2 d = new Vector2(x - C.x, z - C.y);
-            return Mathf.Abs(Vector2.Dot(d, U)) <= Hu && Mathf.Abs(Vector2.Dot(d, V)) <= Hv;
+            return Mathf.Abs(Vector2.Dot(d, U)) <= Hu + pad && Mathf.Abs(Vector2.Dot(d, V)) <= Hv + pad;
         }
 
         public Vector3 Corner(float su, float sv, float y, float inset) =>
@@ -97,6 +150,11 @@ public class RoomScene : MonoBehaviour
     int pendingLocates;
     Transform colliderRoot;
     Transform floorBox;
+    readonly Dictionary<Collider, Terrain> terrain = new Dictionary<Collider, Terrain>();
+    readonly Dictionary<Collider, SurfaceLabel> boxLabels = new Dictionary<Collider, SurfaceLabel>();
+    readonly List<OVRSemanticLabels.Classification> classBuf = new List<OVRSemanticLabels.Classification>();
+    bool meshMode;
+    string meshWhy = "no scene model";
 
     /// <summary>
     /// Brief 24: the walking floor exists from the first frame (a 40 m box whose top is y 0, the tracking
@@ -107,6 +165,7 @@ public class RoomScene : MonoBehaviour
     {
         colliderRoot = new GameObject("Room Colliders").transform;
         floorBox = AddBox("Floor", new Vector3(0f, -0.05f, 0f), Quaternion.identity, new Vector3(40f, 0.1f, 40f)).transform;
+        boxLabels[floorBox.GetComponent<Collider>()] = SurfaceLabel.Floor;
         Physics.SyncTransforms();
     }
 
@@ -125,8 +184,9 @@ public class RoomScene : MonoBehaviour
     public float FloorY { get; private set; }
     public int EdgeCount => edges.Count;
     public int ObstacleCount => obstacles.Count;
-    /// <summary>"scene" or "ring": for the log and the report.</summary>
-    public string Source => Ready ? "scene" : "ring";
+    /// <summary>"mesh", "boxes" or "ring": for the log and the report.</summary>
+    public string Source => Ready ? (meshMode ? "mesh" : "boxes") : "ring";
+    public bool MeshMode => Ready && meshMode;
 
     void Update()
     {
@@ -150,7 +210,7 @@ public class RoomScene : MonoBehaviour
         {
             var options = new OVRAnchor.FetchOptions
             {
-                ComponentTypes = new[] { typeof(OVRBounded2D), typeof(OVRBounded3D) },
+                ComponentTypes = new[] { typeof(OVRBounded2D), typeof(OVRBounded3D), typeof(OVRTriangleMesh) },
             };
             OVRAnchor.FetchAnchorsAsync(anchors, options).ContinueWith(result =>
             {
@@ -197,13 +257,63 @@ public class RoomScene : MonoBehaviour
         public Vector3 Pos;
         public Quaternion Rot;
         public Rect Rect;
+        public SurfaceLabel Label;
     }
+
+    struct MeshAnchor
+    {
+        public OVRTriangleMesh Mesh;
+        public Vector3 Pos;
+        public Quaternion Rot;
+    }
+
+    /// <summary>The anchor's furniture label (most specific first); sceneMesh when it is the room mesh.</summary>
+    SurfaceLabel LabelOf(OVRAnchor a, out bool sceneMesh)
+    {
+        sceneMesh = false;
+        if (!a.TryGetComponent(out OVRSemanticLabels sl) || !sl.IsEnabled) return SurfaceLabel.None;
+        try
+        {
+            sl.GetClassifications(classBuf);
+        }
+        catch (Exception)
+        {
+            return SurfaceLabel.None;
+        }
+        SurfaceLabel best = SurfaceLabel.None;
+        foreach (OVRSemanticLabels.Classification c in classBuf)
+        {
+            SurfaceLabel l;
+            switch (c)
+            {
+                case OVRSemanticLabels.Classification.SceneMesh: sceneMesh = true; continue;
+                case OVRSemanticLabels.Classification.Couch: l = SurfaceLabel.Couch; break;
+                case OVRSemanticLabels.Classification.Bed: l = SurfaceLabel.Bed; break;
+                case OVRSemanticLabels.Classification.Table: l = SurfaceLabel.Table; break;
+                case OVRSemanticLabels.Classification.Storage: l = SurfaceLabel.Storage; break;
+                case OVRSemanticLabels.Classification.Floor: l = SurfaceLabel.Floor; break;
+                case OVRSemanticLabels.Classification.WallFace:
+                case OVRSemanticLabels.Classification.InvisibleWallFace:
+                case OVRSemanticLabels.Classification.InnerWallFace: l = SurfaceLabel.Wall; break;
+                default: l = SurfaceLabel.Other; break;
+            }
+            if (best == SurfaceLabel.None || Rank(l) < Rank(best)) best = l;
+        }
+        return best;
+    }
+
+    static int Rank(SurfaceLabel l) => l switch
+    {
+        SurfaceLabel.Couch => 0, SurfaceLabel.Bed => 1, SurfaceLabel.Table => 2, SurfaceLabel.Storage => 3,
+        SurfaceLabel.Floor => 4, SurfaceLabel.Wall => 5, _ => 6,
+    };
 
     void Build()
     {
         Transform space = TrackingSpace();
         var planes = new List<ScenePlane>();
-        var volumes = new List<(Vector3 pos, Quaternion rot, Bounds b)>();
+        var volumes = new List<(Vector3 pos, Quaternion rot, Bounds b, SurfaceLabel label)>();
+        var meshes = new List<MeshAnchor>();
         foreach (OVRAnchor a in anchors)
         {
             try
@@ -213,9 +323,17 @@ public class RoomScene : MonoBehaviour
                 Vector3? p = space != null ? pose.ComputeWorldPosition(space) : pose.Position;
                 Quaternion? q = space != null ? pose.ComputeWorldRotation(space) : pose.Rotation;
                 if (!p.HasValue || !q.HasValue) continue;
-                if (a.TryGetComponent(out OVRBounded3D b3) && b3.IsEnabled)
-                    volumes.Add((p.Value, q.Value, b3.BoundingBox));
-                else if (a.TryGetComponent(out OVRBounded2D b2) && b2.IsEnabled)
+                SurfaceLabel label = LabelOf(a, out bool isSceneMesh);
+                bool has3 = a.TryGetComponent(out OVRBounded3D b3) && b3.IsEnabled;
+                bool has2 = a.TryGetComponent(out OVRBounded2D b2) && b2.IsEnabled;
+                if (a.TryGetComponent(out OVRTriangleMesh tm) && tm.IsEnabled && (isSceneMesh || (!has3 && !has2)))
+                {
+                    meshes.Add(new MeshAnchor { Mesh = tm, Pos = p.Value, Rot = q.Value });
+                    continue; // the room mesh is terrain, never an obstacle box
+                }
+                if (has3)
+                    volumes.Add((p.Value, q.Value, b3.BoundingBox, label));
+                else if (has2)
                 {
                     Rect r = b2.BoundingBox;
                     Quaternion rot = q.Value;
@@ -225,6 +343,7 @@ public class RoomScene : MonoBehaviour
                         Pos = pos,
                         Rot = rot,
                         Rect = r,
+                        Label = label,
                         Normal = rot * Vector3.forward,
                         Corners = new[]
                         {
@@ -285,10 +404,10 @@ public class RoomScene : MonoBehaviour
             {
                 // a horizontal surface that is neither floor nor ceiling: a table top, a seat, a shelf
                 AddObstacle(pl.Pos, pl.Rot, new Vector3(pl.Rect.center.x, pl.Rect.center.y, 0f),
-                            new Vector3(pl.Rect.width * 0.5f, pl.Rect.height * 0.5f, 0f));
+                            new Vector3(pl.Rect.width * 0.5f, pl.Rect.height * 0.5f, 0f), pl.Label);
             }
         }
-        foreach (var v in volumes) AddObstacle(v.pos, v.rot, v.b.center, v.b.extents);
+        foreach (var v in volumes) AddObstacle(v.pos, v.rot, v.b.center, v.b.extents, v.label);
 
         // spawn edges: floor-wall seams, wall-wall corners, furniture feet and tops
         edges.Clear();
@@ -332,11 +451,19 @@ public class RoomScene : MonoBehaviour
         }
 
         state = State.Ready;
-        BuildColliders(walls);
-        Debug.Log($"RoomScene: {anchors.Count} anchors -> {planes.Count} planes, {volumes.Count} volumes; " +
-                  $"floor y {FloorY:F2}{(haveFloor ? "" : " (none found, using 0)")}, {walls.Count} walls, " +
-                  $"{obstacles.Count} obstacles, {edges.Count} spawn edges; colliders: floor + {walls.Count} walls + " +
-                  $"{obstacles.Count} furniture boxes on layer {Layer}.");
+        int boxEdges = edges.Count;
+        meshMode = false;
+        if (meshes.Count == 0) meshWhy = "the scene model has no room mesh (no SceneMesh anchor)";
+        else meshMode = BuildTerrain(meshes);
+        if (!meshMode) BuildColliders(walls);
+        Debug.Log($"RoomScene: {anchors.Count} anchors -> {planes.Count} planes, {volumes.Count} volumes, " +
+                  $"{meshes.Count} room meshes; floor y {FloorY:F2}{(haveFloor ? "" : " (none found, using 0)")}, " +
+                  $"{walls.Count} walls, {obstacles.Count} labelled obstacles.");
+        Debug.Log(meshMode
+            ? $"RoomScene: MODE mesh. Terrain = the scene mesh's MeshCollider on layer {MeshLayer}, no boxes; " +
+              $"{edges.Count} spawn edges from the mesh's walkable boundaries (the box model had {boxEdges})."
+            : $"RoomScene: MODE boxes ({meshWhy}). Colliders: floor + {walls.Count} walls + {obstacles.Count} " +
+              $"furniture boxes on layer {Layer}; {edges.Count} spawn edges.");
         if (edges.Count == 0) Debug.Log("RoomScene: no walls or furniture in the scene model; spawning from the floor ring.");
     }
 
@@ -352,19 +479,291 @@ public class RoomScene : MonoBehaviour
             if (len < 1e-3f) continue;
             float h = Mathf.Max(w.Height, wallMinHeightM);
             Vector3 c = 0.5f * (w.A + w.B) + Vector3.up * (h * 0.5f) - w.Normal * (wallThicknessM * 0.5f);
-            AddBox("Wall", c, Quaternion.LookRotation(w.Normal, Vector3.up), new Vector3(len, h, wallThicknessM));
+            boxLabels[AddBox("Wall", c, Quaternion.LookRotation(w.Normal, Vector3.up), new Vector3(len, h, wallThicknessM))] = SurfaceLabel.Wall;
         }
         foreach (Obstacle o in obstacles)
         {
             float h = o.Top - FloorY;
             Vector3 c = ToWorld(o.C, FloorY + h * 0.5f);
             Quaternion rot = Quaternion.LookRotation(new Vector3(o.V.x, 0f, o.V.y), Vector3.up);
-            AddBox("Furniture", c, rot, new Vector3(2f * o.Hu, h, 2f * o.Hv));
+            BoxCollider box = AddBox("Furniture", c, rot, new Vector3(2f * o.Hu, h, 2f * o.Hv));
+            boxLabels[box] = o.Label == SurfaceLabel.None ? SurfaceLabel.Other : o.Label;
         }
         Physics.SyncTransforms();
     }
 
-    void AddObstacle(Vector3 pos, Quaternion rot, Vector3 localCentre, Vector3 localExtents)
+    // --- brief 25: the room mesh ---------------------------------------------------------------------
+
+    /// <summary>
+    /// The room mesh as terrain: read each mesh, drop degenerate triangles (the collider is cooked without
+    /// mesh cleaning, so hit.triangleIndex indexes our arrays), make floor triangles face up (raycasts skip
+    /// back faces), classify and label every triangle, cook one MeshCollider per mesh, then replace the box
+    /// spawn edges with the mesh's boundary edges. False (and nothing left behind) when no mesh is usable or
+    /// fewer than 8 boundary edges survive: the caller falls back to boxes.
+    /// </summary>
+    bool BuildTerrain(List<MeshAnchor> meshes)
+    {
+        float t0 = Time.realtimeSinceStartup;
+        var cands = new List<SpawnEdge>();
+        var made = new List<MeshCollider>();
+        int[] kindN = new int[3];
+        float[] kindA = new float[3];
+        int[] labelN = new int[Enum.GetValues(typeof(SurfaceLabel)).Length];
+        int triN = 0, flipped = 0;
+        foreach (MeshAnchor m in meshes)
+        {
+            if (!ReadMesh(m.Mesh, out Vector3[] local, out int[] idx)) continue;
+            int vc = local.Length;
+            var world = new Vector3[vc];
+            for (int i = 0; i < vc; i++) world[i] = m.Pos + m.Rot * local[i];
+
+            var tris = new List<int>(idx.Length);
+            for (int i = 0; i + 2 < idx.Length; i += 3)
+            {
+                int a = idx[i], b = idx[i + 1], c = idx[i + 2];
+                if ((uint)a >= (uint)vc || (uint)b >= (uint)vc || (uint)c >= (uint)vc) continue;
+                if (Vector3.Cross(world[b] - world[a], world[c] - world[a]).sqrMagnitude < 1e-10f) continue;
+                tris.Add(a);
+                tris.Add(b);
+                tris.Add(c);
+            }
+            int tc = tris.Count / 3;
+            if (tc == 0) continue;
+
+            float upVote = 0f;
+            for (int t = 0; t < tc; t++)
+            {
+                Vector3 a = world[tris[3 * t]], b = world[tris[3 * t + 1]], c = world[tris[3 * t + 2]];
+                Vector3 n = Vector3.Cross(b - a, c - a);
+                float len = n.magnitude;
+                if (Mathf.Abs(n.y) > 0.7f * len && (a.y + b.y + c.y) / 3f < FloorY + 0.15f) upVote += n.y;
+            }
+            if (upVote < 0f)
+            {
+                flipped++;
+                for (int t = 0; t < tc; t++) (tris[3 * t + 1], tris[3 * t + 2]) = (tris[3 * t + 2], tris[3 * t + 1]);
+            }
+
+            var kind = new byte[tc];
+            var label = new byte[tc];
+            var normal = new Vector3[tc];
+            var minY = new float[tc];
+            var maxY = new float[tc];
+            var cen = new Vector3[tc];
+            for (int t = 0; t < tc; t++)
+            {
+                Vector3 a = world[tris[3 * t]], b = world[tris[3 * t + 1]], c = world[tris[3 * t + 2]];
+                Vector3 cross = Vector3.Cross(b - a, c - a);
+                Vector3 n = cross.normalized;
+                normal[t] = n;
+                minY[t] = Mathf.Min(a.y, Mathf.Min(b.y, c.y));
+                maxY[t] = Mathf.Max(a.y, Mathf.Max(b.y, c.y));
+                cen[t] = (a + b + c) / 3f;
+                SurfaceKind k = n.y > WalkDot ? SurfaceKind.Walkable
+                    : n.y > ClimbDotMin && maxY[t] < FloorY + climbMaxHeightM ? SurfaceKind.Climbable
+                    : SurfaceKind.Obstacle;
+                SurfaceLabel l = LabelAt(cen[t], n);
+                kind[t] = (byte)k;
+                label[t] = (byte)l;
+                kindN[(int)k]++;
+                kindA[(int)k] += 0.5f * cross.magnitude;
+                labelN[(int)l]++;
+            }
+            triN += tc;
+
+            var go = new GameObject("Room Mesh") { layer = MeshLayer };
+            go.transform.SetParent(colliderRoot, false);
+            go.transform.SetPositionAndRotation(m.Pos, m.Rot);
+            var mesh = new Mesh { name = "Room Mesh", indexFormat = vc > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
+            mesh.SetVertices(local);
+            mesh.SetTriangles(tris, 0, true);
+            var mc = go.AddComponent<MeshCollider>();
+            mc.cookingOptions = MeshColliderCookingOptions.CookForFasterSimulation | MeshColliderCookingOptions.UseFastMidphase;
+            mc.sharedMesh = mesh;
+            terrain[mc] = new Terrain { Kind = kind, Label = label };
+            made.Add(mc);
+
+            BoundaryEdges(world, tris, kind, label, normal, minY, maxY, cen, cands);
+        }
+        if (made.Count == 0)
+        {
+            meshWhy = "the room mesh could not be read";
+            return false;
+        }
+        floorBox.position = new Vector3(0f, FloorY - meshFloorDropM - 0.05f, 0f);
+        Physics.SyncTransforms();
+
+        // Every candidate must stand on a walkable mesh triangle at the edge's height; else half the offset.
+        var kept = new List<SpawnEdge>();
+        var kindCount = new Dictionary<string, int>();
+        int stride = Mathf.Max(1, Mathf.CeilToInt(cands.Count / (float)Mathf.Max(1, maxMeshEdges)));
+        for (int i = 0; i < cands.Count; i += stride)
+        {
+            SpawnEdge e = cands[i];
+            float off = e.Kind == "furniture-top" || e.Kind == "top-back" ? topInsetM : spawnOffsetM;
+            for (int tryN = 0; tryN < 2; tryN++)
+            {
+                Vector3 p = e.At(0.5f) - e.Normal * (off * 0.5f * tryN);
+                if (!Physics.Raycast(p + Vector3.up * 0.25f, Vector3.down, out RaycastHit hit, 0.5f, 1 << MeshLayer,
+                                     QueryTriggerInteraction.Ignore)) continue;
+                if (Classify(hit).Kind != SurfaceKind.Walkable || Mathf.Abs(hit.point.y - p.y) > 0.08f) continue;
+                e.Position += hit.point - p - e.Normal * (off * 0.5f * tryN);
+                kept.Add(e);
+                kindCount.TryGetValue(e.Kind, out int kc);
+                kindCount[e.Kind] = kc + 1;
+                break;
+            }
+        }
+        if (kept.Count < 8)
+        {
+            meshWhy = $"the room mesh gave {kept.Count} usable spawn edges of {cands.Count}";
+            foreach (MeshCollider mc in made)
+            {
+                terrain.Remove(mc);
+                Destroy(mc.sharedMesh);
+                Destroy(mc.gameObject);
+            }
+            Physics.SyncTransforms();
+            return false;
+        }
+        edges.Clear();
+        edges.AddRange(kept);
+
+        var sb = new System.Text.StringBuilder();
+        sb.Append($"RoomScene: room mesh {triN} triangles in {(Time.realtimeSinceStartup - t0) * 1000f:F0} ms");
+        if (flipped > 0) sb.Append($" ({flipped} mesh winding flipped so the floor faces up)");
+        sb.Append(". Classes:");
+        for (int k = 0; k < 3; k++)
+            sb.Append($" {(SurfaceKind)k} {kindN[k]} ({100f * kindN[k] / Mathf.Max(1, triN):F0}%, {kindA[k]:F1} m2)");
+        sb.Append(". Labels:");
+        for (int l = 0; l < labelN.Length; l++)
+            if (labelN[l] > 0) sb.Append($" {(SurfaceLabel)l} {labelN[l]}");
+        sb.Append($". Spawn edges: {kept.Count} kept of {cands.Count} boundary edges (stride {stride}):");
+        foreach (var kv in kindCount) sb.Append($" {kv.Key} {kv.Value}");
+        Debug.Log(sb.ToString());
+        return true;
+    }
+
+    static bool ReadMesh(OVRTriangleMesh tm, out Vector3[] verts, out int[] idx)
+    {
+        verts = null;
+        idx = null;
+        try
+        {
+            if (!tm.TryGetCounts(out int vc, out int tc) || vc < 3 || tc < 1) return false;
+            var p = new NativeArray<Vector3>(vc, Allocator.Persistent);
+            var i = new NativeArray<int>(tc * 3, Allocator.Persistent);
+            try
+            {
+                if (!tm.TryGetMesh(p, i)) return false;
+                verts = p.ToArray();
+                idx = i.ToArray();
+                return true;
+            }
+            finally
+            {
+                p.Dispose();
+                i.Dispose();
+            }
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("RoomScene: reading the room mesh threw " + e.Message);
+            return false;
+        }
+    }
+
+    /// <summary>The label of the smallest labelled scene volume or plane footprint holding c (5 cm slack),
+    /// else Floor for an up-facing triangle at floor height, else None.</summary>
+    SurfaceLabel LabelAt(Vector3 c, Vector3 n)
+    {
+        SurfaceLabel best = SurfaceLabel.None;
+        float bestArea = float.MaxValue;
+        foreach (Obstacle o in obstacles)
+        {
+            // furniture labels start above the floor: the floor around a couch's foot stays floor
+            if (o.Label == SurfaceLabel.None || c.y > o.Top + 0.06f || c.y < FloorY + 0.04f) continue;
+            if (!o.Contains(c.x, c.z, 0.05f)) continue;
+            float area = o.Hu * o.Hv;
+            if (area < bestArea)
+            {
+                bestArea = area;
+                best = o.Label;
+            }
+        }
+        if (best != SurfaceLabel.None) return best;
+        return n.y > WalkDot && c.y < FloorY + 0.08f ? SurfaceLabel.Floor : SurfaceLabel.None;
+    }
+
+    static bool IsFurniture(SurfaceLabel l) =>
+        l == SurfaceLabel.Table || l == SurfaceLabel.Couch || l == SurfaceLabel.Bed || l == SurfaceLabel.Storage || l == SurfaceLabel.Other;
+
+    /// <summary>
+    /// Edges shared by two triangles (vertices welded at weldM) where exactly one is walkable, and the
+    /// other rises (floor-wall, furniture-foot, top-back: a seat meeting its backrest) or drops
+    /// (furniture-top: the lip of a top) by edgeReliefM. The candidate sits off the edge into the walkable
+    /// triangle by the spawn offset (tops: topInsetM); Up is the walkable triangle's normal.
+    /// </summary>
+    void BoundaryEdges(Vector3[] world, List<int> tris, byte[] kind, byte[] label, Vector3[] normal,
+                       float[] minY, float[] maxY, Vector3[] cen, List<SpawnEdge> outEdges)
+    {
+        var weld = new Dictionary<Vector3Int, int>(world.Length);
+        var wid = new int[world.Length];
+        float inv = 1f / Mathf.Max(weldM, 1e-4f);
+        for (int i = 0; i < world.Length; i++)
+        {
+            Vector3 v = world[i];
+            var key = new Vector3Int(Mathf.RoundToInt(v.x * inv), Mathf.RoundToInt(v.y * inv), Mathf.RoundToInt(v.z * inv));
+            if (!weld.TryGetValue(key, out int id))
+            {
+                id = weld.Count;
+                weld[key] = id;
+            }
+            wid[i] = id;
+        }
+        int tc = kind.Length;
+        var open = new Dictionary<long, int>(tc * 2);
+        for (int t = 0; t < tc; t++)
+        {
+            for (int e = 0; e < 3; e++)
+            {
+                int va = tris[3 * t + e], vb = tris[3 * t + (e + 1) % 3];
+                int a = wid[va], b = wid[vb];
+                if (a == b) continue;
+                long key = ((long)Mathf.Min(a, b) << 32) | (uint)Mathf.Max(a, b);
+                if (!open.TryGetValue(key, out int other))
+                {
+                    open[key] = t;
+                    continue;
+                }
+                open.Remove(key);
+                bool w1 = kind[other] == (byte)SurfaceKind.Walkable, w2 = kind[t] == (byte)SurfaceKind.Walkable;
+                if (w1 == w2) continue;
+                int w = w1 ? other : t, o = w1 ? t : other;
+                Vector3 A = world[va], B = world[vb];
+                Vector3 d = B - A;
+                float len = d.magnitude;
+                if (len < minEdgeM) continue;
+                float ey = 0.5f * (A.y + B.y);
+                bool nearFloor = ey < FloorY + 0.1f;
+                string k;
+                if (maxY[o] > ey + edgeReliefM)
+                    k = nearFloor ? (IsFurniture((SurfaceLabel)label[o]) ? "furniture-foot" : "floor-wall") : "top-back";
+                else if (minY[o] < ey - edgeReliefM && !nearFloor) k = "furniture-top";
+                else continue;
+                Vector3 ed = d / len;
+                Vector3 toC = cen[w] - 0.5f * (A + B);
+                Vector3 inward = toC - ed * Vector3.Dot(toC, ed);
+                inward.y = 0f;
+                if (inward.sqrMagnitude < 1e-10f) continue;
+                inward.Normalize();
+                float off = k == "furniture-top" || k == "top-back" ? topInsetM : spawnOffsetM;
+                outEdges.Add(new SpawnEdge { Position = A + inward * off, Direction = d, Normal = inward, Up = normal[w], Kind = k });
+            }
+        }
+    }
+
+    void AddObstacle(Vector3 pos, Quaternion rot, Vector3 localCentre, Vector3 localExtents, SurfaceLabel label)
     {
         Vector3[] ax = { rot * Vector3.right, rot * Vector3.up, rot * Vector3.forward };
         int vi = 0;
@@ -384,6 +783,7 @@ public class RoomScene : MonoBehaviour
             Hu = localExtents[ui],
             Hv = localExtents[wi],
             Top = top,
+            Label = label,
         });
     }
 
@@ -399,6 +799,34 @@ public class RoomScene : MonoBehaviour
     Vector3 OnFloor(Vector3 p) => new Vector3(p.x, FloorY, p.z);
 
     // --- queries ----------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Brief 25: a raycast hit on the room, classified. Mesh triangles: the class and label stored at build.
+    /// Boxes: a top (normal up) is walkable, a furniture side climbable, a wall side an obstacle; the label is
+    /// the box's scene label (the floor box is Floor).
+    /// </summary>
+    public RoomSurface Classify(in RaycastHit hit)
+    {
+        var s = new RoomSurface { Normal = hit.normal, Point = hit.point, Label = SurfaceLabel.None };
+        Collider c = hit.collider;
+        if (c != null && terrain.TryGetValue(c, out Terrain t))
+        {
+            int i = hit.triangleIndex;
+            if (i >= 0 && i < t.Kind.Length)
+            {
+                s.Kind = (SurfaceKind)t.Kind[i];
+                s.Label = (SurfaceLabel)t.Label[i];
+                return s;
+            }
+        }
+        SurfaceLabel l = c != null && boxLabels.TryGetValue(c, out SurfaceLabel bl) ? bl : SurfaceLabel.None;
+        bool top = hit.normal.y > WalkDot;
+        s.Kind = top ? SurfaceKind.Walkable
+            : l == SurfaceLabel.Wall || l == SurfaceLabel.Floor ? SurfaceKind.Obstacle
+            : SurfaceKind.Climbable;
+        s.Label = top || l != SurfaceLabel.Floor ? l : SurfaceLabel.None;
+        return s;
+    }
 
     /// <summary>The highest obstacle top whose footprint holds p (any height), else the floor.</summary>
     public float SurfaceTop(Vector3 p)
@@ -426,10 +854,11 @@ public class RoomScene : MonoBehaviour
     /// (horizontally), else any edge; never closer than minM. False when no edge qualifies.
     /// </summary>
     public bool TryPickSpawn(Vector3 player, Func<float> r, float nearShare, float nearM, float minM,
-                             out Vector3 point, out Vector3 normal)
+                             out Vector3 point, out Vector3 normal, out Vector3 up)
     {
         point = default;
         normal = Vector3.forward;
+        up = Vector3.up;
         if (!Ready) return false;
         bool wantNear = r() < nearShare;
         nearBuf.Clear();
@@ -452,6 +881,7 @@ public class RoomScene : MonoBehaviour
             if (d < minM || (wantNear && d > nearM && attempt < 7)) continue;
             point = p;
             normal = e.Normal;
+            if (e.Up.sqrMagnitude > 1e-6f) up = e.Up;
             return true;
         }
         return false;

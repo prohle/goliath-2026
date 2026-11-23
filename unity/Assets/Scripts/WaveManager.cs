@@ -128,7 +128,8 @@ public class WaveManager : MonoBehaviour
         bool front = crawl || (rec != null && rec.archetype == "crawler");
         Vector3 head = factory.HeadLocal;
         Vector3 p = default;
-        bool fromRoom = room != null && room.TryPickSpawn(head, r, nearShare, nearM, minSpawnM, out p, out _);
+        Vector3 up = Vector3.up;
+        bool fromRoom = room != null && room.TryPickSpawn(head, r, nearShare, nearM, minSpawnM, out p, out _, out up);
         if (!fromRoom)
         {
             Vector3 fwd = factory.HeadForwardLocal;
@@ -143,9 +144,11 @@ public class WaveManager : MonoBehaviour
         {
             loggedSource = true;
             lastFromRoom = fromRoom;
-            Debug.Log("WaveManager: spawning from " + (fromRoom ? "the room's scene edges" : "the floor ring") + ".");
+            Debug.Log("WaveManager: spawning from " + (fromRoom
+                ? (room.MeshMode ? "the room mesh's boundary edges (mode mesh)" : "the room's scene edges (mode boxes)")
+                : "the floor ring (mode ring)") + ".");
         }
-        if (!factory.Spawn(p, Mathf.Pow(speedGrowth, Wave - 1), rec, crawl, r)) Killed(); // over capacity: never existed
+        if (!factory.Spawn(p, Mathf.Pow(speedGrowth, Wave - 1), rec, crawl, r, up)) Killed(); // over capacity: never existed
     }
 }
 

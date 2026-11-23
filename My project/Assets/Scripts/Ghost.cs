@@ -15,6 +15,10 @@ using UnityEngine;
 /// or held long enough. Brief 24: it walks on the room's colliders (RoomScene): a downward raycast every
 /// groundProbeS steps it onto small rises and drops it off edges (a fall, unhurt); a forward raycast at
 /// knee height climbs faces whose top is within climbMaxM, and walks around anything higher.
+/// Brief 25: on the scene mesh the probes read each triangle's class and scene label: the ground probe
+/// runs every 200 ms and the ghost follows slopes and walks down small drops; a climb turns its up to the
+/// face normal and walks up the face; couch slows and sinks it, table speeds it, bed bounces it.
+/// Sprinters burst and weave.
 /// Brief 23: a creature with a WalkRig walks on its legs (WalkLegs.Stride, the phase locked to the
 /// distance walked) and kicks when held, flying or climbing (WalkLegs.Flail); in pinch range it pulses
 /// with the grab glow.
@@ -59,6 +63,16 @@ public class Ghost : MonoBehaviour
     float flashK;
     float grabbableAt = -1f;
     Vector3 lastPaint = new Vector3(-1f, -1f, -1f);
+    float groundTarget;
+    SurfaceLabel ground = SurfaceLabel.None;
+    float sinkY = 1f;
+    Vector3 climbNormal = Vector3.back;
+    Vector3 climbFwd = Vector3.up;
+
+    /// <summary>Brief 25: bursts (sprintBurstS at sprintMul, sprintPauseS standing) and a weave on the heading.</summary>
+    public bool Sprinter { get; set; }
+    /// <summary>Brief 25: the scene label of the surface under the feet at the last ground probe.</summary>
+    public SurfaceLabel GroundLabel => ground;
 
     public bool Alive => dyingMs < 0f;
     public bool Crawler => crawler;
@@ -101,9 +115,18 @@ public class Ghost : MonoBehaviour
         detourSign = driftPhase < Mathf.PI ? 1f : -1f;
         bobT = bobOffset;
         transform.localPosition = new Vector3(bx, by, bz);
+        groundTarget = by;
         FaceHead(bx, bz);
         Pose(Vector3.zero);
         Repaint(1f);
+    }
+
+    /// <summary>Brief 25: materialise tilted to the surface it crawls out of (the walkable triangle's
+    /// normal); the first step of the march stands it upright.</summary>
+    public void SpawnOn(Vector3 up)
+    {
+        if (up.sqrMagnitude < 1e-6f) return;
+        transform.localRotation = Quaternion.FromToRotation(Vector3.up, up.normalized) * transform.localRotation;
     }
 
     /// <summary>GhostGrab, every frame a free hand's pinch point is in range: start or keep the glow.</summary>
@@ -234,7 +257,9 @@ public class Ghost : MonoBehaviour
         }
         if (crawler) crawlT += dt;
         March(dt);
-        Pose(HitPulse(dt));
+        Vector3 pulse = HitPulse(dt);
+        pulse.y *= sinkY; // brief 25: sunk into a couch cushion
+        Pose(pulse);
         Repaint(1f);
     }
 
@@ -270,13 +295,27 @@ public class Ghost : MonoBehaviour
         if (detourT > 0f) detourT -= dt;
         // Detour: walk along the obstacle (90 degrees off the line to the player) until the way is clear.
         Vector2 heading = detourT > 0f ? new Vector2(-toHead.y, toHead.x) * detourSign : toHead;
+        float speedK = f.LabelSpeedK(ground);
+        if (Sprinter)
+        {
+            // Brief 25: burst, stand, burst; the heading weaves left and right.
+            speedK *= Mathf.Repeat(age, f.SprintBurstS + f.SprintPauseS) < f.SprintBurstS ? f.SprintMul : 0f;
+            if (detourT <= 0f) heading = Rotate(heading, f.SprintWeaveRad * Mathf.Sin(2f * Mathf.PI * f.SprintWeaveHz * age));
+        }
         climbing = false;
+        float climbed = 0f;
         if (climbTop > by + 1e-4f)
         {
-            by = Mathf.Min(climbTop, by + f.ClimbSpeedMps * dt); // up the face of the table, the box, the seat
+            // Brief 25: up the face along its own slope, feet on the face.
+            climbed = f.ClimbSpeedMps * dt;
+            by += climbFwd.y * climbed;
+            bx += climbFwd.x * climbed;
+            bz += climbFwd.z * climbed;
             climbing = true;
             if (by >= climbTop - 1e-4f)
             {
+                by = climbTop;
+                groundTarget = by;
                 climbTop = float.NegativeInfinity;
                 mountLeft = f.MountM(HeightM); // over the lip before the ground probe may drop it again
                 groundT = f.GroundProbeS;
@@ -299,43 +338,65 @@ public class Ghost : MonoBehaviour
             }
             if (climbTop <= by)
             {
-                float step = Mathf.Min(speed * dt * (crawler ? CrawlSurge() : 1f), d - reach);
+                float step = Mathf.Min(speed * speedK * dt * (crawler ? CrawlSurge() : 1f), d - reach);
                 bx += heading.x * step;
                 bz += heading.y * step;
                 if (mountLeft > 0f) mountLeft -= step;
                 if (detourT <= 0f && d - step <= reach + 1e-6f) reached = true;
+                // Brief 25: follow the probed ground (slopes, cushions, small steps) between probes.
+                by = Mathf.MoveTowards(by, groundTarget, f.GroundFollowMps * dt);
             }
+        }
+        if (by < f.FloorY - 0.3f)
+        {
+            by = f.FloorY; // never under the floor: back onto it and keep walking
+            groundTarget = by;
         }
         float drift = climbing ? 0f : f.DriftAmplitude * s * Mathf.Sin(age * f.DriftRadPerS + phase);
         float x = bx + (-toHead.y) * drift; // perpendicular to the heading
         float z = bz + toHead.x * drift;
-        transform.localPosition = new Vector3(x, by, z);
-        FaceAlong(heading);
-        if (legs != null && !climbing)
+        float stepPhase = legs != null ? 2f * Mathf.PI * gaitU : bobT * f.StepRate;
+        float bounce = ground == SurfaceLabel.Bed && !climbing ? f.BedBounceK * HeightM * Mathf.Abs(Mathf.Sin(stepPhase)) : 0f;
+        transform.localPosition = new Vector3(x, by + bounce, z);
+        if (climbing) transform.localRotation = Quaternion.LookRotation(climbFwd, climbNormal);
+        else FaceAlong(heading);
+        sinkY = Mathf.MoveTowards(sinkY, climbing ? 1f : f.LabelSinkY(ground), dt / Mathf.Max(f.SurfaceBlendS, 1e-3f));
+        if (legs != null)
         {
-            // Distance-locked gait: one cycle per stride walked, so the planted foot cannot skate.
-            float moved = new Vector2(x - before.x, z - before.z).magnitude;
+            // Distance-locked gait: one cycle per stride walked (or climbed), so the planted foot cannot skate.
+            float moved = climbing ? climbed : new Vector2(x - before.x, z - before.z).magnitude;
             gaitU += moved / Mathf.Max(legs.StrideM(s * meshK, f.StrideLegs), 1e-4f);
         }
         if (reached) f.Reached(this);
     }
 
+    static Vector2 Rotate(Vector2 v, float a)
+    {
+        float c = Mathf.Cos(a), sn = Mathf.Sin(a);
+        return new Vector2(v.x * c - v.y * sn, v.x * sn + v.y * c);
+    }
+
     /// <summary>
-    /// Brief 24, every groundProbeS: a raycast straight down from knee height onto the room colliders.
-    /// A small rise (under the knee) is stepped onto; a drop starts a fall under gravity, unhurt, with
-    /// the walking speed carried forward. True when it started falling.
+    /// Brief 25, every groundProbeS (200 ms): a raycast straight down from knee height onto the room,
+    /// classified. A rise under the knee, or a drop of up to stepDownK of the body onto a surface this
+    /// ghost can stand on (dot(n, up) over 0.7, crawlers 0.5), becomes the ground it follows; a deeper drop
+    /// starts a fall under gravity, unhurt, with the walking speed carried forward. The surface's scene
+    /// label (couch, table, bed) sets the speed, the sink and the bounce. True when it started falling.
     /// </summary>
     bool Ground(Vector2 heading)
     {
         if (mountLeft > 0f) return false;
-        float knee = f.KneeK * HeightM;
-        float g = f.GroundBelow(new Vector3(bx, by + knee, bz));
-        if (g > by && g <= by + knee)
+        float h = HeightM;
+        float knee = f.KneeK * h;
+        RoomSurface g = f.GroundSurface(new Vector3(bx, by + knee, bz));
+        float gy = g.Point.y;
+        bool standable = g.Kind == SurfaceKind.Walkable || g.Normal.y > (crawler ? RoomScene.CrawlDot : RoomScene.WalkDot);
+        if (standable) ground = g.Label;
+        if (gy >= by - f.StepDownM || (standable && gy >= by - f.StepDownK * h))
         {
-            by = g;
+            groundTarget = Mathf.Min(gy, by + knee);
             return false;
         }
-        if (g >= by - f.StepDownM) return false;
         flying = true;
         thrown = false;
         hurtOnLand = false;
@@ -345,22 +406,29 @@ public class Ghost : MonoBehaviour
     }
 
     /// <summary>
-    /// Brief 24, every probeIntervalS: a raycast forward at knee height. A face ahead whose top is within
-    /// climbMaxM of the current ground is climbed (up the face, then across the top); a higher one, or a
-    /// wall, sends the ghost sideways around it (the other side if that way is blocked too).
+    /// Brief 25, every probeIntervalS: a raycast forward at knee height. A face this ghost cannot walk up
+    /// (steeper than 45 degrees, crawlers 60), classified Climbable, with a walkable top within climbMaxM
+    /// of the current ground, is climbed: the ghost's up turns to the face normal and it walks up the face,
+    /// then across the top. An Obstacle face, or one with no top in reach, sends the ghost sideways around
+    /// it (the other side if that way is blocked too).
     /// </summary>
     void Forward(Vector2 heading)
     {
         float h = HeightM;
         Vector3 dir = new Vector3(heading.x, 0f, heading.y);
         Vector3 origin = new Vector3(bx, by + f.KneeK * h, bz);
-        if (!f.ForwardHit(origin, dir, f.BodyRadiusK * h + f.ProbeAheadM, out Vector3 point)) return;
-        if (f.ClimbableTop(point + dir * f.TopInsetM, by, out float top))
+        float walkDot = crawler ? RoomScene.CrawlDot : RoomScene.WalkDot;
+        if (!f.ForwardHit(origin, dir, f.BodyRadiusK * h + f.ProbeAheadM, walkDot, out RoomSurface face)) return;
+        if (face.Kind != SurfaceKind.Obstacle && f.ClimbableTop(face.Point + dir * f.TopInsetM, by, out float top))
         {
             climbTop = top;
-            float back = f.BodyRadiusK * h;
-            bx = point.x - dir.x * back; // flat against the face
-            bz = point.z - dir.z * back;
+            Vector3 n = face.Normal;
+            Vector3 up = Vector3.up - n * Vector3.Dot(Vector3.up, n); // up the face, in its plane
+            if (up.sqrMagnitude < 1e-4f) up = Vector3.up;
+            climbNormal = n;
+            climbFwd = up.normalized;
+            bx = face.Point.x + n.x * 0.01f; // feet on the face
+            bz = face.Point.z + n.z * 0.01f;
             detourT = 0f;
             return;
         }
@@ -392,20 +460,23 @@ public class Ghost : MonoBehaviour
     {
         vel.y -= f.Gravity * dt;
         Vector3 p = transform.localPosition + vel * dt;
-        float ground = f.GroundBelow(transform.localPosition + Vector3.up * 0.02f);
+        RoomSurface below = f.GroundSurface(transform.localPosition + Vector3.up * 0.02f);
+        float groundY = below.Point.y;
         if (thrown)
         {
             transform.localRotation *= Quaternion.Euler(f.ThrowTumbleDegPerS * dt, 0f, 0f);
             f.ThrowSweep(this, thrownHits);
         }
-        if (p.y <= ground)
+        if (p.y <= groundY)
         {
-            p.y = ground;
+            p.y = groundY;
             flying = false;
             thrown = false;
             bx = p.x;
-            by = ground;
+            by = groundY;
             bz = p.z;
+            groundTarget = groundY;
+            ground = below.Label; // brief 25: landed on a couch, a table, a bed, the floor
             probeT = 0f;
             groundT = f.GroundProbeS;
             mountLeft = 0f;
@@ -438,9 +509,9 @@ public class Ghost : MonoBehaviour
     /// Climbing: upright, no bob, a fast scramble roll.</summary>
     void Pose(Vector3 squash)
     {
-        if (crawler && !climbing)
+        if (crawler)
         {
-            CrawlPose(squash);
+            CrawlPose(squash); // brief 25: crawlers crawl up a face too (the root is turned onto it)
             return;
         }
         if (legs != null)
@@ -477,15 +548,15 @@ public class Ghost : MonoBehaviour
             body.localScale = squash * k; // the death squash; the legs keep their last pose
             return;
         }
-        if (Held || flying || climbing)
+        if (Held || flying)
         {
             body.localPosition = Vector3.zero;
-            float scramble = climbing ? Mathf.Sin(bobT * f.StepRate * 2f) * f.RollSwingRad * 3f * Mathf.Rad2Deg : 0f;
-            body.localRotation = Quaternion.Euler(0f, 0f, scramble);
+            body.localRotation = Quaternion.identity;
             body.localScale = squash * k;
             legs.Flail(bobT, f.FlailHz, f.FlailHipDeg, f.FlailKneeDeg, f.FlailArmDeg); // Struggle runs bobT at 3x
             return;
         }
+        // Walking, or (brief 25) climbing: the root is turned onto the face, so the same stride walks up it.
         float u = Mathf.Repeat(gaitU, 1f);
         float leg = legs.Rig.LegLength * k;
         float drop = leg * (f.CrouchLegs + f.BobLegs * 0.5f * (1f + Mathf.Cos(4f * Mathf.PI * (u - 0.05f))));
