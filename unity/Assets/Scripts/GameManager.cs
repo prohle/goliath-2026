@@ -1,13 +1,15 @@
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
+using UnityEngine.XR;
 
 /// <summary>
 /// Score, wave counter, three lives, the red vignette, game over and restart. No menus: the HUD shows
-/// "Flick." and the first flick starts the game; after game over it shows the score and "Flick."
-/// again, and a flick restarts once restartLockMs has passed.
+/// "Flick." until the very first flick, which starts the game; after that the bottom stays empty for
+/// good (brief 23). The corner holds the score, the wave and three hearts, nothing else; after game
+/// over the hearts are empty and a flick restarts once restartLockMs has passed.
 /// A ghost that reaches GHOST_REACH_DIST (horizontal, from the head) costs a life and dies unscored.
-/// Also applies the Quest display settings (90 Hz, foveation) at runtime on device.
+/// Also applies the Quest display settings (90 Hz, eye-buffer scale, foveation, sharpening) on device.
 /// </summary>
 [RequireComponent(typeof(FlickRecognizer), typeof(GhostFactory), typeof(WaveManager))]
 [RequireComponent(typeof(KillJuice))]
@@ -35,9 +37,17 @@ public class GameManager : MonoBehaviour
     [SerializeField] float messageBottomPx = 24f;
     [SerializeField] Color messageColor = new Color32(0xe6, 0xff, 0xf0, 0xff); // #e6fff0
     [SerializeField] Color vignetteColor = Color.red;
+    [Tooltip("Heart height in virtual web-screen px; the row sits under the wave counter.")]
+    [SerializeField] float heartPx = 16f;
+    [SerializeField] float heartGapPx = 6f;
+    [SerializeField] Color heartColor = new Color32(0xd0, 0x10, 0x1c, 0xff);
+    [SerializeField] Color heartLostColor = new Color32(0x50, 0x18, 0x1c, 0x60);
 
     [Header("Quest display (applied on device only)")]
     [SerializeField] float displayHz = 90f;
+    [Tooltip("Brief 23: eye buffer at 1.25x the runtime's recommended size, about the Quest 3 panel's native " +
+             "resolution (1.0 is under it, the founder saw blur). Costs ~56% more pixels; drop to 1.0 if frames slip.")]
+    [SerializeField] float eyeTextureScale = 1.25f;
     [Tooltip("Camera near clip, metres (brief 19). The assembly sets it on the camera too.")]
     [SerializeField] float nearClipM = 0.01f;
 
@@ -48,6 +58,9 @@ public class GameManager : MonoBehaviour
     TextMeshPro scoreText;
     TextMeshPro waveText;
     TextMeshPro messageText;
+    readonly List<Material> heartMats = new List<Material>();
+    readonly List<MeshRenderer> hearts = new List<MeshRenderer>();
+    bool everFlicked;
     Material vignetteMat;
     MeshRenderer vignetteRenderer;
     readonly List<Ghost> killed = new List<Ghost>();
@@ -88,15 +101,24 @@ public class GameManager : MonoBehaviour
         Camera eye = Camera.main;
         if (eye != null && eye.nearClipPlane > nearClipM) eye.nearClipPlane = nearClipM;
 #if UNITY_ANDROID && !UNITY_EDITOR
-        OVRManager.foveatedRenderingLevel = OVRManager.FoveatedRenderingLevel.High;
-        OVRManager.useDynamicFoveatedRendering = true;
+        // Brief 23, "not crisp": High + dynamic foveation rendered everything off the lens centre at a
+        // fraction of the resolution, and the ghosts are mostly off-centre (on the floor, in the hand).
+        // Low keeps a mild periphery saving; dynamic off stops it climbing back to High under load.
+        OVRManager.foveatedRenderingLevel = OVRManager.FoveatedRenderingLevel.Low;
+        OVRManager.useDynamicFoveatedRendering = false;
+        XRSettings.eyeTextureResolutionScale = eyeTextureScale;
+        if (OVRManager.instance != null) OVRManager.instance.sharpenType = OVRPlugin.LayerSharpenType.Quality;
         if (OVRManager.display != null) OVRManager.display.displayFrequency = displayHz;
+        Debug.Log($"GameManager: display {displayHz} Hz, eye texture scale {XRSettings.eyeTextureResolutionScale}, " +
+                  $"{XRSettings.eyeTextureWidth}x{XRSettings.eyeTextureHeight}, foveation {OVRManager.foveatedRenderingLevel}, " +
+                  $"dynamic {OVRManager.useDynamicFoveatedRendering}, sharpen Quality");
 #endif
     }
 
     void OnFlick(Flick f)
     {
         float now = Time.unscaledTime * 1000f;
+        everFlicked = true; // the prompt has done its job
         if (state == State.Ready || (state == State.Over && now - overAt >= restartLockMs)) StartGame();
     }
 
@@ -160,9 +182,12 @@ public class GameManager : MonoBehaviour
         scoreText.text = score.ToString();
         scoreText.transform.localScale = Vector3.one * juice.PopScale(now - popAt);
         waveText.text = "WAVE " + waves.Wave;
-        messageText.text = state == State.Ready ? prompt
-            : state == State.Over ? score + "\n" + prompt
-            : "";
+        messageText.text = everFlicked ? "" : prompt;
+        for (int i = 0; i < heartMats.Count; i++)
+        {
+            heartMats[i].SetColor("_BaseColor", i < lives ? heartColor : heartLostColor);
+            hearts[i].enabled = state != State.Ready;
+        }
 
         float v = now - vignetteAt;
         Color c = vignetteColor;
@@ -195,8 +220,50 @@ public class GameManager : MonoBehaviour
         messageText.fontSize = juice.FontSizeFor(messageFontPx, d);
         messageText.transform.localPosition = new Vector3(0f, -(halfH - messageBottomPx) * m, d);
 
+        // Lives: three hearts right-aligned under the wave counter.
+        float hy = (halfH - hudTopPx - hudFontPx * 2.8f - heartPx * 0.5f) * m;
+        for (int i = 0; i < startLives; i++)
+        {
+            float hx = (halfW - hudRightPx - heartPx * 0.5f - i * (heartPx + heartGapPx)) * m;
+            BuildHeart(head, new Vector3(hx, hy, d), heartPx * m);
+        }
+
         BuildVignette(head);
         hudBuilt = true;
+    }
+
+    /// <summary>One head-locked heart: a fan of the classic heart curve, unlit, over the ghosts.</summary>
+    void BuildHeart(Transform head, Vector3 at, float height)
+    {
+        const int n = 32;
+        var verts = new Vector3[n + 1];
+        var tris = new int[n * 3];
+        verts[0] = new Vector3(0f, 0.1f, 0f);
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)n * Mathf.PI * 2f;
+            float x = 16f * Mathf.Pow(Mathf.Sin(t), 3f);
+            float y = 13f * Mathf.Cos(t) - 5f * Mathf.Cos(2f * t) - 2f * Mathf.Cos(3f * t) - Mathf.Cos(4f * t);
+            verts[i + 1] = new Vector3(x / 34f, (y + 2.5f) / 34f, 0f); // ~1 unit tall, centred
+            tris[i * 3] = 0;
+            tris[i * 3 + 1] = i + 1;
+            tris[i * 3 + 2] = (i + 1) % n + 1;
+        }
+        var mesh = new Mesh { name = "Heart", vertices = verts, triangles = tris };
+        mesh.RecalculateBounds();
+        var go = new GameObject("HUD Heart");
+        go.transform.SetParent(head, false);
+        go.transform.localPosition = at;
+        go.transform.localScale = Vector3.one * height;
+        go.AddComponent<MeshFilter>().sharedMesh = mesh;
+        var mr = go.AddComponent<MeshRenderer>();
+        var mat = new Material(factory.UnlitMaterial) { renderQueue = 4000 };
+        mat.SetColor("_BaseColor", heartColor);
+        mr.sharedMaterial = mat;
+        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        mr.receiveShadows = false;
+        heartMats.Add(mat);
+        hearts.Add(mr);
     }
 
     void BuildVignette(Transform head)

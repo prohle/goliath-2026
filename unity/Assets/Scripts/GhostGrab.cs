@@ -6,23 +6,36 @@ using UnityEngine;
 /// <summary>
 /// The lift, on the real hand (brief 19). Per tracked hand, from the OVRSkeleton thumb and index tips:
 /// - pinch distance = |thumbTip - indexTip|; pinch point = their midpoint;
-/// - grab: distance under pinchCloseM (2 cm) and a live, free ghost's centre within grabRadiusM (3 cm)
-///   of the pinch point -> that ghost (the nearest) is held;
+/// - grab: distance under pinchCloseM (4 cm), or the system pinch (OVRHand index pinch), and a live,
+///   free ghost's body axis within grabRadiusM (5 cm) of the pinch point -> that ghost (the nearest) is held;
+/// - indicator: a free hand's pinch point in range of a ghost makes it pulse (Ghost.MarkGrabbable);
 /// - hold: the ghost dangles at the pinch point and struggles (Ghost.Struggle); a TextMeshPro bubble
 ///   above it, facing the eye, says a "lifted" grumble, then a new "held" one every lineEveryS;
-/// - release: distance over pinchOpenM (3 cm), or tracking lost. The pinch point's speed over the
+/// - release: distance over pinchOpenM (6 cm) and no system pinch, or tracking lost. The pinch point's speed over the
 ///   last velocityWindowS decides: over throwSpeedMps (0.5 m/s) it is thrown with that velocity, else
 ///   dropped. Either way it takes 1 damage when it lands; a thrown one also damages each ghost it
-///   passes within 3 cm (GhostFactory.ThrowSweep).
+///   passes within 9 cm (GhostFactory.ThrowSweep).
 /// Hands are discovered like FlickRecognizer's: any OVRSkeleton with an OVRHand on the same object.
+/// Brief 23 (the founder could not pick one up): the thresholds were 2/3/3 cm for 5 cm ghosts; every
+/// pinch start and end is logged with its distances ("[GOLIATH grab]" in logcat), and the fingertip
+/// positions once a second for the first 5 s of tracking.
 /// </summary>
 [RequireComponent(typeof(GhostFactory), typeof(KillJuice))]
 public class GhostGrab : MonoBehaviour
 {
     [Header("Pinch (metres)")]
-    [SerializeField] float pinchCloseM = 0.02f;
-    [SerializeField] float pinchOpenM = 0.03f;
-    [SerializeField] float grabRadiusM = 0.03f;
+    [Tooltip("Thumb-index tip gap that closes the pinch. Brief 23: 4 cm (2 cm fired unreliably under tracking jitter).")]
+    [SerializeField] float pinchCloseM = 0.04f;
+    [Tooltip("Gap that opens it again (hysteresis over pinchCloseM).")]
+    [SerializeField] float pinchOpenM = 0.06f;
+    [Tooltip("Pinch point to the ghost's body axis (ankle to crown). Brief 23: 5 cm.")]
+    [SerializeField] float grabRadiusM = 0.05f;
+    [Tooltip("Also close on OVRHand's own index pinch, which filters the jitter.")]
+    [SerializeField] bool useSystemPinch = true;
+
+    [Header("Debug (brief 23)")]
+    [SerializeField] bool logPinches = true;
+    [SerializeField] float logTipsForS = 5f;
 
     [Header("Release")]
     [SerializeField] float throwSpeedMps = 0.5f;
@@ -32,7 +45,7 @@ public class GhostGrab : MonoBehaviour
     [SerializeField] float lineEveryS = 1.5f;
     [Tooltip("Text height in virtual web-screen px at its distance (KillJuice.FontSizeFor).")]
     [SerializeField] float bubblePx = 22f;
-    [SerializeField] float bubbleGapM = 0.012f;
+    [SerializeField] float bubbleGapM = 0.036f;
     [SerializeField] Color bubbleColor = new Color32(0xe6, 0xff, 0xf0, 0xff); // the HUD message colour
 
     struct Sample
@@ -52,6 +65,11 @@ public class GhostGrab : MonoBehaviour
         public List<string> Lines;
         public int Line;
         public float NextLineAt;
+        public bool Pinching;
+        public float TrackedSince = -1f;
+        public float NextTipLog;
+        public bool BonesLogged;
+        public float NextMissingLog;
         public readonly List<Sample> Samples = new List<Sample>();
     }
 
@@ -92,8 +110,22 @@ public class GhostGrab : MonoBehaviour
             }
             if (h.Thumb == null) h.Thumb = Bone(skel, "ThumbTip");
             if (h.Index == null) h.Index = Bone(skel, "IndexTip");
+            if (!logPinches) continue;
+            if (h.Thumb != null && h.Index != null && !h.BonesLogged)
+            {
+                h.BonesLogged = true;
+                Debug.Log($"[GOLIATH grab] {Side(h)}: fingertip bones found: {h.Thumb.name}, {h.Index.name}");
+            }
+            else if ((h.Thumb == null || h.Index == null) && Time.unscaledTime >= h.NextMissingLog)
+            {
+                h.NextMissingLog = Time.unscaledTime + 5f;
+                Debug.LogWarning($"[GOLIATH grab] {Side(h)}: fingertip bones missing (skeleton initialised {skel.IsInitialized}, " +
+                                 $"bones {(skel.Bones != null ? skel.Bones.Count : 0)}, thumb {(h.Thumb != null)}, index {(h.Index != null)})");
+            }
         }
     }
+
+    static string Side(HandState h) => h.Skeleton != null ? h.Skeleton.GetSkeletonType().ToString() : "hand";
 
     /// <summary>OVRSkeleton names bone objects by label (Hand_ThumbTip / XRHand_ThumbTip, ...).</summary>
     static Transform Bone(OVRSkeleton skel, string label)
@@ -114,6 +146,9 @@ public class GhostGrab : MonoBehaviour
         if (!ok)
         {
             if (h.Held != null) Let(h, Vector3.zero); // tracking lost: it drops
+            if (h.Pinching && logPinches) Debug.Log($"[GOLIATH grab] {Side(h)} t={Time.unscaledTime:F2}: tracking lost while pinched");
+            h.Pinching = false;
+            h.TrackedSince = -1f;
             h.Samples.Clear();
             return;
         }
@@ -125,9 +160,25 @@ public class GhostGrab : MonoBehaviour
         h.Samples.Add(new Sample { Pos = mid, T = now });
         while (h.Samples.Count > 2 && now - h.Samples[0].T > velocityWindowS) h.Samples.RemoveAt(0);
 
+        bool sys = useSystemPinch && h.Hand.GetFingerIsPinching(OVRHand.HandFinger.Index);
+        bool closed = pinch < pinchCloseM || sys;
+        bool open = pinch > pinchOpenM && !sys;
+        if (logPinches) LogTips(h, thumb, index, pinch, now);
+
+        if (!h.Pinching && closed)
+        {
+            h.Pinching = true;
+            if (logPinches) LogPinch(h, "start", pinch, sys, mid, now);
+        }
+        else if (h.Pinching && open)
+        {
+            h.Pinching = false;
+            if (logPinches) LogPinch(h, "end", pinch, sys, mid, now);
+        }
+
         if (h.Held != null)
         {
-            if (pinch > pinchOpenM)
+            if (!h.Pinching)
             {
                 Let(h, Velocity(h));
                 return;
@@ -136,9 +187,11 @@ public class GhostGrab : MonoBehaviour
             Speak(h);
             return;
         }
-        if (pinch >= pinchCloseM) return;
-        Ghost g = Nearest(mid);
+        Ghost g = Nearest(mid, out float gd);
         if (g == null) return;
+        g.MarkGrabbable(); // the pulse: it is in reach
+        if (!h.Pinching) return;
+        if (logPinches) Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: GRAB {g.name} at {gd * 100f:F1} cm, gap {pinch * 100f:F1} cm");
         g.Grab(mid);
         h.Held = g;
         h.Lines = Grumbles.For(g.GrumbleBody, "held");
@@ -148,22 +201,51 @@ public class GhostGrab : MonoBehaviour
         Speak(h);
     }
 
-    /// <summary>The nearest live ghost not already held or flying, centre within grabRadiusM.</summary>
-    Ghost Nearest(Vector3 p)
+    /// <summary>The nearest live ghost not already held or flying, body axis within grabRadiusM.</summary>
+    Ghost Nearest(Vector3 p, out float dist)
+    {
+        Ghost best = NearestAny(p, out dist);
+        return dist <= grabRadiusM ? best : null;
+    }
+
+    /// <summary>The nearest free live ghost at any distance (the log reports the misses too).</summary>
+    Ghost NearestAny(Vector3 p, out float dist)
     {
         Ghost best = null;
-        float bestD2 = grabRadiusM * grabRadiusM;
+        dist = float.PositiveInfinity;
         IReadOnlyList<Ghost> live = factory.Live;
         for (int i = 0; i < live.Count; i++)
         {
             Ghost g = live[i];
             if (!g.Alive || g.Held || g.Flying) continue;
-            float d2 = (g.Centre - p).sqrMagnitude;
-            if (d2 > bestD2) continue;
-            bestD2 = d2;
+            float d = g.DistanceTo(p);
+            if (d >= dist) continue;
+            dist = d;
             best = g;
         }
         return best;
+    }
+
+    void LogPinch(HandState h, string edge, float gap, bool sys, Vector3 mid, float now)
+    {
+        Ghost g = NearestAny(mid, out float d);
+        string near = g != null ? $"{g.name} at {d * 100f:F1} cm (grab radius {grabRadiusM * 100f:F1} cm)" : "no free ghost";
+        Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: pinch {edge}, gap {gap * 100f:F1} cm (close {pinchCloseM * 100f:F1}, " +
+                  $"open {pinchOpenM * 100f:F1}), system pinch {sys} strength {h.Hand.GetFingerPinchStrength(OVRHand.HandFinger.Index):F2}, " +
+                  $"nearest {near}, holding {(h.Held != null ? h.Held.name : "nothing")}, live {factory.Live.Count}");
+    }
+
+    /// <summary>The fingertips once a second for the first logTipsForS of each tracking stretch.</summary>
+    void LogTips(HandState h, Vector3 thumb, Vector3 index, float gap, float now)
+    {
+        if (h.TrackedSince < 0f)
+        {
+            h.TrackedSince = now;
+            h.NextTipLog = now;
+        }
+        if (now - h.TrackedSince > logTipsForS || now < h.NextTipLog) return;
+        h.NextTipLog = now + 1f;
+        Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: thumb tip {thumb.ToString("F3")}, index tip {index.ToString("F3")}, gap {gap * 100f:F1} cm");
     }
 
     Vector3 Velocity(HandState h)

@@ -10,7 +10,9 @@ using UnityEngine;
 /// handful of shared materials, so 100 creatures cost no per-ghost materials.
 /// The crawler.glb (task 3.5) stays its own 12% spawn rule; bestiary crawlers use the same drag.
 /// All ghosts live under a runtime "Horde" root that KillJuice rotates about the head for the shake.
-/// Brief 19: the ghosts are 5 cm (ghostHeightM) and every room distance is in metres here, not web units.
+/// Brief 19: every room distance is in metres here, not web units. Brief 23: the ghosts are 15 cm
+/// (ghostHeightM, was 5 cm), every distance tuned for 5 cm is x3, every speed x0.5, and the creature
+/// glbs walk on procedural legs (GhostWalk.cs) instead of gliding.
 /// </summary>
 public class GhostFactory : MonoBehaviour
 {
@@ -25,6 +27,7 @@ public class GhostFactory : MonoBehaviour
         public float CentreY;    // mesh metres, the hit and particle centre
         public bool Creature;    // a bestiary NNN.glb: keep its own painted colours
         public bool VertexColours; // the glb's COLOR_0 carries the palette (brief 22)
+        public WalkRig Rig;        // brief 23: creature glbs only; null = the old bob and lean
     }
 
     [Header("Materials (create per README-ASSEMBLY)")]
@@ -45,15 +48,15 @@ public class GhostFactory : MonoBehaviour
     [Header("Scale (brief 19: the room-haunt)")]
     [Tooltip("Height in metres of a size-1 ghost. The web soldier is 2.25 units tall, so the body scale " +
              "(mesh, bob, drift, particles, hit centre) is this / 2.25. Record size multiplies it.")]
-    [SerializeField] float ghostHeightM = 0.05f;
+    [SerializeField] float ghostHeightM = 0.15f;
 
     [Header("March (room metres; the web's 2 m-ghost numbers no longer apply)")]
-    [Tooltip("A 3 m room in about 12 s. Times wave growth, the record's speed (0.45-1.35) and the jitter.")]
-    [SerializeField] float marchSpeedMps = 0.25f;
-    [Tooltip("Horizontal distance from the head that costs a life: the ghost is at your feet. Web 2.0 x 0.05.")]
-    [SerializeField] float reachM = 0.10f;
+    [Tooltip("A 3 m room in about 24 s (brief 23: half of 0.25). Times wave growth, the record's speed (0.45-1.35) and the jitter.")]
+    [SerializeField] float marchSpeedMps = 0.125f;
+    [Tooltip("Horizontal distance from the head that costs a life: the ghost is at your feet. Brief 23: 0.10 x 3.")]
+    [SerializeField] float reachM = 0.30f;
     [SerializeField] float driftAmplitude = 0.15f; // web: waves.ts DRIFT_AMPLITUDE, body units
-    [SerializeField] float driftRadPerS = 1.3f; // web: waves.ts DRIFT_RAD_PER_S
+    [SerializeField] float driftRadPerS = 0.65f; // web: waves.ts DRIFT_RAD_PER_S 1.3, halved (brief 23)
     [Tooltip("web makeMarchGhost: speed * (0.9 + rand * 0.2)")]
     [SerializeField] float speedJitter = 0.2f;
     [SerializeField] int capacity = 512; // web: horde.ts HORDE_CAPACITY
@@ -64,17 +67,17 @@ public class GhostFactory : MonoBehaviour
     [Tooltip("Seconds between the forward probes (the brief's raycast every 100 ms).")]
     [SerializeField] float probeIntervalS = 0.1f;
     [Tooltip("How far ahead the probe looks, metres: about a ghost's depth.")]
-    [SerializeField] float probeAheadM = 0.02f;
-    [SerializeField] float climbSpeedMps = 0.15f;
-    [SerializeField] float descendSpeedMps = 0.3f;
+    [SerializeField] float probeAheadM = 0.06f;
+    [SerializeField] float climbSpeedMps = 0.075f;
+    [SerializeField] float descendSpeedMps = 0.15f;
 
     [Header("Lift (GhostGrab)")]
     [SerializeField] float struggleHz = 4f;
-    [SerializeField] float struggleAmpM = 0.004f;
+    [SerializeField] float struggleAmpM = 0.012f;
     [SerializeField] float struggleDeg = 20f;
     [SerializeField] float gravity = 9.8f;
     [Tooltip("A thrown ghost damages every other ghost whose centre passes this close, metres.")]
-    [SerializeField] float throwHitRadiusM = 0.03f;
+    [SerializeField] float throwHitRadiusM = 0.09f;
     [SerializeField] float throwTumbleDegPerS = 900f;
     [Tooltip("Hit centre height of a size-1 soldier in body units (FlickSweep.hitCentreHeight, web 1.1).")]
     [SerializeField] float centreHeight = 1.1f;
@@ -83,10 +86,10 @@ public class GhostFactory : MonoBehaviour
     [Tooltip("Share of spawns that are the crawler.glb: 12 of the registry's 100 variants were crawlers.")]
     [SerializeField] float crawlerShare = 0.12f;
     [SerializeField] float crawlerSpeedMul = 0.5f;
-    [Tooltip("Crawlers are already low: they stop nearer than the others. Web 1.2 x 0.05.")]
-    [SerializeField] float crawlerReachM = 0.06f;
-    [Tooltip("One reach-and-plant plus one pull, seconds.")]
-    [SerializeField] float crawlCycleS = 0.9f;
+    [Tooltip("Crawlers are already low: they stop nearer than the others. Brief 23: 0.06 x 3.")]
+    [SerializeField] float crawlerReachM = 0.18f;
+    [Tooltip("One reach-and-plant plus one pull, seconds. Brief 23: 0.9 x 2, so the half-speed drag covers the same ground per pull.")]
+    [SerializeField] float crawlCycleS = 1.8f;
     [Tooltip("Mesh metres: the planted hands sit this far ahead of the origin (build_bodies.py prints it).")]
     [SerializeField] float crawlHandForward = 0.428f;
     [Tooltip("Mesh metres: the torn waist rests this far behind the origin.")]
@@ -97,12 +100,40 @@ public class GhostFactory : MonoBehaviour
     [Tooltip("Share of the march speed kept during the reach beat; the pull beat makes up the rest.")]
     [SerializeField] float crawlCreep = 0.15f;
 
-    [Header("Walk (web horde.ts ghostMatrix)")]
-    [SerializeField] float stepRate = 6f;
+    [Header("Walk (web horde.ts ghostMatrix; the lean and roll also drive the legged walk)")]
+    [Tooltip("Bodies without legs (base bodies, the soldier): bob cycles per second x 2pi. Brief 23: 6, halved.")]
+    [SerializeField] float stepRate = 3f;
     [SerializeField] float bobHeight = 0.12f;
     [SerializeField] float leanRad = 0.12f;
     [SerializeField] float leanSwingRad = 0.05f;
     [SerializeField] float rollSwingRad = 0.08f;
+
+    [Header("Legs (brief 23: creature glbs; the gait phase advances with distance, so feet never skate)")]
+    [Tooltip("Ground covered per full cycle (left step + right step), in leg lengths (hip to ankle).")]
+    [SerializeField] float strideLegs = 2.0f;
+    [Tooltip("Share of the cycle a foot is planted.")]
+    [SerializeField] float stanceShare = 0.6f;
+    [Tooltip("Swing foot lift at mid-swing, leg lengths.")]
+    [SerializeField] float footLiftLegs = 0.2f;
+    [Tooltip("Hip drop at double support (both feet down), leg lengths: 0.2 = 1.2 cm on a 15 cm creature.")]
+    [SerializeField] float bobLegs = 0.2f;
+    [Tooltip("Permanent knee bend at mid-stance, leg lengths: keeps the IK off the straight-leg snap.")]
+    [SerializeField] float crouchLegs = 0.03f;
+    [SerializeField] float armSwingDeg = 22f;
+    [SerializeField] float toeDownDeg = 20f;
+    [Tooltip("Held, flying, climbing: kick rate per second of the ghost's clock (a held ghost's clock runs 3x: ~4.5 kicks/s).")]
+    [SerializeField] float flailHz = 1.5f;
+    [SerializeField] float flailHipDeg = 35f;
+    [SerializeField] float flailKneeDeg = 55f;
+    [SerializeField] float flailArmDeg = 50f;
+
+    [Header("Grab indicator (brief 23)")]
+    [Tooltip("A live ghost in pinch range pulses with this rim glow: brighter than the hands.")]
+    [SerializeField] Color grabGlowColor = new Color(1f, 0.95f, 0.6f, 1f);
+    [Tooltip("One pulse, seconds.")]
+    [SerializeField] float grabGlowPulseS = 0.3f;
+    [Tooltip("Fade-out once the hand leaves, seconds.")]
+    [SerializeField] float grabGlowFadeS = 0.3f;
 
     [Header("Death (web juice.ts squashScale)")]
     [SerializeField] float squashInMs = 120f; // web: juice.ts SQUASH_IN_MS
@@ -119,10 +150,12 @@ public class GhostFactory : MonoBehaviour
     [Header("Look (web ghost.ts createGhost; the fallback when a record has no palette)")]
     [SerializeField] Color bodyColor = new Color32(0xcf, 0xee, 0xdd, 0xff); // 0xcfeedd
     [SerializeField] float emissiveIntensity = 0.35f;
-    [SerializeField] float opacity = 0.8f;
+    [Tooltip("Brief 23: 1 (was 0.8). The creatures are opaque flesh; 20% passthrough through them read as blur.")]
+    [SerializeField] float opacity = 1f;
 
     static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
     static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+    static readonly int GlowColorId = Shader.PropertyToID("_GlowColor");
 
     readonly List<Ghost> live = new List<Ghost>();
     readonly Dictionary<string, GameObject> byName = new Dictionary<string, GameObject>();
@@ -181,6 +214,24 @@ public class GhostFactory : MonoBehaviour
     public float LeanRad => leanRad;
     public float LeanSwingRad => leanSwingRad;
     public float RollSwingRad => rollSwingRad;
+    public float StrideLegs => strideLegs;
+    public float BobLegs => bobLegs;
+    public float CrouchLegs => crouchLegs;
+    public float FlailHz => flailHz;
+    public float FlailHipDeg => flailHipDeg;
+    public float FlailKneeDeg => flailKneeDeg;
+    public float FlailArmDeg => flailArmDeg;
+    public float GrabGlowPulseS => grabGlowPulseS;
+    public float GrabGlowFadeS => grabGlowFadeS;
+    public WalkLegs.Gait Gait => new WalkLegs.Gait
+    {
+        StanceShare = stanceShare,
+        StrideLegs = strideLegs,
+        FootLiftLegs = footLiftLegs,
+        LeanRad = leanRad,
+        ArmSwingDeg = armSwingDeg,
+        ToeDownDeg = toeDownDeg,
+    };
     public float HitFlashMs => hitFlashMs;
     public float HitSquashY => hitSquashY;
     public float HitSquashXZ => hitSquashXZ;
@@ -267,6 +318,11 @@ public class GhostFactory : MonoBehaviour
                 Creature = char.IsDigit(asset.name[0]),
                 VertexColours = mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color),
             };
+            if (m.Creature)
+            {
+                m.Rig = WalkRig.Build(mesh);
+                if (m.Rig == null) Debug.LogWarning($"GhostFactory: {asset.name} mesh is not CPU-readable; it glides with the bob instead of walking.");
+            }
             for (int i = 0; i < n; i++)
             {
                 Material im = i < imported.Length ? imported[i] : null;
@@ -336,8 +392,28 @@ public class GhostFactory : MonoBehaviour
         root.transform.SetParent(horde, false);
         GameObject bodyGo = new GameObject("Body");
         bodyGo.transform.SetParent(root.transform, false);
-        bodyGo.AddComponent<MeshFilter>().sharedMesh = model.Mesh;
-        MeshRenderer mr = bodyGo.AddComponent<MeshRenderer>();
+        WalkLegs legs = null;
+        Renderer mr;
+        if (model.Rig != null && !crawls)
+        {
+            // Brief 23: legs. The skinned copy of the glb, its bones under the body.
+            legs = new WalkLegs(model.Rig, bodyGo.transform);
+            SkinnedMeshRenderer smr = bodyGo.AddComponent<SkinnedMeshRenderer>();
+            smr.sharedMesh = model.Rig.Mesh;
+            smr.bones = legs.Bones;
+            smr.rootBone = bodyGo.transform;
+            Bounds lb = model.Rig.Mesh.bounds;
+            lb.Expand(lb.size.magnitude * 0.5f); // a stride and a kick stay inside the culling box
+            smr.localBounds = lb;
+            smr.updateWhenOffscreen = false;
+            smr.skinnedMotionVectors = false;
+            mr = smr;
+        }
+        else
+        {
+            bodyGo.AddComponent<MeshFilter>().sharedMesh = model.Mesh;
+            mr = bodyGo.AddComponent<MeshRenderer>();
+        }
         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         mr.receiveShadows = false;
 
@@ -364,7 +440,7 @@ public class GhostFactory : MonoBehaviour
         if (crawlerGlb) speed *= crawlerSpeedMul;
         float heightK = model.CentreY * meshK / soldier.CentreY;
         g.Init(this, bodyGo.transform, mr, colours, local, speed, rnd() * Mathf.PI * 2f, rnd() * 10f,
-               crawls, hp, size, meshK, heightK);
+               crawls, hp, size, meshK, heightK, legs);
         g.GrumbleBody = rec != null ? Bestiary.BaseBody(rec.archetype) : crawlerGlb ? "any" : "hood";
         live.Add(g);
         return true;
@@ -404,10 +480,13 @@ public class GhostFactory : MonoBehaviour
 
     /// <summary>
     /// Write a ghost's slot colours through the shared property block: alphaK fades (death), flashK
-    /// blends to white (a hit that did not kill). Lit slots glow with their own colour.
+    /// blends to white (a hit that did not kill), glowK is the grab indicator's rim glow (brief 23).
+    /// Lit slots glow with their own colour.
     /// </summary>
-    public void Paint(Renderer r, Color[] colours, float alphaK, float flashK)
+    public void Paint(Renderer r, Color[] colours, float alphaK, float flashK, float glowK = 0f)
     {
+        Color glow = grabGlowColor * glowK;
+        glow.a = 1f;
         for (int i = 0; i < colours.Length; i++)
         {
             Color c = Color.Lerp(colours[i], Color.white, flashK);
@@ -416,8 +495,10 @@ public class GhostFactory : MonoBehaviour
             block.SetColor(BaseColorId, c);
             Color e = (flashK > 0f ? Color.Lerp(colours[i], Color.white, flashK) : colours[i]) *
                       (emissiveIntensity + flashK);
+            e += glow; // URP/Lit slots: the glow as emission; the vertex-colour shader adds it as a rim
             e.a = 1f;
             block.SetColor(EmissionColorId, e);
+            block.SetColor(GlowColorId, glow);
             r.SetPropertyBlock(block, i);
         }
     }

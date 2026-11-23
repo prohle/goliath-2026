@@ -46,10 +46,10 @@ public class RoomScene : MonoBehaviour
     [SerializeField] float ceilingMinM = 1.9f;
     [SerializeField] float cornerMatchM = 0.15f;
     [Tooltip("A spawn sits this far off the wall or furniture, into the room.")]
-    [SerializeField] float spawnOffsetM = 0.03f;
+    [SerializeField] float spawnOffsetM = 0.09f; // brief 23: x3 for 15 cm ghosts
     [Tooltip("Top spawns sit this far inside the furniture's top edge.")]
-    [SerializeField] float topInsetM = 0.02f;
-    [SerializeField] float minObstacleHeightM = 0.03f;
+    [SerializeField] float topInsetM = 0.06f;
+    [SerializeField] float minObstacleHeightM = 0.09f;
 
     struct Obstacle
     {
@@ -358,7 +358,7 @@ public class RoomScene : MonoBehaviour
         for (int i = 0; i < obstacles.Count; i++)
         {
             float top = obstacles[i].Top;
-            if (top > y && top <= fromY + 0.005f && obstacles[i].Contains(p.x, p.z)) y = top;
+            if (top > y && top <= fromY + 0.015f && obstacles[i].Contains(p.x, p.z)) y = top;
         }
         return y;
     }

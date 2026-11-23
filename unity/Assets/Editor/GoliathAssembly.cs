@@ -45,6 +45,8 @@ public static class GoliathAssembly
     const string UnlitMaterialPath = "Assets/Materials/M_Unlit.mat";
     const string VertexColourMaterialPath = "Assets/Materials/M_GhostVC.mat";
     const string VertexColourShader = "GOLIATH/Ghost Vertex Colour";
+    const string HandMaterialPath = "Assets/Materials/M_GhostHand.mat";
+    const string HandShader = "GOLIATH/Ghost Hand"; // brief 23: rim outline, the real hand shows through
     const string ScenesDir = "Assets/Scenes";
     const string ScenePath = "Assets/Scenes/Goliath.unity";
     const string AppId = "com.intentionalstudio.goliath"; // unity/deploy.ps1 $Package
@@ -193,6 +195,8 @@ public static class GoliathAssembly
         PlayerSettings.Android.targetSdkVersion = (AndroidSdkVersions)TargetSdk;
         PlayerSettings.colorSpace = ColorSpace.Linear;
         PlayerSettings.SetMobileMTRendering(BuildTargetGroup.Android, true);
+        // Brief 23: the creatures are skinned at runtime (GhostWalk.cs); skinning on the CPU would cost frames.
+        if (PlayerSettings.meshDeformation == MeshDeformation.CPU) PlayerSettings.meshDeformation = MeshDeformation.GPUBatched;
 
         // Kiln: VR is landscape only; auto-rotation in all four directions fails Meta's validator.
         PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
@@ -466,9 +470,21 @@ public static class GoliathAssembly
         vc.shader = vcShader;
         vc.renderQueue = (int)RenderQueue.Transparent;
         EditorUtility.SetDirty(vc);
+        var handShader = Shader.Find(HandShader);
+        if (handShader == null) throw new Exception("Shader '" + HandShader + "' not found: Assets/Shaders/GhostHand.shader missing or failed to compile");
+        var hand = AssetDatabase.LoadAssetAtPath<Material>(HandMaterialPath);
+        if (hand == null)
+        {
+            hand = new Material(handShader);
+            AssetDatabase.CreateAsset(hand, HandMaterialPath);
+        }
+        hand.shader = handShader;
+        hand.renderQueue = (int)RenderQueue.Transparent + 100;
+        EditorUtility.SetDirty(hand);
         AssetDatabase.SaveAssets();
         Done("Materials: M_Ghost (URP/Lit, transparent alpha, front face, emission), M_Unlit (URP/Unlit, transparent alpha, both faces), " +
-             "M_GhostVC (GOLIATH/Ghost Vertex Colour: the creatures' COLOR_0 palette)");
+             "M_GhostVC (GOLIATH/Ghost Vertex Colour: the creatures' COLOR_0 palette, depth pre-pass), " +
+             "M_GhostHand (GOLIATH/Ghost Hand: 15% centre, 70% rim)");
     }
 
     // Step 5b ----------------------------------------------------------------------------------------
@@ -592,6 +608,9 @@ public static class GoliathAssembly
         var skin = go.GetComponent<SkinnedMeshRenderer>();
         var meshRenderer = go.GetComponent<OVRMeshRenderer>();
         if (skin == null || meshRenderer == null) throw new Exception("OVRHandPrefab lacks SkinnedMeshRenderer/OVRMeshRenderer");
+        var handMat = AssetDatabase.LoadAssetAtPath<Material>(HandMaterialPath);
+        if (handMat == null) throw new Exception("M_GhostHand missing: step 5 must succeed first");
+        skin.sharedMaterial = handMat; // brief 23: an outline, the real hand visible through it
         skin.enabled = true;
         meshRenderer.enabled = true;
         PrefabUtility.RecordPrefabInstancePropertyModifications(skin);
@@ -659,7 +678,7 @@ public static class GoliathAssembly
 
         AddHand(handPrefab, leftAnchor, true);
         AddHand(handPrefab, rightAnchor, false);
-        Done("OVRHandPrefab under Left/RightHandAnchor (hand, skeleton, mesh types set; hand mesh rendered; skeleton " +
+        Done("OVRHandPrefab under Left/RightHandAnchor (hand, skeleton, mesh types set; hand mesh rendered in M_GhostHand; skeleton " +
              (OpenXrSkeleton() ? "OpenXR" : "OVR") + ")");
 
         var game = new GameObject("Game");
@@ -894,6 +913,8 @@ public static class GoliathAssembly
         Check("Target API " + TargetSdk, () => (int)PlayerSettings.Android.targetSdkVersion == TargetSdk);
         Check("Colour space Linear", () => PlayerSettings.colorSpace == ColorSpace.Linear);
         Check("Application id " + AppId, () => PlayerSettings.GetApplicationIdentifier(BuildTargetGroup.Android) == AppId);
+        Check("Mesh deformation on the GPU (the walking creatures are skinned)", () =>
+            PlayerSettings.meshDeformation != MeshDeformation.CPU);
 
         // XR [recipe 3]
         Check("XR Plug-in Management: OpenXR loader on Android", () =>
@@ -935,6 +956,7 @@ public static class GoliathAssembly
         {
             Check("URP " + asset.name + ": HDR off", () => !asset.supportsHDR);
             Check("URP " + asset.name + ": MSAA 4x", () => asset.msaaSampleCount == 4);
+            Check("URP " + asset.name + ": render scale 1", () => Mathf.Approximately(asset.renderScale, 1f));
             Check("URP " + asset.name + ": opaque + depth texture off", () =>
                 !asset.supportsCameraOpaqueTexture && !asset.supportsCameraDepthTexture);
             Check("URP " + asset.name + ": renderer post-processing off", () =>
@@ -957,6 +979,11 @@ public static class GoliathAssembly
         Check("M_Unlit: URP/Unlit, transparent, both faces", () =>
             unlit != null && unlit.shader.name == "Universal Render Pipeline/Unlit" &&
             unlit.GetFloat("_Surface") == 1f && unlit.GetFloat("_Cull") == 0f);
+        Check("M_GhostHand: " + HandShader + ", after the ghosts", () =>
+        {
+            var m = AssetDatabase.LoadAssetAtPath<Material>(HandMaterialPath);
+            return m != null && m.shader.name == HandShader && m.renderQueue > (int)RenderQueue.Transparent;
+        });
 
         // Scene [recipe 6]
         Check(ScenePath + " is the only scene in the build", () =>
@@ -1017,7 +1044,7 @@ public static class GoliathAssembly
         foreach (bool left in new[] { true, false })
         {
             string side = left ? "Left" : "Right";
-            check("OVRHandPrefab under " + side + "HandAnchor with " + side + " hand/skeleton/mesh types, mesh rendered", () =>
+            check("OVRHandPrefab under " + side + "HandAnchor with " + side + " hand/skeleton/mesh types, mesh rendered in M_GhostHand", () =>
             {
                 var anchor = rig.transform.Find("TrackingSpace/" + side + "HandAnchor");
                 var hand = anchor != null ? anchor.GetComponentInChildren<OVRHand>(true) : null;
@@ -1026,6 +1053,7 @@ public static class GoliathAssembly
                 var mesh = hand.GetComponent<OVRMesh>();
                 var skin = hand.GetComponent<SkinnedMeshRenderer>();
                 if (skin == null || !skin.enabled) return false; // brief 19: hands visible
+                if (skin.sharedMaterial == null || skin.sharedMaterial.shader.name != HandShader) return false; // brief 23
                 return ReadInt(hand, "HandType") == (int)(left ? OVRHand.Hand.HandLeft : OVRHand.Hand.HandRight) &&
                        skeleton != null && ReadInt(skeleton, "_skeletonType") == SkeletonFor(left) &&
                        mesh != null && ReadInt(mesh, "_meshType") == MeshFor(left);

@@ -11,8 +11,8 @@ public class FlickSweep : MonoBehaviour
 {
     [Header("Capsule (web flick.ts / main.ts)")]
     [SerializeField] float marginPx = 24f; // web: flick.ts FLICK_MARGIN_PX
-    [Tooltip("Brief 19: the capsule radius around a size-1 ghost's centre, metres (web 0.6 units on a 2.25 m ghost).")]
-    [SerializeField] float hitRadiusM = 0.02f;
+    [Tooltip("The capsule radius around a size-1 ghost's centre, metres. Brief 23: 0.02 x 3 for 15 cm ghosts.")]
+    [SerializeField] float hitRadiusM = 0.06f;
     [Tooltip("Hit centre height of a size-1 soldier (web main.ts rebuildHash: y = 1.1 * size); Ghost.HeightK scales it per model and size.")]
     [SerializeField] float hitCentreHeight = 1.1f;
 

@@ -14,6 +14,9 @@ using UnityEngine;
 /// probe every probeIntervalS: a higher surface ahead means climb straight up, a lower one under and
 /// ahead means climb down), can be held by GhostGrab (it struggles at 4 Hz), and when released falls or
 /// flies under gravity and takes 1 damage on landing; a thrown one damages the ghosts it passes.
+/// Brief 23: a creature with a WalkRig walks on its legs (WalkLegs.Stride, the phase locked to the
+/// distance walked) and kicks when held, flying or climbing (WalkLegs.Flail); in pinch range it pulses
+/// with the grab glow.
 /// </summary>
 public class Ghost : MonoBehaviour
 {
@@ -45,6 +48,11 @@ public class Ghost : MonoBehaviour
     bool thrown;
     Vector3 vel;
     readonly HashSet<Ghost> thrownHits = new HashSet<Ghost>();
+    WalkLegs legs;
+    float gaitU;
+    float flashK;
+    float grabbableAt = -1f;
+    Vector3 lastPaint = new Vector3(-1f, -1f, -1f);
 
     public bool Alive => dyingMs < 0f;
     public bool Crawler => crawler;
@@ -66,8 +74,9 @@ public class Ghost : MonoBehaviour
 
     public void Init(GhostFactory factory, Transform bodyTransform, Renderer bodyRenderer, Color[] slotColours,
                      Vector3 local, float marchSpeed, float driftPhase, float bobOffset, bool crawls,
-                     int hitPoints, float sizeK, float meshScaleK, float hitHeightK)
+                     int hitPoints, float sizeK, float meshScaleK, float hitHeightK, WalkLegs walkLegs = null)
     {
+        legs = walkLegs;
         rend = bodyRenderer;
         colours = slotColours;
         hp = hitPoints;
@@ -88,7 +97,47 @@ public class Ghost : MonoBehaviour
         transform.localPosition = new Vector3(bx, by, bz);
         FaceHead(bx, bz);
         Pose(Vector3.zero);
-        f.Paint(rend, colours, 1f, 0f);
+        Repaint(1f);
+    }
+
+    /// <summary>GhostGrab, every frame a free hand's pinch point is in range: start or keep the glow.</summary>
+    public void MarkGrabbable()
+    {
+        grabbableAt = Time.unscaledTime;
+    }
+
+    /// <summary>Distance from p to the body's axis (ankle to crown), metres: a pinch on the head, the
+    /// torso or the legs all count, not only one near the centre.</summary>
+    public float DistanceTo(Vector3 p)
+    {
+        Vector3 a = transform.position + Vector3.up * (0.1f * HeightM);
+        Vector3 b = transform.position + Vector3.up * (0.9f * HeightM);
+        Vector3 d = b - a;
+        float t = Mathf.Clamp01(Vector3.Dot(p - a, d) / Mathf.Max(d.sqrMagnitude, 1e-8f));
+        return Vector3.Distance(p, a + t * d);
+    }
+
+    /// <summary>The grab glow: pulses while marked, fades out grabGlowFadeS after the last mark.</summary>
+    float GlowK()
+    {
+        if (grabbableAt < 0f || Held) return 0f;
+        float since = Time.unscaledTime - grabbableAt;
+        float fade = 1f - Mathf.Clamp01((since - 0.05f) / f.GrabGlowFadeS);
+        if (fade <= 0f)
+        {
+            grabbableAt = -1f;
+            return 0f;
+        }
+        return fade * (0.7f + 0.3f * Mathf.Sin(2f * Mathf.PI * Time.unscaledTime / f.GrabGlowPulseS));
+    }
+
+    /// <summary>Paint only when the fade, the hit flash or the glow changed.</summary>
+    void Repaint(float alphaK)
+    {
+        Vector3 now = new Vector3(alphaK, flashK, GlowK());
+        if (now == lastPaint) return;
+        lastPaint = now;
+        f.Paint(rend, colours, now.x, now.y, now.z);
     }
 
     /// <summary>One flick's damage. True when it killed (the caller scores it); else flash and pulse.</summary>
@@ -153,28 +202,33 @@ public class Ghost : MonoBehaviour
                 return;
             }
             Pose(squash);
-            f.Paint(rend, colours, alphaK, 0f);
+            flashK = 0f;
+            Repaint(alphaK);
             return;
         }
         if (Held)
         {
             Struggle();
+            Repaint(1f);
             return;
         }
         if (flying)
         {
             Fly(dt);
+            Repaint(1f);
             return;
         }
         if (spawnMs < f.MaterialiseMs)
         {
             spawnMs += dt * 1000f;
             Pose(Vector3.one * Mathf.Clamp01(spawnMs / f.MaterialiseMs));
+            Repaint(1f);
             return;
         }
         if (crawler) crawlT += dt;
         March(dt);
         Pose(HitPulse(dt));
+        Repaint(1f);
     }
 
     /// <summary>The non-lethal hit: squash toward hitSquash and back, white flash fading, over hitFlashMs.</summary>
@@ -186,10 +240,10 @@ public class Ghost : MonoBehaviour
         if (k <= 0f)
         {
             hitMs = -1f;
-            f.Paint(rend, colours, 1f, 0f);
+            flashK = 0f;
             return Vector3.one;
         }
-        f.Paint(rend, colours, 1f, k);
+        flashK = k;
         float xz = 1f + (f.HitSquashXZ - 1f) * k;
         return new Vector3(xz, 1f + (f.HitSquashY - 1f) * k, xz);
     }
@@ -200,6 +254,7 @@ public class Ghost : MonoBehaviour
         Vector3 head = f.HeadLocal;
         float s = f.WorldScale;
         float reach = crawler ? f.CrawlerReachM : f.ReachM;
+        Vector3 before = transform.localPosition;
         float dx = head.x - bx;
         float dz = head.z - bz;
         float d = Mathf.Max(Mathf.Sqrt(dx * dx + dz * dz), 1e-6f);
@@ -213,12 +268,12 @@ public class Ghost : MonoBehaviour
         climbing = false;
         if (!reached)
         {
-            if (targetY > by + 0.002f)
+            if (targetY > by + 0.006f)
             {
                 by = Mathf.Min(targetY, by + f.ClimbSpeedMps * dt); // up the leg, the seat, the box
                 climbing = true;
             }
-            else if (targetY < by - 0.002f)
+            else if (targetY < by - 0.006f)
             {
                 by = Mathf.Max(targetY, by - f.DescendSpeedMps * dt); // down the far side
                 climbing = true;
@@ -237,6 +292,12 @@ public class Ghost : MonoBehaviour
         float z = bz + (dx / d) * drift;
         transform.localPosition = new Vector3(x, by, z);
         FaceHead(x, z);
+        if (legs != null && !climbing)
+        {
+            // Distance-locked gait: one cycle per stride walked, so the planted foot cannot skate.
+            float moved = new Vector2(x - before.x, z - before.z).magnitude;
+            gaitU += moved / Mathf.Max(legs.StrideM(s * meshK, f.StrideLegs), 1e-4f);
+        }
         if (reached) f.Reached(this);
     }
 
@@ -320,6 +381,11 @@ public class Ghost : MonoBehaviour
             CrawlPose(squash);
             return;
         }
+        if (legs != null)
+        {
+            LegPose(squash);
+            return;
+        }
         float s = f.WorldScale;
         float step = bobT * f.StepRate;
         if (climbing)
@@ -334,6 +400,39 @@ public class Ghost : MonoBehaviour
         float roll = Mathf.Sin(step * 0.5f) * f.RollSwingRad * Mathf.Rad2Deg;
         body.localRotation = Quaternion.Euler(lean, 0f, roll);
         body.localScale = squash * s * meshK;
+    }
+
+    /// <summary>
+    /// Brief 23, the legged walk. The hips drop by bobLegs at each double support (u 0.05 and 0.55, both
+    /// feet down) and rise over the planted leg at mid-stance; the lean nods twice per cycle; the roll
+    /// shifts the weight over the planted foot. Held, flying, climbing: upright and kicking.
+    /// </summary>
+    void LegPose(Vector3 squash)
+    {
+        float k = f.WorldScale * meshK;
+        if (!Alive)
+        {
+            body.localScale = squash * k; // the death squash; the legs keep their last pose
+            return;
+        }
+        if (Held || flying || climbing)
+        {
+            body.localPosition = Vector3.zero;
+            float scramble = climbing ? Mathf.Sin(bobT * f.StepRate * 2f) * f.RollSwingRad * 3f * Mathf.Rad2Deg : 0f;
+            body.localRotation = Quaternion.Euler(0f, 0f, scramble);
+            body.localScale = squash * k;
+            legs.Flail(bobT, f.FlailHz, f.FlailHipDeg, f.FlailKneeDeg, f.FlailArmDeg); // Struggle runs bobT at 3x
+            return;
+        }
+        float u = Mathf.Repeat(gaitU, 1f);
+        float leg = legs.Rig.LegLength * k;
+        float drop = leg * (f.CrouchLegs + f.BobLegs * 0.5f * (1f + Mathf.Cos(4f * Mathf.PI * (u - 0.05f))));
+        body.localPosition = new Vector3(0f, -drop * squash.y, 0f);
+        float lean = (f.LeanRad + Mathf.Sin(4f * Mathf.PI * u) * f.LeanSwingRad) * Mathf.Rad2Deg;
+        float roll = Mathf.Sin(2f * Mathf.PI * u) * f.RollSwingRad * Mathf.Rad2Deg;
+        body.localRotation = Quaternion.Euler(lean, 0f, roll);
+        body.localScale = squash * k;
+        if (squash.y > 1e-3f) legs.Stride(u, f.Gait); // not while materialising from zero
     }
 
     /// <summary>Cycle position 0..1: the first half is the reach, the second the pull.</summary>
