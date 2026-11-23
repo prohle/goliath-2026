@@ -9,8 +9,10 @@ using UnityEngine;
 /// (6+2n summed: 8+10+...+20 = 98, less the crawler rolls). The crawler.glb keeps its own 12% roll
 /// and does not use up a bestiary slot. Every random draw comes from mulberry32(wave), the web build's
 /// seed rule (web combat.ts waveVariants), so a wave is always the same wave.
-/// Spawn point: a ring of spawnRingRadius metres around the head, on the floor. Scene anchors
-/// (walls) are not used; see README-ASSEMBLY "Spawn bounds".
+/// Spawn point: RoomScene.TryPickSpawn, an edge of the real room (floor-wall seam, wall corner,
+/// furniture foot or top), 70% within 2 m of the player. No scene model: a floor ring around the head,
+/// 70% at 1-2 m and 30% at 2-3 m. Note: the room pick draws from the wave's generator too, so a wave
+/// repeats exactly only in the same room.
 /// </summary>
 [RequireComponent(typeof(GhostFactory))]
 public class WaveManager : MonoBehaviour
@@ -25,13 +27,22 @@ public class WaveManager : MonoBehaviour
     [SerializeField] float spawnSecondsPerWave = 1f;
     [SerializeField] float wavePauseMs = 2000f; // web: waves.ts WAVE_PAUSE_MS
 
-    [Header("Spawn bounds (Unity-only)")]
-    [Tooltip("Ring fallback radius in metres around the head (the brief's 3 m ring).")]
-    [SerializeField] float spawnRingRadius = 3f;
-    [Tooltip("Crawlers come only from the front edge: this arc of the ring, centred on where the head looks.")]
+    [Header("Spawn (brief 19: from the real room)")]
+    [Tooltip("Share of spawns from an edge within nearM of the player; the rest from anywhere.")]
+    [SerializeField] float nearShare = 0.7f;
+    [SerializeField] float nearM = 2f;
+    [Tooltip("Never spawn closer than this to the player (horizontal metres).")]
+    [SerializeField] float minSpawnM = 0.6f;
+    [Tooltip("Fallback ring (no scene model): near spawns at 1-2 m, the rest at 2-3 m, on the floor.")]
+    [SerializeField] float ringMinM = 1f;
+    [SerializeField] float ringMaxM = 3f;
+    [Tooltip("Ring fallback only: crawlers come from this arc in front of where the head looks.")]
     [SerializeField] float crawlerFrontArcDeg = 60f;
 
     GhostFactory factory;
+    RoomScene room;
+    bool loggedSource;
+    bool lastFromRoom;
     Mulberry32 rnd = new Mulberry32(1);
     int cursor; // next bestiary index, 0-based
     int size;
@@ -48,6 +59,7 @@ public class WaveManager : MonoBehaviour
     void Awake()
     {
         factory = GetComponent<GhostFactory>();
+        room = GetComponent<RoomScene>();
     }
 
     public void Begin()
@@ -114,12 +126,25 @@ public class WaveManager : MonoBehaviour
             cursor = (cursor + 1) % all.Length;
         }
         bool front = crawl || (rec != null && rec.archetype == "crawler");
-        Vector3 fwd = factory.HeadForwardLocal;
-        float a = front
-            ? Mathf.Atan2(fwd.z, fwd.x) + (r() - 0.5f) * crawlerFrontArcDeg * Mathf.Deg2Rad
-            : r() * Mathf.PI * 2f;
         Vector3 head = factory.HeadLocal;
-        Vector3 p = new Vector3(head.x + Mathf.Cos(a) * spawnRingRadius, 0f, head.z + Mathf.Sin(a) * spawnRingRadius);
+        Vector3 p = default;
+        bool fromRoom = room != null && room.TryPickSpawn(head, r, nearShare, nearM, minSpawnM, out p, out _);
+        if (!fromRoom)
+        {
+            Vector3 fwd = factory.HeadForwardLocal;
+            float a = front
+                ? Mathf.Atan2(fwd.z, fwd.x) + (r() - 0.5f) * crawlerFrontArcDeg * Mathf.Deg2Rad
+                : r() * Mathf.PI * 2f;
+            float mid = Mathf.Clamp(nearM, ringMinM, ringMaxM);
+            float radius = r() < nearShare ? Mathf.Lerp(ringMinM, mid, r()) : Mathf.Lerp(mid, ringMaxM, r());
+            p = new Vector3(head.x + Mathf.Cos(a) * radius, factory.FloorY, head.z + Mathf.Sin(a) * radius);
+        }
+        if (!loggedSource || fromRoom != lastFromRoom)
+        {
+            loggedSource = true;
+            lastFromRoom = fromRoom;
+            Debug.Log("WaveManager: spawning from " + (fromRoom ? "the room's scene edges" : "the floor ring") + ".");
+        }
         if (!factory.Spawn(p, Mathf.Pow(speedGrowth, Wave - 1), rec, crawl, r)) Killed(); // over capacity: never existed
     }
 }

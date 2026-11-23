@@ -479,6 +479,8 @@ class Creature:
         self.p.update(over)
         dress = DRESS.get(self.id, {})
         self.p.update({k: v for k, v in dress.items() if k not in ('skin', 'cloth')})
+        ss = self.p['skin_style']
+        self.p['skin_style'] = {ss} if isinstance(ss, str) else set(ss)  # never share a base's set
         self.skin_hex = self.colour(dress.get('skin', 'body'))
         cloth = dress.get('cloth')
         self.cloth_hex = self.colour(cloth) if cloth else None
@@ -1191,7 +1193,7 @@ def build_special(c):
         c.sites['core'] = (core, Vector((0, -1, 0)))
         top = 0.42
     elif kind == 'mound':
-        H, S = c.p.get('mound_h', 1.0) * 0.8, c.p.get('mound_spread', 1.0) * 0.55
+        H, S = c.p.get('mound_h', 1.0) * 0.5, c.p.get('mound_spread', 1.0) * 0.33
 
         def r_m(z):
             u = gb.clamp(z / H)
@@ -1419,6 +1421,7 @@ def build_creature(rec, pmap):
         parts_themes.warp(c, Matrix.Translation((0, 0, 0.12)) @ Matrix.Rotation(math.radians(-62), 4, 'X')
                           @ Matrix.Translation((0, 0, -0.45)))
     run_parts(c, 'post')
+    parts_themes.run_late(c)
     me = gb.merge(f'Creature_{c.id:03d}', [m for _t, m in c.meshes], c.mats)
     c.skin_verts = gross_skin(c, me)
     me.update()
@@ -1471,6 +1474,8 @@ def main():
     t0 = time.time()
     built = stub = 0
     missing = {}
+    failed = []
+    export = '--no-export' not in argv
     for rec in recs:
         c = build_creature(rec, pmap)
         ob = place(c, scene)
@@ -1479,8 +1484,8 @@ def main():
             missing[name] = missing.get(name, 0) + 1
         status = 'BUILT' if full and not c.skipped else 'STUB'
         if full and c.skipped:
-            raise RuntimeError(f'#{c.id} {c.name} is in a built theme but skipped parts {c.skipped}')
-        if full:
+            failed.append(f'#{c.id} {c.name} skipped {c.skipped}')
+        if full and export and not c.skipped:
             for o in scene.objects:
                 o.select_set(o is ob)
             bpy.context.view_layer.objects.active = ob
@@ -1497,7 +1502,9 @@ def main():
                                       export_apply=True, export_materials='EXPORT')
             print(f'EXPORT #{c.id:03d} tris={out_tris} -> {path}')
             if out_tris > EXPORT_TRIS:
-                raise RuntimeError(f'#{c.id} exports {out_tris} triangles, over the {EXPORT_TRIS} budget')
+                failed.append(f'#{c.id} exports {out_tris} triangles, over the {EXPORT_TRIS} budget')
+            if tris > EXPORT_TRIS:
+                print(f'DECIMATED #{c.id:03d} {tris} -> {out_tris}')
             built += 1
         else:
             stub += 1
@@ -1506,6 +1513,8 @@ def main():
     print(f'CREATURES built={built} stub={stub} seconds={time.time() - t0:.1f}')
     if missing:
         print('UNBUILT-PARTS ' + ' '.join(f'{k}:{v}' for k, v in sorted(missing.items())))
+    if failed:
+        raise RuntimeError('creatures not fully built:\n  ' + '\n  '.join(failed))
 
 
 if __name__ == '__main__':

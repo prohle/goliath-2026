@@ -1,0 +1,2 @@
+C:\Users\leyen\projects\prize-hunter\goliath-2026\My project\Library\Bee\Android\Prj\IL2CPP\Gradle\unityLibrary\src\main\cpp\CMakeLists.txt
+C:\Users\leyen\projects\prize-hunter\goliath-2026\My project\Library\Bee\Android\Prj\IL2CPP\Gradle\unityLibrary\src\main\cpp\GameActivity\CMakeLists.txt

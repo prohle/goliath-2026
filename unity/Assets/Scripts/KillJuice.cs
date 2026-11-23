@@ -53,17 +53,22 @@ public class KillJuice : MonoBehaviour
     [Tooltip("Unity-only. World units per TextMeshPro point for 3D text.")]
     [SerializeField] float tmpUnitsPerPoint = 0.1f;
 
-    [Header("Thud (web juice.ts playThud)")]
-    [SerializeField] float thudHz = 70f; // web: juice.ts THUD_HZ
-    [Tooltip("web THUD_HZ_MULTI = THUD_HZ * (2 / 3), a fifth lower")]
+    [Header("Thud (web juice.ts playThud, pitched for a 5 cm ghost: a balloon pop, not a building)")]
+    [Tooltip("web THUD_HZ is 70 for a 2 m ghost; brief 19 wants 200+ Hz for 5 cm.")]
+    [SerializeField] float thudHz = 300f;
+    [Tooltip("web THUD_HZ_MULTI = THUD_HZ * (2 / 3), a fifth lower: 200 Hz here")]
     [SerializeField] float thudMultiRatio = 2f / 3f;
     [SerializeField] float thudGain = 0.7f; // web: juice.ts THUD_GAIN
     [SerializeField] float thudGainMulti = 1.0f; // web: juice.ts THUD_GAIN_MULTI
-    [SerializeField] float thudS = 0.12f; // web: juice.ts THUD_S
-    [Tooltip("web playThud: starts at 2.5x and drops to the base pitch in 0.04 s; stops 0.02 s after the decay")]
+    [Tooltip("web THUD_S 0.12; a small thing stops ringing sooner")]
+    [SerializeField] float thudS = 0.05f;
+    [Tooltip("web playThud: starts at 2.5x and drops to the base pitch (0.04 s on web, 0.015 s here); stops 0.02 s after the decay")]
     [SerializeField] float thudPitchStart = 2.5f;
-    [SerializeField] float thudPitchDropS = 0.04f;
+    [SerializeField] float thudPitchDropS = 0.015f;
     [SerializeField] float thudTailS = 0.02f;
+    [Tooltip("The pop's crack: a white-noise burst this long at the start, decaying to silence.")]
+    [SerializeField] float popNoiseS = 0.008f;
+    [SerializeField] float popNoiseGain = 0.5f;
 
     class Label
     {
@@ -283,7 +288,8 @@ public class KillJuice : MonoBehaviour
         }
     }
 
-    /// <summary>web playThud as PCM: sine, exponential pitch drop, exponential decay to 0.001. No files.</summary>
+    /// <summary>web playThud as PCM: sine, exponential pitch drop, exponential decay to 0.001, plus a short
+    /// decaying noise burst on top (the pop's crack). Seeded, so every pop is the same pop. No files.</summary>
     AudioClip MakeThud(string clipName, float freq, float gain)
     {
         int sr = AudioSettings.outputSampleRate > 0 ? AudioSettings.outputSampleRate : 48000;
@@ -291,13 +297,16 @@ public class KillJuice : MonoBehaviour
         float[] data = new float[n];
         float f0 = freq * thudPitchStart;
         double phase = 0.0;
+        System.Random noise = new System.Random(19);
         for (int i = 0; i < n; i++)
         {
             float t = i / (float)sr;
             float f = t < thudPitchDropS ? f0 * Mathf.Pow(freq / f0, t / thudPitchDropS) : freq;
             float g = t < thudS ? gain * Mathf.Pow(0.001f / gain, t / thudS) : 0.001f;
             phase += 2.0 * System.Math.PI * f / sr;
-            data[i] = (float)System.Math.Sin(phase) * g;
+            float s = (float)System.Math.Sin(phase) * g;
+            if (t < popNoiseS) s += ((float)noise.NextDouble() * 2f - 1f) * popNoiseGain * (1f - t / popNoiseS);
+            data[i] = Mathf.Clamp(s, -1f, 1f);
         }
         AudioClip clip = AudioClip.Create(clipName, n, 1, sr, false);
         clip.SetData(data, 0);

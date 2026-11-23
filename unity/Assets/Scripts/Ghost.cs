@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -5,10 +6,14 @@ using UnityEngine;
 /// pulses): marches straight at the head with a sideways drift (web waves.ts stepGhost),
 /// walks with a bob and a lean (web horde.ts ghostMatrix), dies with the squash (web juice.ts
 /// squashScale) and fades out while its particles rise. Built and owned by GhostFactory.
-/// Positions are in the factory's Horde-local space, floor at y = 0.
+/// Positions are in the factory's Horde-local space (= world, the Horde sits at the origin).
 /// A crawler (task 3.5) replaces the walk with a two-beat drag: reach (the front rears up about the
 /// torn waist, the march creeps), then pull (the body pitches about the planted hands and surges
 /// forward). Pure transforms on the rig-less mesh, no Animator.
+/// Brief 19: it materialises (scale 0 to 1 over materialiseMs), climbs scene obstacles (a forward
+/// probe every probeIntervalS: a higher surface ahead means climb straight up, a lower one under and
+/// ahead means climb down), can be held by GhostGrab (it struggles at 4 Hz), and when released falls or
+/// flies under gravity and takes 1 damage on landing; a thrown one damages the ghosts it passes.
 /// </summary>
 public class Ghost : MonoBehaviour
 {
@@ -22,6 +27,7 @@ public class Ghost : MonoBehaviour
     float heightK;
     float hitMs = -1f;
     float bx;
+    float by;
     float bz;
     float phase;
     float age;
@@ -30,6 +36,15 @@ public class Ghost : MonoBehaviour
     float dyingMs = -1f;
     bool crawler;
     float crawlT;
+    float spawnMs;
+    float probeT;
+    float targetY;
+    bool climbing;
+    Vector3 holdPoint;
+    bool flying;
+    bool thrown;
+    Vector3 vel;
+    readonly HashSet<Ghost> thrownHits = new HashSet<Ghost>();
 
     public bool Alive => dyingMs < 0f;
     public bool Crawler => crawler;
@@ -38,6 +53,16 @@ public class Ghost : MonoBehaviour
     /// <summary>The record's size: scales the hit radius.</summary>
     public float Size => size;
     public int Hp => hp;
+    public bool Held { get; private set; }
+    /// <summary>In the air after a drop or a throw.</summary>
+    public bool Flying => flying;
+    /// <summary>Grumble corpus body (hood, blob, ...): Bestiary.BaseBody of the record's archetype.</summary>
+    public string GrumbleBody { get; set; } = "any";
+    /// <summary>World centre of the body: the hit, grab and particle point.</summary>
+    public Vector3 Centre => transform.position + Vector3.up * CentreOffset;
+    float CentreOffset => f.CentreHeight * f.WorldScale * heightK;
+    /// <summary>World height of the whole body, about twice the centre height.</summary>
+    public float HeightM => 2f * CentreOffset;
 
     public void Init(GhostFactory factory, Transform bodyTransform, Renderer bodyRenderer, Color[] slotColours,
                      Vector3 local, float marchSpeed, float driftPhase, float bobOffset, bool crawls,
@@ -54,13 +79,15 @@ public class Ghost : MonoBehaviour
         f = factory;
         body = bodyTransform;
         bx = local.x;
+        by = local.y;
         bz = local.z;
+        targetY = by;
         speed = marchSpeed;
         phase = driftPhase;
         bobT = bobOffset;
-        transform.localPosition = new Vector3(bx, 0f, bz);
+        transform.localPosition = new Vector3(bx, by, bz);
         FaceHead(bx, bz);
-        Pose(Vector3.one);
+        Pose(Vector3.zero);
         f.Paint(rend, colours, 1f, 0f);
     }
 
@@ -82,27 +109,72 @@ public class Ghost : MonoBehaviour
     public void Kill()
     {
         if (Alive) dyingMs = 0f;
+        Held = false;
+        flying = false;
+    }
+
+    /// <summary>GhostGrab: the pinch closed on this ghost.</summary>
+    public void Grab(Vector3 worldCentre)
+    {
+        if (!Alive) return;
+        Held = true;
+        flying = false;
+        spawnMs = f.MaterialiseMs; // a half-materialised ghost is whole once it is in your fingers
+        holdPoint = worldCentre;
+    }
+
+    /// <summary>GhostGrab, every frame while held: where the pinch midpoint is.</summary>
+    public void HoldAt(Vector3 worldCentre)
+    {
+        holdPoint = worldCentre;
+    }
+
+    /// <summary>GhostGrab: the pinch opened. velocity zero = a drop; else a throw.</summary>
+    public void Drop(Vector3 worldVelocity, bool isThrow)
+    {
+        if (!Held) return;
+        Held = false;
+        flying = true;
+        thrown = isThrow;
+        vel = isThrow ? worldVelocity : Vector3.zero;
+        thrownHits.Clear();
     }
 
     void Update()
     {
         float dt = Mathf.Min(Time.deltaTime, 0.05f); // web main loop caps dt at 50 ms
         bobT += dt;
-        if (crawler && Alive) crawlT += dt;
-        if (Alive)
+        if (!Alive)
         {
-            March(dt);
-            Pose(HitPulse(dt));
+            dyingMs += dt * 1000f;
+            if (!f.SquashScale(dyingMs, out Vector3 squash, out float alphaK))
+            {
+                f.Release(this);
+                return;
+            }
+            Pose(squash);
+            f.Paint(rend, colours, alphaK, 0f);
             return;
         }
-        dyingMs += dt * 1000f;
-        if (!f.SquashScale(dyingMs, out Vector3 squash, out float alphaK))
+        if (Held)
         {
-            f.Release(this);
+            Struggle();
             return;
         }
-        Pose(squash);
-        f.Paint(rend, colours, alphaK, 0f);
+        if (flying)
+        {
+            Fly(dt);
+            return;
+        }
+        if (spawnMs < f.MaterialiseMs)
+        {
+            spawnMs += dt * 1000f;
+            Pose(Vector3.one * Mathf.Clamp01(spawnMs / f.MaterialiseMs));
+            return;
+        }
+        if (crawler) crawlT += dt;
+        March(dt);
+        Pose(HitPulse(dt));
     }
 
     /// <summary>The non-lethal hit: squash toward hitSquash and back, white flash fading, over hitFlashMs.</summary>
@@ -127,24 +199,109 @@ public class Ghost : MonoBehaviour
         age += dt;
         Vector3 head = f.HeadLocal;
         float s = f.WorldScale;
-        float reach = (crawler ? f.CrawlerReachDist : f.ReachDist) * s;
+        float reach = crawler ? f.CrawlerReachM : f.ReachM;
         float dx = head.x - bx;
         float dz = head.z - bz;
         float d = Mathf.Max(Mathf.Sqrt(dx * dx + dz * dz), 1e-6f);
         bool reached = d <= reach;
+        probeT -= dt;
+        if (probeT <= 0f)
+        {
+            probeT = f.ProbeIntervalS;
+            Probe(dx / d, dz / d);
+        }
+        climbing = false;
         if (!reached)
         {
-            float step = Mathf.Min(speed * s * dt * (crawler ? CrawlSurge() : 1f), d - reach);
-            bx += dx / d * step;
-            bz += dz / d * step;
-            if (d - step <= reach + 1e-6f) reached = true;
+            if (targetY > by + 0.002f)
+            {
+                by = Mathf.Min(targetY, by + f.ClimbSpeedMps * dt); // up the leg, the seat, the box
+                climbing = true;
+            }
+            else if (targetY < by - 0.002f)
+            {
+                by = Mathf.Max(targetY, by - f.DescendSpeedMps * dt); // down the far side
+                climbing = true;
+            }
+            else
+            {
+                by = targetY;
+                float step = Mathf.Min(speed * dt * (crawler ? CrawlSurge() : 1f), d - reach);
+                bx += dx / d * step;
+                bz += dz / d * step;
+                if (d - step <= reach + 1e-6f) reached = true;
+            }
         }
         float drift = f.DriftAmplitude * s * Mathf.Sin(age * f.DriftRadPerS + phase);
         float x = bx + (-dz / d) * drift; // perpendicular to the heading
         float z = bz + (dx / d) * drift;
-        transform.localPosition = new Vector3(x, 0f, z);
+        transform.localPosition = new Vector3(x, by, z);
         FaceHead(x, z);
         if (reached) f.Reached(this);
+    }
+
+    /// <summary>The surface to stand on: the higher of what is underfoot and what is just ahead.
+    /// No room read: the floor.</summary>
+    void Probe(float ux, float uz)
+    {
+        RoomScene room = f.Room;
+        if (room == null || !room.Ready)
+        {
+            targetY = f.FloorY;
+            return;
+        }
+        Vector3 here = new Vector3(bx, by, bz);
+        Vector3 ahead = here + new Vector3(ux, 0f, uz) * f.ProbeAheadM;
+        targetY = Mathf.Max(room.SurfaceBelow(here, by), room.SurfaceTop(ahead));
+    }
+
+    /// <summary>Held: dangle under the pinch, wiggle on all axes at struggleHz, jitter the rotation.</summary>
+    void Struggle()
+    {
+        float w = 2f * Mathf.PI * f.StruggleHz * Time.time;
+        float a = f.StruggleAmpM;
+        Vector3 wiggle = new Vector3(Mathf.Sin(w) * a, Mathf.Sin(w + 2.1f) * a, Mathf.Sin(w + 4.2f) * a);
+        transform.position = holdPoint - Vector3.up * CentreOffset + wiggle;
+        Vector3 local = transform.localPosition;
+        bx = local.x;
+        by = local.y;
+        bz = local.z;
+        float j = f.StruggleDeg;
+        Vector3 head = f.HeadLocal;
+        float yaw = Mathf.Atan2(head.x - bx, head.z - bz) * Mathf.Rad2Deg;
+        transform.localRotation = Quaternion.Euler(Mathf.Sin(w * 1.3f) * j, yaw + Mathf.Sin(w + 1f) * j, Mathf.Sin(w * 0.7f + 2f) * j);
+        bobT += Time.deltaTime * 2f; // the legs kick twice as fast
+        Pose(HitPulse(Mathf.Min(Time.deltaTime, 0.05f)));
+    }
+
+    /// <summary>Dropped or thrown: gravity, a tumble when thrown, 1 damage on landing.</summary>
+    void Fly(float dt)
+    {
+        vel.y -= f.Gravity * dt;
+        Vector3 p = transform.localPosition + vel * dt;
+        float ground = f.Room != null && f.Room.Ready ? f.Room.SurfaceBelow(transform.localPosition, transform.localPosition.y) : f.FloorY;
+        if (thrown)
+        {
+            transform.localRotation *= Quaternion.Euler(f.ThrowTumbleDegPerS * dt, 0f, 0f);
+            f.ThrowSweep(this, thrownHits);
+        }
+        if (p.y <= ground)
+        {
+            p.y = ground;
+            flying = false;
+            thrown = false;
+            bx = p.x;
+            by = ground;
+            bz = p.z;
+            targetY = ground;
+            probeT = 0f;
+            transform.localPosition = p;
+            FaceHead(p.x, p.z);
+            f.Landed(this);
+            return;
+        }
+        transform.localPosition = p;
+        Pose(HitPulse(dt));
     }
 
     void FaceHead(float x, float z)
@@ -154,16 +311,24 @@ public class Ghost : MonoBehaviour
         transform.localRotation = Quaternion.Euler(0f, yaw, 0f);
     }
 
-    /// <summary>web horde.ts ghostMatrix: bob on y (scaled by squash y), lean on x, roll on z, then scale.</summary>
+    /// <summary>web horde.ts ghostMatrix: bob on y (scaled by squash y), lean on x, roll on z, then scale.
+    /// Climbing: upright, no bob, a fast scramble roll.</summary>
     void Pose(Vector3 squash)
     {
-        if (crawler)
+        if (crawler && !climbing)
         {
             CrawlPose(squash);
             return;
         }
         float s = f.WorldScale;
         float step = bobT * f.StepRate;
+        if (climbing)
+        {
+            body.localPosition = Vector3.zero;
+            body.localRotation = Quaternion.Euler(0f, 0f, Mathf.Sin(step * 2f) * f.RollSwingRad * 3f * Mathf.Rad2Deg);
+            body.localScale = squash * s * meshK;
+            return;
+        }
         body.localPosition = new Vector3(0f, Mathf.Abs(Mathf.Sin(step)) * f.BobHeight * s * size * squash.y, 0f);
         float lean = (f.LeanRad + Mathf.Sin(step) * f.LeanSwingRad) * Mathf.Rad2Deg;
         float roll = Mathf.Sin(step * 0.5f) * f.RollSwingRad * Mathf.Rad2Deg;

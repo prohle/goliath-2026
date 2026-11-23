@@ -31,7 +31,11 @@ if (Test-Path (Join-Path $project "Temp\UnityLockfile")) {
 
 # Fail before a ten-minute build, not after it. deploy.ps1 checks again.
 Write-Host "== device =="
-$state = (& $adb -s $Device get-state 2>$null)
+
+$state = $null
+& $adb devices 2>&1 | Out-Null
+Start-Sleep 2
+try { $state = (& $adb -s $Device get-state 2>&1 | Out-String).Trim() } catch { $state = $null }
 if ($state -ne "device") { throw "Quest $Device not in 'device' state (got '$state'). Wake/unlock the headset, accept USB debugging, and ensure Developer Mode is on. If 'unauthorized', accept the prompt inside the headset." }
 Write-Host "OK: $Device is in 'device' state."
 

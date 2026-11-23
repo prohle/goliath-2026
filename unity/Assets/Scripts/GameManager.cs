@@ -38,6 +38,8 @@ public class GameManager : MonoBehaviour
 
     [Header("Quest display (applied on device only)")]
     [SerializeField] float displayHz = 90f;
+    [Tooltip("Camera near clip, metres (brief 19). The assembly sets it on the camera too.")]
+    [SerializeField] float nearClipM = 0.01f;
 
     FlickRecognizer recognizer;
     GhostFactory factory;
@@ -82,6 +84,9 @@ public class GameManager : MonoBehaviour
 
     void QuestDisplaySetup()
     {
+        // 5 cm ghosts in the hand sit 0.2-0.4 m from the eye: a 0.1 m near plane would cut them.
+        Camera eye = Camera.main;
+        if (eye != null && eye.nearClipPlane > nearClipM) eye.nearClipPlane = nearClipM;
 #if UNITY_ANDROID && !UNITY_EDITOR
         OVRManager.foveatedRenderingLevel = OVRManager.FoveatedRenderingLevel.High;
         OVRManager.useDynamicFoveatedRendering = true;
@@ -105,7 +110,8 @@ public class GameManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Called by FlickSweep with the ghosts the flick hit, on the classification frame. Each takes 1
+    /// Called by FlickSweep with the ghosts the flick hit, on the classification frame, and by
+    /// GhostFactory when a lifted ghost lands (dropped or thrown) or a thrown one hits others. Each takes 1
     /// damage (product.md: 1 flick = 1 damage); the ones it killed score and get the juice.
     /// </summary>
     public void FlickKills(List<Ghost> hits)

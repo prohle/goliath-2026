@@ -11,7 +11,8 @@ public class FlickSweep : MonoBehaviour
 {
     [Header("Capsule (web flick.ts / main.ts)")]
     [SerializeField] float marginPx = 24f; // web: flick.ts FLICK_MARGIN_PX
-    [SerializeField] float ghostRadius = 0.6f; // web: main.ts GHOST_RADIUS
+    [Tooltip("Brief 19: the capsule radius around a size-1 ghost's centre, metres (web 0.6 units on a 2.25 m ghost).")]
+    [SerializeField] float hitRadiusM = 0.02f;
     [Tooltip("Hit centre height of a size-1 soldier (web main.ts rebuildHash: y = 1.1 * size); Ghost.HeightK scales it per model and size.")]
     [SerializeField] float hitCentreHeight = 1.1f;
 
@@ -83,7 +84,7 @@ public class FlickSweep : MonoBehaviour
             if (!g.Alive) continue;
             Vector3 centre = g.transform.position + Vector3.up * (hitCentreHeight * scale * g.HeightK);
             if (!recognizer.Project(centre, out Vector2 p, out float depth)) continue;
-            float r = ghostRadius * scale * g.Size * k / depth; // radius per ghost size, as web main.ts
+            float r = hitRadiusM * g.Size * k / depth; // radius per ghost size, as web main.ts
             if (DistToSegment(p, f.StartPx, f.EndPx) <= r + marginPx) hits.Add(g);
         }
         if (hits.Count > 0) game.FlickKills(hits); // same frame as classification

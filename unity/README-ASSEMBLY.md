@@ -173,14 +173,14 @@ Then build this, top to bottom. Prefabs are in the Project window under
 
 | # | GameObject | How | Components | Settings / references |
 |---|---|---|---|---|
-| 1 | `OVRCameraRig` | drag prefab `OVRCameraRig` into the scene, position (0,0,0) | OVRCameraRig, **OVRManager** | **OVRManager → Tracking → Tracking Origin Type: Floor Level**. **Quest Features → General: Hand Tracking Support: Hands Only**, Hand Tracking Frequency: **High**, **Passthrough Support: Required**. **Insight Passthrough → Enable Passthrough ✓**. Scene / Anchor support: leave off (see Spawn bounds). |
+| 1 | `OVRCameraRig` | drag prefab `OVRCameraRig` into the scene, position (0,0,0) | OVRCameraRig, **OVRManager** | **OVRManager → Tracking → Tracking Origin Type: Floor Level**. **Quest Features → General: Hand Tracking Support: Hands Only**, Hand Tracking Frequency: **High**, **Passthrough Support: Required**. **Insight Passthrough → Enable Passthrough ✓**. **Quest Features → General: Anchor Support Enabled, Scene Support: Supported**; **Permission Requests On Startup → Scene ✓** (brief 19, see Spawn bounds). |
 | 2 | `OVRCameraRig` (same object) | Add Component → **OVR Passthrough Layer** | OVRPassthroughLayer | Projection Surface: **Reconstructed**; Placement: **Underlay**; Opacity 1. |
-| 3 | `OVRCameraRig/TrackingSpace/CenterEyeAnchor` | already in the prefab | Camera (tag **MainCamera**) | Camera → **Environment → Background Type: Solid Color**, colour **(0,0,0) with A = 0**. **Rendering → Post Processing off**. The scripts find the head as `Camera.main`, else by the name `CenterEyeAnchor`. |
-| 4 | `OVRHandPrefab` (left) | drag prefab `OVRHandPrefab` onto `TrackingSpace/LeftHandAnchor` | OVRHand, OVRSkeleton, OVRMesh, OVRMeshRenderer, SkinnedMeshRenderer | OVRHand **Hand Type: Hand Left**; OVRSkeleton **Skeleton Type: Hand Left**; OVRMesh **Mesh Type: Hand Left**. Optional: untick **Skinned Mesh Renderer** so your real hand shows through passthrough. |
+| 3 | `OVRCameraRig/TrackingSpace/CenterEyeAnchor` | already in the prefab | Camera (tag **MainCamera**) | Camera → **Clipping Planes → Near 0.01**. **Environment → Background Type: Solid Color**, colour **(0,0,0) with A = 0**. **Rendering → Post Processing off**. The scripts find the head as `Camera.main`, else by the name `CenterEyeAnchor`. |
+| 4 | `OVRHandPrefab` (left) | drag prefab `OVRHandPrefab` onto `TrackingSpace/LeftHandAnchor` | OVRHand, OVRSkeleton, OVRMesh, OVRMeshRenderer, SkinnedMeshRenderer | OVRHand **Hand Type: Hand Left**; OVRSkeleton **Skeleton Type: Hand Left**; OVRMesh **Mesh Type: Hand Left**. Leave **Skinned Mesh Renderer** and **OVR Mesh Renderer** ticked: the player sees their tracked hands (brief 19). |
 | 5 | `OVRHandPrefab` (right) | drag prefab onto `TrackingSpace/RightHandAnchor` | same as #4 | same as #4 with **Right**. |
-| 6 | `Game` | GameObject → Create Empty, position (0,0,0) | **FlickRecognizer**, **FlickSweep**, **GhostFactory**, **WaveManager**, **KillJuice**, **GameManager**, AudioSource (added by KillJuice) | **GhostFactory → Ghost Material** (`ghostMaterial`) = `M_Ghost`; **GhostFactory → Unlit Material** (`unlitMaterial`) = `M_Unlit`. **GhostFactory → Models** (`models`) = every glb under `Assets/Art` (the 9 base bodies and the `Creatures/NNN.glb`); Assemble Everything fills it. Nothing else to wire. |
+| 6 | `Game` | GameObject → Create Empty, position (0,0,0) | **FlickRecognizer**, **FlickSweep**, **GhostFactory**, **WaveManager**, **KillJuice**, **GameManager**, **RoomScene**, **GhostGrab**, AudioSource (added by KillJuice) | **GhostFactory → Ghost Material** (`ghostMaterial`) = `M_Ghost`; **GhostFactory → Unlit Material** (`unlitMaterial`) = `M_Unlit`. **GhostFactory → Models** (`models`) = every glb under `Assets/Art` (the 9 base bodies and the `Creatures/NNN.glb`); Assemble Everything fills it. Nothing else to wire. |
 
-Add all six scripts to the one `Game` object: they find each other with `GetComponent`, and they
+Add all eight scripts to the one `Game` object: they find each other with `GetComponent`, and they
 find the hands at runtime (any `OVRSkeleton` with an `OVRHand` on the same object; the fingertip is
 the bone named `*IndexTip*`). They create the rest themselves at Play: `Horde` (ghost root),
 `Particles`, `Flick Trail`, `Kill Label`s, and head-locked `HUD Score`, `HUD Wave`, `HUD Message`
@@ -199,9 +199,13 @@ Leave every other Inspector value at its default: those are the web constants.
   Later launches: headset → Library → Unknown Sources → GOLIATH.
 
 How it plays: raise a hand, flick your index finger across a ghost as seen from your eye. The first
-flick starts the game; ghosts spawn around you, march at your head, and cost a life when they get
-within 2 m (web `GHOST_REACH_DIST`). Three lives. Game over shows the score and "Flick."; a flick at
-least 2 s later restarts.
+flick starts the game. The ghosts are 5 cm tall (`GhostFactory → Ghost Height M`); they crawl out of
+the room's wall seams, corners and furniture, walk at about 0.25 m/s, climb over tables and couches,
+and cost a life when they get within 10 cm of your feet (horizontally from your head). Pinch one
+(thumb and index tips within 2 cm, the ghost's centre within 3 cm of the pinch) to lift it: it
+struggles and grumbles in a bubble. Open the pinch to drop it, or flick the hand (over 0.5 m/s) to
+throw it; it takes 1 damage when it lands, and a thrown one damages the ghosts it passes. Three
+lives. Game over shows the score and "Flick."; a flick at least 2 s later restarts.
 
 ## The bestiary and the crawler
 
@@ -215,8 +219,8 @@ MaterialPropertyBlock per slot, scales by `size`, and sets `hp` (a flick is 1 da
 not kill flashes white and pulses) and `speed` (a multiplier on the 1.6 m/s march).
 
 **The crawler** (task 3.5) keeps its rule: 12% of spawns are `Assets/Art/crawler.glb`, the half-torso
-dragging itself on its hands at half the march speed, from the 60° arc of the ring in front of where
-you look; they stop 1.2 m from you, not 2 m. A crawler roll does not use up a bestiary slot. The
+dragging itself on its hands at half the march speed (in the ring fallback, from the 60° arc in front of where
+you look); they stop 6 cm from you, not 10 cm. A crawler roll does not use up a bestiary slot. The
 bestiary's own crawler-archetype creatures use the same drag. If `crawler.glb` is not linked, there
 are no crawler rolls. The crawl is two beats per 0.9 s and uses no rig or Animator. On the reach beat
 the body rears up about its torn waist and creeps forward. On the pull beat it pitches over the
@@ -224,10 +228,17 @@ planted hands and surges forward. It rolls toward a different hand each cycle.
 
 ## Spawn bounds: which fallback applies
 
-The **3 m ring around the player applies.** Ghosts spawn on the floor at a random angle, 3 m
-(`WaveManager → Spawn Ring Radius`) from your head. Room walls from Scene anchors are not used:
-`OVRSceneManager` is deprecated in current Meta SDKs in favour of the MR Utility Kit, which is a
-separate package outside this build's two-package rule. The game needs no room setup.
+**The real room applies when the headset has one** (brief 19). `RoomScene` reads the Scene model
+through the Meta XR Core SDK's own `OVRAnchor` API (no new package; `OVRSceneManager` is deprecated
+since v65). It needs the room scanned in **Settings → Physical Space → Space Setup** and the
+**spatial data** permission, which OVRManager asks for on first launch. Ghosts then crawl out of
+floor-wall seams, wall corners, and the feet and top corners of furniture, 70% from within 2 m of you,
+never nearer than 0.6 m, and climb any table, couch or box in their way.
+
+**Fallback, no scene** (permission denied, no Space Setup, no anchors, or the read fails): a floor
+ring around your head, 70% at 1-2 m and 30% at 2-3 m, on the tracking floor (y = 0), nothing to
+climb. Granting the permission later switches to the room on the next spawn. The log says which
+(`WaveManager: spawning from ...`, `RoomScene: ...`).
 
 ## Haptics
 

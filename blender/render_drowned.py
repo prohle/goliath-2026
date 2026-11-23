@@ -102,7 +102,8 @@ def setup_render(scene, res, samples):
     img.file_format, img.color_mode, img.color_depth = 'PNG', 'RGB', '8'
 
 
-def stage(scene, width):
+def stage(scene, width, fog=0.005, floor_glow=(0.3, 0.85, 0.8), wall_glow=(0.2, 0.6, 0.7), rim=(0.55, 0.8, 1.0),
+          moon=(0.72, 0.82, 1.0)):
     """Dead things at night: a near-black wet floor and backdrop in thin cold fog, one hard
     moonlight key from above and to the side, a weak cold fill, and strong rims from behind.
     Only the key and rims make specular, so wet skin shines only where light hits."""
@@ -132,7 +133,7 @@ def stage(scene, width):
     fnt.nodes.clear()
     vol = fnt.nodes.new('ShaderNodeVolumePrincipled')
     vol.inputs['Color'].default_value = (0.55, 0.65, 0.75, 1)
-    vol.inputs['Density'].default_value = 0.05
+    vol.inputs['Density'].default_value = fog  # 0.05 washed the frame out (gross pass); now a tenth of that
     vol.inputs['Anisotropy'].default_value = 0.4
     fout = fnt.nodes.new('ShaderNodeOutputMaterial')
     fnt.links.new(vol.outputs['Volume'], fout.inputs['Volume'])
@@ -143,23 +144,33 @@ def stage(scene, width):
     scene.collection.objects.link(fog)
     floor = bpy.data.meshes.new('Floor')
     floor.from_pydata([(-W, -8, 0), (W, -8, 0), (W, 2.6, 0), (-W, 2.6, 0)], [], [(0, 1, 2, 3)])
-    floor.materials.append(caustic_material('FloorCaustic', (0.004, 0.005, 0.006), (0.3, 0.85, 0.8), 0.08, 2.2, 0.35))
+    fm = caustic_material('FloorCaustic', (0.0008, 0.001, 0.0012), floor_glow, 0.08, 2.2, 0.35)
+    fb = next(n for n in fm.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+    for key, val in (('Specular IOR Level', 0.0), ('Coat Weight', 0.0)):  # the rims lit the floor white on 5.x
+        if key in fb.inputs:
+            fb.inputs[key].default_value = val
+    floor.materials.append(fm)
     scene.collection.objects.link(bpy.data.objects.new('Floor', floor))
     wall = bpy.data.meshes.new('Backdrop')
     wall.from_pydata([(-W, 2.6, 0), (W, 2.6, 0), (W, 2.6, 9), (-W, 2.6, 9)], [], [(0, 1, 2, 3)])
-    wall.materials.append(caustic_material('WallCaustic', (0.0015, 0.002, 0.0025), (0.2, 0.6, 0.7), 0.015, 1.2, 0.9))
+    wall.materials.append(caustic_material('WallCaustic', (0.0015, 0.002, 0.0025), wall_glow, 0.015, 1.2, 0.9))
     scene.collection.objects.link(bpy.data.objects.new('Backdrop', wall))
 
     sun_d = bpy.data.lights.new('Moon', 'SUN')
     sun_d.energy = 2.2
-    sun_d.color = (0.72, 0.82, 1.0)
+    sun_d.color = moon
     sun_d.angle = math.radians(0.6)  # hard-edged shadows
     moon = bpy.data.objects.new('Moon', sun_d)
     moon.rotation_euler = (Vector((0, 0, 0)) - Vector((-0.55, -0.45, 1.0))).to_track_quat('-Z', 'Y').to_euler()
     scene.collection.objects.link(moon)
     fill = area(scene, 'Fill', (width * 0.45, -4.5, 1.2), (0, 0, 0.6), 4.0, 60, (0.45, 0.6, 0.85))
-    rims = [area(scene, f'Rim{k}', (xr * width, 1.6, 2.4), (xr * width, 0, 1.0), 0.9, 1400, (0.55, 0.8, 1.0))
+    rims = [area(scene, f'Rim{k}', (xr * width, 1.6, 2.4), (xr * width, 0, 1.0), 0.9, 1400, rim)
             for k, xr in enumerate((-0.4, -0.13, 0.13, 0.4))]
+    for ld in [sun_d] + [r.data for r in rims]:  # the moon and the rims never light the fog
+        try:
+            ld.volume_factor = 0.0
+        except AttributeError:
+            pass
     for ob, glossy in [(fill, False)] + [(r, True) for r in rims]:
         for attr, val in (('visible_glossy', glossy), ('visible_camera', False)):
             try:

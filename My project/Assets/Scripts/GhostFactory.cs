@@ -10,6 +10,7 @@ using UnityEngine;
 /// handful of shared materials, so 100 creatures cost no per-ghost materials.
 /// The crawler.glb (task 3.5) stays its own 12% spawn rule; bestiary crawlers use the same drag.
 /// All ghosts live under a runtime "Horde" root that KillJuice rotates about the head for the shake.
+/// Brief 19: the ghosts are 5 cm (ghostHeightM) and every room distance is in metres here, not web units.
 /// </summary>
 public class GhostFactory : MonoBehaviour
 {
@@ -38,26 +39,49 @@ public class GhostFactory : MonoBehaviour
     [Tooltip("Blender metres to web units: the Blender hood is 1.04 m, the web soldier 2.25 units.")]
     [SerializeField] float meshScale = 2.2f;
 
-    [Header("Scale")]
-    [Tooltip("Unity-only. Metres per web world unit; scales size, speed, drift and reach together. " +
-             "1 = the web build: a 2.25 m ghost.")]
-    [SerializeField] float worldScale = 1f;
+    [Header("Scale (brief 19: the room-haunt)")]
+    [Tooltip("Height in metres of a size-1 ghost. The web soldier is 2.25 units tall, so the body scale " +
+             "(mesh, bob, drift, particles, hit centre) is this / 2.25. Record size multiplies it.")]
+    [SerializeField] float ghostHeightM = 0.05f;
 
-    [Header("March (web waves.ts)")]
-    [SerializeField] float baseSpeed = 1.6f; // web: waves.ts GHOST_BASE_SPEED
-    [SerializeField] float reachDist = 2.0f; // web: waves.ts GHOST_REACH_DIST
-    [SerializeField] float driftAmplitude = 0.15f; // web: waves.ts DRIFT_AMPLITUDE
+    [Header("March (room metres; the web's 2 m-ghost numbers no longer apply)")]
+    [Tooltip("A 3 m room in about 12 s. Times wave growth, the record's speed (0.45-1.35) and the jitter.")]
+    [SerializeField] float marchSpeedMps = 0.25f;
+    [Tooltip("Horizontal distance from the head that costs a life: the ghost is at your feet. Web 2.0 x 0.05.")]
+    [SerializeField] float reachM = 0.10f;
+    [SerializeField] float driftAmplitude = 0.15f; // web: waves.ts DRIFT_AMPLITUDE, body units
     [SerializeField] float driftRadPerS = 1.3f; // web: waves.ts DRIFT_RAD_PER_S
     [Tooltip("web makeMarchGhost: speed * (0.9 + rand * 0.2)")]
     [SerializeField] float speedJitter = 0.2f;
     [SerializeField] int capacity = 512; // web: horde.ts HORDE_CAPACITY
+    [Tooltip("Scale up from 0 when a ghost crawls out of the room, ms.")]
+    [SerializeField] float materialiseMs = 200f;
+
+    [Header("Climb (scene obstacles from RoomScene)")]
+    [Tooltip("Seconds between the forward probes (the brief's raycast every 100 ms).")]
+    [SerializeField] float probeIntervalS = 0.1f;
+    [Tooltip("How far ahead the probe looks, metres: about a ghost's depth.")]
+    [SerializeField] float probeAheadM = 0.02f;
+    [SerializeField] float climbSpeedMps = 0.15f;
+    [SerializeField] float descendSpeedMps = 0.3f;
+
+    [Header("Lift (GhostGrab)")]
+    [SerializeField] float struggleHz = 4f;
+    [SerializeField] float struggleAmpM = 0.004f;
+    [SerializeField] float struggleDeg = 20f;
+    [SerializeField] float gravity = 9.8f;
+    [Tooltip("A thrown ghost damages every other ghost whose centre passes this close, metres.")]
+    [SerializeField] float throwHitRadiusM = 0.03f;
+    [SerializeField] float throwTumbleDegPerS = 900f;
+    [Tooltip("Hit centre height of a size-1 soldier in body units (FlickSweep.hitCentreHeight, web 1.1).")]
+    [SerializeField] float centreHeight = 1.1f;
 
     [Header("Crawler (task 3.5; Unity-only)")]
     [Tooltip("Share of spawns that are the crawler.glb: 12 of the registry's 100 variants were crawlers.")]
     [SerializeField] float crawlerShare = 0.12f;
     [SerializeField] float crawlerSpeedMul = 0.5f;
-    [Tooltip("Crawlers are already low: they stop nearer than the soldier's 2 m.")]
-    [SerializeField] float crawlerReachDist = 1.2f;
+    [Tooltip("Crawlers are already low: they stop nearer than the others. Web 1.2 x 0.05.")]
+    [SerializeField] float crawlerReachM = 0.06f;
     [Tooltip("One reach-and-plant plus one pull, seconds.")]
     [SerializeField] float crawlCycleS = 0.9f;
     [Tooltip("Mesh metres: the planted hands sit this far ahead of the origin (build_bodies.py prints it).")]
@@ -108,6 +132,10 @@ public class GhostFactory : MonoBehaviour
     Transform horde;
     FlickRecognizer recognizer;
     GameManager game;
+    RoomScene room;
+    readonly List<Ghost> hitBuf = new List<Ghost>();
+
+    const float SoldierHeightUnits = 2.25f; // web ghost.ts: hood tip at y 2.25
 
     public static int TriangleCount { get; private set; }
     public IReadOnlyList<Ghost> Live => live;
@@ -117,7 +145,21 @@ public class GhostFactory : MonoBehaviour
     public Vector3 HeadForwardLocal { get; private set; } = Vector3.forward;
     public bool HasCrawler => Find("crawler") != null;
     public float CrawlerShare => crawlerShare;
-    public float CrawlerReachDist => crawlerReachDist;
+    public float CrawlerReachM => crawlerReachM;
+    public RoomScene Room => room;
+    /// <summary>The walking floor: the scene's floor plane when read, else the tracking floor (0).</summary>
+    public float FloorY => room != null && room.Ready ? room.FloorY : 0f;
+    public float MaterialiseMs => materialiseMs;
+    public float ProbeIntervalS => probeIntervalS;
+    public float ProbeAheadM => probeAheadM;
+    public float ClimbSpeedMps => climbSpeedMps;
+    public float DescendSpeedMps => descendSpeedMps;
+    public float StruggleHz => struggleHz;
+    public float StruggleAmpM => struggleAmpM;
+    public float StruggleDeg => struggleDeg;
+    public float Gravity => gravity;
+    public float ThrowTumbleDegPerS => throwTumbleDegPerS;
+    public float CentreHeight => centreHeight;
     public float CrawlCycleS => crawlCycleS;
     public float CrawlHandForward => crawlHandForward;
     public float CrawlRearBack => crawlRearBack;
@@ -125,8 +167,9 @@ public class GhostFactory : MonoBehaviour
     public float CrawlPullPitchDeg => crawlPullPitchDeg;
     public float CrawlRollDeg => crawlRollDeg;
     public float CrawlCreep => crawlCreep;
-    public float WorldScale => worldScale;
-    public float ReachDist => reachDist;
+    /// <summary>Metres per web body unit: ghostHeightM / 2.25 (0.0222 at 5 cm).</summary>
+    public float WorldScale => ghostHeightM / SoldierHeightUnits;
+    public float ReachM => reachM;
     public float DriftAmplitude => driftAmplitude;
     public float DriftRadPerS => driftRadPerS;
     public float StepRate => stepRate;
@@ -144,6 +187,7 @@ public class GhostFactory : MonoBehaviour
     {
         recognizer = GetComponent<FlickRecognizer>();
         game = GetComponent<GameManager>();
+        room = GetComponent<RoomScene>();
         horde = new GameObject("Horde").transform;
         block = new MaterialPropertyBlock();
         foreach (GameObject m in models)
@@ -260,7 +304,7 @@ public class GhostFactory : MonoBehaviour
     }
 
     /// <summary>
-    /// Spawn one ghost at a Horde-local floor point. rec = the bestiary creature (null = the crawler.glb
+    /// Spawn one ghost at a Horde-local point (on the floor, or on a furniture top). rec = the bestiary creature (null = the crawler.glb
     /// when crawlerGlb, else the fallback soldier). rnd = the wave's seeded generator.
     /// False when over capacity (web: it never existed).
     /// </summary>
@@ -307,13 +351,46 @@ public class GhostFactory : MonoBehaviour
 
         Ghost g = root.AddComponent<Ghost>();
         float recSpeed = rec != null && rec.speed > 0f ? rec.speed : 1f;
-        float speed = baseSpeed * waveSpeedMul * recSpeed * (1f - speedJitter * 0.5f + rnd() * speedJitter);
+        float speed = marchSpeedMps * waveSpeedMul * recSpeed * (1f - speedJitter * 0.5f + rnd() * speedJitter);
         if (crawlerGlb) speed *= crawlerSpeedMul;
         float heightK = model.CentreY * meshK / soldier.CentreY;
         g.Init(this, bodyGo.transform, mr, colours, local, speed, rnd() * Mathf.PI * 2f, rnd() * 10f,
                crawls, hp, size, meshK, heightK);
+        g.GrumbleBody = rec != null ? Bestiary.BaseBody(rec.archetype) : crawlerGlb ? "any" : "hood";
         live.Add(g);
         return true;
+    }
+
+    /// <summary>A dropped or thrown ghost hit the ground: 1 damage, scored and juiced like a flick.</summary>
+    public void Landed(Ghost g)
+    {
+        hitBuf.Clear();
+        hitBuf.Add(g);
+        Damage(hitBuf);
+    }
+
+    /// <summary>A thrown ghost in flight: every other live ghost its centre passes within
+    /// throwHitRadiusM of takes 1 damage, once per throw.</summary>
+    public void ThrowSweep(Ghost thrown, HashSet<Ghost> already)
+    {
+        hitBuf.Clear();
+        Vector3 c = thrown.Centre;
+        float r2 = throwHitRadiusM * throwHitRadiusM;
+        for (int i = 0; i < live.Count; i++)
+        {
+            Ghost o = live[i];
+            if (o == thrown || !o.Alive || o.Held || already.Contains(o)) continue;
+            if ((o.Centre - c).sqrMagnitude > r2) continue;
+            already.Add(o);
+            hitBuf.Add(o);
+        }
+        if (hitBuf.Count > 0) Damage(hitBuf);
+    }
+
+    void Damage(List<Ghost> hits)
+    {
+        if (game != null) game.FlickKills(hits);
+        else foreach (Ghost h in hits) h.Hit();
     }
 
     /// <summary>

@@ -57,6 +57,7 @@ public static class GoliathAssembly
     const string BestiarySource = "../data/bestiary.json"; // the repo's data/, relative to My project/
     const int MinSdk = 29;    // Kiln: AndroidMinSdkVersion 29
     const int TargetSdk = 34; // Kiln: AndroidTargetSdkVersion 34 ("Meta rejects 35+")
+    const float NearClipM = 0.01f; // brief 19, = GameManager.nearClipM
 
     static readonly string[] RequiredPackages =
     {
@@ -275,8 +276,13 @@ public static class GoliathAssembly
         config.handTrackingSupport = OVRProjectConfig.HandTrackingSupport.HandsOnly;
         config.handTrackingFrequency = OVRProjectConfig.HandTrackingFrequency.HIGH;
         config.insightPassthroughSupport = OVRProjectConfig.FeatureSupport.Required;
+        // Brief 19: RoomScene reads the room's planes and volumes. Supported, not Required: without a
+        // scene model or the permission the game spawns from the floor ring.
+        config.anchorSupport = OVRProjectConfig.AnchorSupport.Enabled;
+        config.sceneSupport = OVRProjectConfig.FeatureSupport.Supported;
         OVRProjectConfig.CommitProjectConfig(config);
-        Done("Meta project config: Quest 3 + 3S, Hands Only, hand tracking High, Passthrough Required");
+        Done("Meta project config: Quest 3 + 3S, Hands Only, hand tracking High, Passthrough Required, " +
+             "Anchor support Enabled, Scene support Supported (USE_SCENE in the manifest)");
     }
 
     /// <summary>Meta XR Feature + hand tracking on (and Meta Quest Support on Android); the MR template's
@@ -568,6 +574,14 @@ public static class GoliathAssembly
         SetSerialized(hand, "HandType", p => p.intValue = handType);
         SetSerialized(skeleton, "_skeletonType", p => p.intValue = SkeletonFor(left));
         SetSerialized(mesh, "_meshType", p => p.intValue = MeshFor(left));
+        // Brief 19: the player sees their tracked hands (the Meta hand mesh over passthrough).
+        var skin = go.GetComponent<SkinnedMeshRenderer>();
+        var meshRenderer = go.GetComponent<OVRMeshRenderer>();
+        if (skin == null || meshRenderer == null) throw new Exception("OVRHandPrefab lacks SkinnedMeshRenderer/OVRMeshRenderer");
+        skin.enabled = true;
+        meshRenderer.enabled = true;
+        PrefabUtility.RecordPrefabInstancePropertyModifications(skin);
+        PrefabUtility.RecordPrefabInstancePropertyModifications(meshRenderer);
     }
 
     static void BuildScene()
@@ -597,6 +611,7 @@ public static class GoliathAssembly
         if (manager == null) manager = rig.AddComponent<OVRManager>();
         SetSerialized(manager, "_trackingOriginType", p => p.intValue = (int)OVRManager.TrackingOrigin.FloorLevel);
         SetSerialized(manager, "isInsightPassthroughEnabled", p => p.boolValue = true);
+        SetSerialized(manager, "requestScenePermissionOnStartup", p => p.boolValue = true);
 
         // Passthrough layer. In SDK 209 it is always an underlay on the reconstructed surface;
         // the old Projection Surface / Placement fields no longer exist (checked in the source).
@@ -619,16 +634,18 @@ public static class GoliathAssembly
         eye.clearFlags = CameraClearFlags.SolidColor;
         eye.backgroundColor = new Color(0f, 0f, 0f, 0f);
         eye.allowHDR = false;
+        eye.nearClipPlane = NearClipM; // brief 19: 5 cm ghosts held 0.2 m from the eye
         PrefabUtility.RecordPrefabInstancePropertyModifications(eye);
         var eyeData = eye.GetUniversalAdditionalCameraData();
         eyeData.renderPostProcessing = false;
         PrefabUtility.RecordPrefabInstancePropertyModifications(eyeData);
         Done("OVRCameraRig at origin: OVRManager Floor Level + passthrough on, OVRPassthroughLayer opacity 1, " +
-             "CenterEyeAnchor background black alpha 0, post-processing off");
+             "CenterEyeAnchor background black alpha 0, near clip " + NearClipM + " m, post-processing off, " +
+             "scene permission requested on startup");
 
         AddHand(handPrefab, leftAnchor, true);
         AddHand(handPrefab, rightAnchor, false);
-        Done("OVRHandPrefab under Left/RightHandAnchor (hand, skeleton, mesh types set; skeleton " +
+        Done("OVRHandPrefab under Left/RightHandAnchor (hand, skeleton, mesh types set; hand mesh rendered; skeleton " +
              (OpenXrSkeleton() ? "OpenXR" : "OVR") + ")");
 
         var game = new GameObject("Game");
@@ -639,6 +656,8 @@ public static class GoliathAssembly
         game.AddComponent<WaveManager>();
         game.AddComponent<KillJuice>();
         game.AddComponent<GameManager>();
+        game.AddComponent<RoomScene>();
+        game.AddComponent<GhostGrab>();
         SetSerialized(factory, "ghostMaterial", p => p.objectReferenceValue = ghost);
         SetSerialized(factory, "unlitMaterial", p => p.objectReferenceValue = unlit);
         var glbs = ArtModels();
@@ -647,7 +666,8 @@ public static class GoliathAssembly
             p.arraySize = glbs.Count;
             for (int i = 0; i < glbs.Count; i++) p.GetArrayElementAtIndex(i).objectReferenceValue = glbs[i];
         });
-        Done("Game at origin: FlickRecognizer, FlickSweep, GhostFactory, WaveManager, KillJuice, GameManager; " +
+        Done("Game at origin: FlickRecognizer, FlickSweep, GhostFactory, WaveManager, KillJuice, GameManager, " +
+             "RoomScene, GhostGrab; " +
              "GhostFactory ghostMaterial = M_Ghost, unlitMaterial = M_Unlit, models = " + glbs.Count + " glbs (" +
              CreatureCount(glbs) + " creatures)");
 
@@ -888,6 +908,9 @@ public static class GoliathAssembly
             OVRProjectConfig.CachedProjectConfig.handTrackingFrequency != OVRProjectConfig.HandTrackingFrequency.LOW);
         Check("Meta config: Passthrough Required", () =>
             OVRProjectConfig.CachedProjectConfig.insightPassthroughSupport == OVRProjectConfig.FeatureSupport.Required);
+        Check("Meta config: Scene support on, Anchor support Enabled", () =>
+            OVRProjectConfig.CachedProjectConfig.sceneSupport != OVRProjectConfig.FeatureSupport.None &&
+            OVRProjectConfig.CachedProjectConfig.anchorSupport == OVRProjectConfig.AnchorSupport.Enabled);
 
         // URP [recipe 4]
         var urp = AndroidUrpAssets();
@@ -957,6 +980,12 @@ public static class GoliathAssembly
         check("CenterEyeAnchor background solid black, alpha 0", () =>
             eye != null && eye.clearFlags == CameraClearFlags.SolidColor && eye.backgroundColor.a == 0f &&
             eye.backgroundColor.r == 0f && eye.backgroundColor.g == 0f && eye.backgroundColor.b == 0f);
+        check("CenterEyeAnchor near clip " + NearClipM + " m", () => eye != null && eye.nearClipPlane <= NearClipM);
+        check("OVRManager requests the scene permission on startup", () =>
+        {
+            var p = manager != null ? new SerializedObject(manager).FindProperty("requestScenePermissionOnStartup") : null;
+            return p != null && p.boolValue;
+        });
         check("CenterEyeAnchor post-processing off", () =>
             eye != null && !eye.GetUniversalAdditionalCameraData().renderPostProcessing);
         check("No other camera, no Global Volume", () =>
@@ -972,13 +1001,15 @@ public static class GoliathAssembly
         foreach (bool left in new[] { true, false })
         {
             string side = left ? "Left" : "Right";
-            check("OVRHandPrefab under " + side + "HandAnchor with " + side + " hand/skeleton/mesh types", () =>
+            check("OVRHandPrefab under " + side + "HandAnchor with " + side + " hand/skeleton/mesh types, mesh rendered", () =>
             {
                 var anchor = rig.transform.Find("TrackingSpace/" + side + "HandAnchor");
                 var hand = anchor != null ? anchor.GetComponentInChildren<OVRHand>(true) : null;
                 if (hand == null) return false;
                 var skeleton = hand.GetComponent<OVRSkeleton>();
                 var mesh = hand.GetComponent<OVRMesh>();
+                var skin = hand.GetComponent<SkinnedMeshRenderer>();
+                if (skin == null || !skin.enabled) return false; // brief 19: hands visible
                 return ReadInt(hand, "HandType") == (int)(left ? OVRHand.Hand.HandLeft : OVRHand.Hand.HandRight) &&
                        skeleton != null && ReadInt(skeleton, "_skeletonType") == SkeletonFor(left) &&
                        mesh != null && ReadInt(mesh, "_meshType") == MeshFor(left);
@@ -986,10 +1017,11 @@ public static class GoliathAssembly
         }
 
         var game = GameObject.Find("Game");
-        check("Game has all six scripts", () =>
+        check("Game has all eight scripts", () =>
             game != null && game.GetComponent<FlickRecognizer>() != null && game.GetComponent<FlickSweep>() != null &&
             game.GetComponent<GhostFactory>() != null && game.GetComponent<WaveManager>() != null &&
-            game.GetComponent<KillJuice>() != null && game.GetComponent<GameManager>() != null);
+            game.GetComponent<KillJuice>() != null && game.GetComponent<GameManager>() != null &&
+            game.GetComponent<RoomScene>() != null && game.GetComponent<GhostGrab>() != null);
         var factory = game != null ? game.GetComponent<GhostFactory>() : null;
         check("GhostFactory ghostMaterial = M_Ghost, unlitMaterial = M_Unlit", () =>
         {
