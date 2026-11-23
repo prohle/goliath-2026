@@ -1402,6 +1402,221 @@ def gross_skin(c, me, fade=0.012):
 EXPORT_TRIS = 19000  # Quest budget per creature (the brief's ceiling is 20,000); render meshes keep full detail
 
 
+# ---------------------------------------------------------------------------- brief 22: colour on Quest
+
+AO_RAYS, AO_DIST, AO_FLOOR = 10, 0.04, 0.4
+
+
+def crease_darken(c, me):
+    """Ray-count occlusion per vertex (craft.occlusion's cosine Fibonacci hemisphere) multiplied
+    into the 'Col' corners as max(0.4, ao): creases, armpits, sockets and the seams where parts
+    overlap go dark on the headset without a texture. Eyes and voids keep their factor colour."""
+    from mathutils import bvhtree
+    ca = me.color_attributes.get(P.COL)
+    if ca is None:
+        return 0.0
+    t0 = time.time()
+    me.calc_loop_triangles()
+    co = [v.co.copy() for v in me.vertices]
+    bvh = bvhtree.BVHTree.FromPolygons(co, [tuple(t.vertices) for t in me.loop_triangles])
+    g = math.pi * (3 - math.sqrt(5))
+    dirs = []
+    for k in range(AO_RAYS):
+        r = math.sqrt((k + 0.5) / AO_RAYS)
+        dirs.append(Vector((r * math.cos(g * k), r * math.sin(g * k), math.sqrt(max(0.0, 1 - r * r)))))
+    skip = {i for i in range(len(c.mats)) if P.slot_kind(c, i) in ('glow', 'void')}
+    lit_v = set()
+    for p in me.polygons:
+        if p.material_index not in skip:
+            lit_v.update(p.vertices)
+    ao = [1.0] * len(co)
+    for i in lit_v:
+        n = me.vertices[i].normal
+        if n.length < 0.5:
+            continue
+        R = n.to_track_quat('Z', 'Y').to_matrix()
+        o = co[i] + n * 0.0008
+        occ = 0.0
+        for d in dirs:
+            hit = bvh.ray_cast(o, R @ d, AO_DIST)
+            if hit[0] is not None:
+                occ += 1 - hit[3] / AO_DIST
+        ao[i] = max(AO_FLOOR, 1 - occ / AO_RAYS)
+    n = len(ca.data)
+    flat = [0.0] * (n * 4)
+    ca.data.foreach_get('color', flat)
+    lv = [0] * len(me.loops)
+    me.loops.foreach_get('vertex_index', lv)
+    for li, vi in enumerate(lv):
+        k = ao[vi]
+        if k < 1.0:
+            flat[4 * li] *= k
+            flat[4 * li + 1] *= k
+            flat[4 * li + 2] *= k
+    ca.data.foreach_set('color', flat)
+    return time.time() - t0
+
+
+def export_material(src, name):
+    """glTF material: base colour from the 'Col' layer (COLOR_0, factor white), PBR factors copied."""
+    bsdf = next((n for n in src.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None) if src.node_tree else None
+
+    def val(key, default):
+        return bsdf.inputs[key].default_value if bsdf is not None and key in bsdf.inputs else default
+    m = gb.principled(name, (1, 1, 1), rough=val('Roughness', 0.5), metallic=val('Metallic', 0.0),
+                      alpha=val('Alpha', 1.0))
+    nt = m.node_tree
+    b = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+    vc = nt.nodes.new('ShaderNodeVertexColor')
+    vc.layer_name = P.COL
+    nt.links.new(vc.outputs['Color'], b.inputs['Base Color'])
+    return m
+
+
+def export_glb(c, ob, path):
+    """Export with COLOR_0. Lit slots swap to vertex-colour materials under their own names (Unity
+    maps roles by name); eye and void slots keep their material, whose factor Unity reads."""
+    me = ob.data
+    ca = me.color_attributes.get(P.COL)
+    if ca is not None:
+        me.color_attributes.active_color = ca
+        try:
+            me.color_attributes.render_color_index = list(me.color_attributes).index(ca)
+        except (AttributeError, ValueError):
+            pass
+    keep = list(me.materials)
+    swapped = []
+    for i, m in enumerate(keep):
+        if P.slot_kind(c, i) in ('glow', 'void'):
+            continue
+        name = m.name
+        m.name = name + '_render'
+        me.materials[i] = export_material(m, name)
+        swapped.append((i, m, name))
+    kw = dict(filepath=path, export_format='GLB', use_selection=True, export_yup=True, export_apply=True,
+              export_materials='EXPORT')
+    try:
+        for extra in (dict(export_vertex_color='ACTIVE', export_attributes=False),
+                      dict(export_vertex_color='MATERIAL', export_attributes=False),
+                      dict(export_vertex_color='MATERIAL'), dict(export_colors=True), {}):
+            try:
+                bpy.ops.export_scene.gltf(**kw, **extra)
+                break
+            except TypeError:
+                continue
+    finally:
+        for i, m, name in swapped:
+            ex = me.materials[i]
+            me.materials[i] = m
+            bpy.data.materials.remove(ex)
+            m.name = name
+
+
+def glb_colours(path):
+    """COLOR_0 of every primitive in a glb, as linear RGB tuples (None if any primitive lacks it)."""
+    import struct
+    with open(path, 'rb') as f:
+        data = f.read()
+    jlen = struct.unpack('<I', data[12:16])[0]
+    j = json.loads(data[20:20 + jlen])
+    bin_at = 20 + jlen + 8
+    out = []
+    for mesh in j['meshes']:
+        for prim in mesh['primitives']:
+            if 'COLOR_0' not in prim['attributes']:
+                return None
+            acc = j['accessors'][prim['attributes']['COLOR_0']]
+            view = j['bufferViews'][acc['bufferView']]
+            ncomp = {'VEC3': 3, 'VEC4': 4}[acc['type']]
+            fmt, scale = {5126: ('f', 1.0), 5123: ('H', 65535.0), 5121: ('B', 255.0)}[acc['componentType']]
+            size = struct.calcsize('<' + fmt)
+            stride = view.get('byteStride', size * ncomp)
+            base = bin_at + view.get('byteOffset', 0) + acc.get('byteOffset', 0)
+            for k in range(acc['count']):
+                vals = struct.unpack_from('<' + fmt * 3, data, base + k * stride)
+                out.append(tuple(v / scale for v in vals))
+    return out
+
+
+def palette_hits(cols, c):
+    """For each palette role the creature uses: how many COLOR_0 entries are that tone times an
+    occlusion factor in [0.35, 1] (same hue and chroma, any shade). 'black' counts near-black."""
+    def unit(v):
+        n = math.sqrt(sum(x * x for x in v))
+        return tuple(x / n for x in v) if n > 1e-6 else None
+    targets = {'skin ' + c.skin_hex: scale_rgb(hexrgb(c.skin_hex), DARK['skin']),
+               'bone ' + c.pal['bone']: scale_rgb(hexrgb(c.pal['bone']), DARK['bone']),
+               'bone-rim ' + c.pal['bone']: hexrgb(c.pal['bone'])}
+    if c.cloth_hex:
+        targets['cloth ' + c.cloth_hex] = scale_rgb(hexrgb(c.cloth_hex), DARK['cloth'])
+    hits = {k: 0 for k in targets}
+    hits['black'] = 0
+    tu = {k: (unit(t), math.sqrt(sum(x * x for x in t))) for k, t in targets.items()}
+    for v in cols:
+        mag = math.sqrt(sum(x * x for x in v))
+        if max(v) < 0.02:
+            hits['black'] += 1
+            continue
+        u = unit(v)
+        for k, (t, tm) in tu.items():
+            if t is not None and sum(a * b for a, b in zip(u, t)) > 0.9995 and 0.35 * tm <= mag <= 1.02 * tm:
+                hits[k] += 1
+    return hits
+
+
+def render_coloured(scene, obs, path):
+    """ALL-COLOURED.png: the exported (decimated) meshes in a 10 x 10 grid, Workbench shading the
+    'Col' attribute only, so the sheet shows exactly the colour the headset receives."""
+    CW, CH = 1.0, 1.35
+    for o in list(scene.objects):
+        if o.type == 'LIGHT':
+            bpy.data.objects.remove(o)
+    for ob, c in obs:
+        k = c.id - 1
+        row, col = k // 10, k % 10
+        vs = c.mesh.vertices
+        xs, ys, zs = [v.co.x for v in vs], [v.co.y for v in vs], [v.co.z for v in vs]
+        w, h = max(xs) - min(xs), max(zs)
+        rel = math.sqrt(c.rec['size'] / 2.5) * 0.45 + 0.55
+        s = min(CH * 0.86 * rel / h, CW * 0.9 / w)
+        x0, z0 = (col - 4.5) * CW, (9 - row) * CH
+        ob.scale = (s,) * 3
+        ob.location = (x0 - (min(xs) + max(xs)) / 2 * s, -(min(ys) + max(ys)) / 2 * s, z0)
+        ob.rotation_euler = (0, 0, 0)
+        cu = bpy.data.curves.new(f'Label_{c.id:03d}', 'FONT')
+        cu.body = f'#{c.id:03d} {c.name}'
+        cu.align_x, cu.align_y = 'CENTER', 'TOP'
+        cu.size = 0.06
+        lb = bpy.data.objects.new(cu.name, cu)
+        lb.location = (x0, -0.5, z0 - 0.01)
+        lb.rotation_euler = (math.radians(90), 0, 0)
+        lb.color = (0.85, 0.92, 0.88, 1)
+        scene.collection.objects.link(lb)
+    W, H = 10 * CW + 0.2, 10 * CH + 0.15
+    cam_d = bpy.data.cameras.new('SheetCam')
+    cam_d.type = 'ORTHO'
+    cam_d.sensor_fit = 'VERTICAL'
+    cam_d.ortho_scale = H
+    cam = bpy.data.objects.new('SheetCam', cam_d)
+    cam.location = (0, -20, 10 * CH / 2 - 0.12)
+    cam.rotation_euler = (math.radians(90), 0, 0)
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    scene.render.engine = 'BLENDER_WORKBENCH'
+    sh = scene.display.shading
+    sh.light = 'STUDIO'
+    sh.color_type = 'VERTEX'
+    sh.show_cavity = False
+    sh.background_type = 'VIEWPORT'
+    sh.background_color = (0.02, 0.022, 0.026)
+    scene.render.resolution_x, scene.render.resolution_y = int(3000 * W / H), 3000
+    scene.render.image_settings.file_format = 'PNG'
+    scene.render.filepath = path
+    t0 = time.time()
+    bpy.ops.render.render(write_still=True)
+    print(f'SHEET {scene.render.resolution_x}x{scene.render.resolution_y} seconds={time.time() - t0:.1f} -> {path}')
+
+
 def build_creature(rec, pmap):
     """Build one bestiary record. Returns the Creature with its merged mesh in c.mesh."""
     c = Creature(rec, plan(rec, pmap))
@@ -1422,9 +1637,11 @@ def build_creature(rec, pmap):
                           @ Matrix.Translation((0, 0, -0.45)))
     run_parts(c, 'post')
     parts_themes.run_late(c)
+    P.colour_new_meshes(c, {m.as_pointer() for _t, m in c.meshes})  # the base figure, twins, late geometry: any still bare
     me = gb.merge(f'Creature_{c.id:03d}', [m for _t, m in c.meshes], c.mats)
     c.skin_verts = gross_skin(c, me)
     me.update()
+    c.crease_seconds = crease_darken(c, me)
     lo = min(min(v.co.z for v in me.vertices), 0.0) - c.p.get('lift', 0.0)  # lift: hangs or hovers clear of the floor
     me.transform(Matrix.Translation((0, 0, -lo)))
     c.lights = [(pos + Vector((0, 0, -lo)), rgb, w) for pos, rgb, w in c.lights]
@@ -1476,6 +1693,13 @@ def main():
     missing = {}
     failed = []
     export = '--no-export' not in argv
+    before = 0
+    for k in range(1, 101):
+        old = os.path.join(out_dir, f'{k:03d}.glb')
+        if os.path.exists(old) and glb_colours(old):
+            before += 1
+    print(f'COLOUR-BEFORE creature glbs with COLOR_0 = {before} of 100')
+    coloured, uniform, sheet = 0, [], []
     for rec in recs:
         c = build_creature(rec, pmap)
         ob = place(c, scene)
@@ -1498,9 +1722,30 @@ def main():
             out_tris = gb.triangles(ev.to_mesh())
             ev.to_mesh_clear()
             path = os.path.join(out_dir, f'{c.id:03d}.glb')
-            bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_yup=True,
-                                      export_apply=True, export_materials='EXPORT')
+            export_glb(c, ob, path)
             print(f'EXPORT #{c.id:03d} tris={out_tris} -> {path}')
+            cols = glb_colours(path)
+            if not cols:
+                failed.append(f'#{c.id} exported without COLOR_0')
+            else:
+                distinct = {tuple(round(x, 3) for x in v) for v in cols}
+                if len(distinct) < 3:
+                    uniform.append(c.id)
+                    failed.append(f'#{c.id} COLOR_0 is uniform ({len(distinct)} distinct)')
+                else:
+                    coloured += 1
+                hits = palette_hits(cols, c)
+                print(f'COLOUR #{c.id:03d} {c.name:24s} COLOR_0={len(cols)} distinct={len(distinct)} '
+                      f'crease_s={c.crease_seconds:.1f} palette_hits=' +
+                      ' '.join(f'[{k}]={v}' for k, v in hits.items()))
+                if c.id in (2, 17):
+                    def srgb8(x):
+                        x = min(max(x, 0.0), 1.0)
+                        return round(255 * (1.055 * x ** (1 / 2.4) - 0.055 if x > 0.0031308 else 12.92 * x))
+                    step = max(1, len(cols) // 12)
+                    srgb = sorted({tuple(srgb8(x) for x in v) for v in cols[::step]})[:12]
+                    print(f'SAMPLE #{c.id:03d} {c.name} sRGB(0-255), every {step}th COLOR_0: {srgb}')
+            sheet.append((ob, c))
             if out_tris > EXPORT_TRIS:
                 failed.append(f'#{c.id} exports {out_tris} triangles, over the {EXPORT_TRIS} budget')
             if tris > EXPORT_TRIS:
@@ -1511,6 +1756,10 @@ def main():
         print(f'{status} #{c.id:03d} {c.name:24s} base={c.base:12s} parts={len(c.applied):2d} '
               f'skipped={len(c.skipped):2d} tris={gb.triangles(c.mesh):6d}')
     print(f'CREATURES built={built} stub={stub} seconds={time.time() - t0:.1f}')
+    print(f'COLOUR-AFTER creature glbs with non-uniform COLOR_0 = {coloured} of {built} exported '
+          f'(before: {before} of 100)')
+    if sheet and ids is None:
+        render_coloured(scene, sheet, os.path.join(REPO, 'ALL-COLOURED.png'))
     if missing:
         print('UNBUILT-PARTS ' + ' '.join(f'{k}:{v}' for k, v in sorted(missing.items())))
     if failed:

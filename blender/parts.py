@@ -6,10 +6,12 @@
 # Stage 1 builds every part The Drowned (ids 1-10) use. A part asked for a variant that is not
 # built yet (another kind= or at=) returns UNBUILT, and the assembler records it as skipped.
 # No assets: primitives, sweeps, lathes, subdivision and booleans only.
+import functools
 import math
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Euler, Matrix, Vector
 
 import ghost_bodies as gb
@@ -21,12 +23,107 @@ TAU = 2 * math.pi
 FRONT = -math.pi / 2
 
 
+# ---------------------------------------------------------------------------- vertex colour (brief 22)
+# Quest renders the glb's COLOR_0, not the Blender node trees: without a 'Col' layer every creature
+# was white on the headset. Every part's meshes get one, filled per face corner with the face's
+# material tone (the bestiary palette, value-darkened as the shaders are), and the vertices on open
+# boundaries (wound rims, torn hems, stumps) take a contrasting tone.
+
+BLOOD = '#4a0a06'  # the crack/wound red the skin shader already uses
+COL = 'Col'
+
+
+def slot_kind(c, i):
+    """flesh, bone, void, glow (eyes; colour lives in the material factor) or other."""
+    name = c.mats[i].name.lower()
+    if i in c.skin_slots or '_raw_' in name or '_skin_' in name:
+        return 'flesh'
+    if 'eye' in name or 'pupil' in name:
+        return 'glow'
+    if '_void_' in name:
+        return 'void'
+    if '_bone_' in name or name.endswith('_bone'):
+        return 'bone'
+    return 'other'
+
+
+def slot_tones(c):
+    """Per material slot: (fill rgb, open-boundary rgb), linear."""
+    blood = gb.srgb_to_linear(tuple(int(BLOOD[k:k + 2], 16) / 255 for k in (1, 3, 5)))
+    bone = gb.srgb_to_linear(tuple(int(c.pal['bone'][k:k + 2], 16) / 255 for k in (1, 3, 5)))
+    fill, edge = [], []
+    for i, m in enumerate(c.mats):
+        kind = slot_kind(c, i)
+        if kind in ('glow', 'void'):  # unlit on Quest from the material factor: keep factor x 1
+            fill.append((1.0, 1.0, 1.0))
+            edge.append((1.0, 1.0, 1.0))
+            continue
+        fill.append(tuple(m.diffuse_color[:3]))
+        edge.append(blood if kind == 'flesh' else bone if kind == 'bone' else (0.0, 0.0, 0.0))
+    return np.array(fill, dtype=np.float32), np.array(edge, dtype=np.float32)
+
+
+def ensure_vertex_colour(me, c, tones=None):
+    """(Re)write the corner colour layer 'Col' of one mesh from its faces' material slots."""
+    fill, edge = tones if tones is not None else slot_tones(c)
+    nl, ne, npoly = len(me.loops), len(me.edges), len(me.polygons)
+    if nl == 0 or len(fill) == 0:
+        return
+    mat = np.zeros(npoly, dtype=np.int32)
+    me.polygons.foreach_get('material_index', mat)
+    total = np.zeros(npoly, dtype=np.int32)
+    me.polygons.foreach_get('loop_total', total)
+    mat = np.clip(np.repeat(mat, total), 0, len(fill) - 1)  # per loop, polygons store loops in order
+    lv, le = np.zeros(nl, dtype=np.int32), np.zeros(nl, dtype=np.int32)
+    me.loops.foreach_get('vertex_index', lv)
+    me.loops.foreach_get('edge_index', le)
+    ev = np.zeros(ne * 2, dtype=np.int32)
+    me.edges.foreach_get('vertices', ev)
+    open_edges = np.bincount(le, minlength=ne) == 1
+    rim = np.zeros(len(me.vertices), dtype=bool)
+    rim[ev.reshape(-1, 2)[open_edges].ravel()] = True
+    rgb = np.where(rim[lv][:, None], edge[mat], fill[mat])
+    out = np.ones((nl, 4), dtype=np.float32)
+    out[:, :3] = rgb
+    ca = me.color_attributes.get(COL)
+    if ca is not None and (ca.domain != 'CORNER' or ca.data_type != 'FLOAT_COLOR'):
+        me.color_attributes.remove(ca)
+        ca = None
+    if ca is None:
+        ca = me.color_attributes.new(COL, 'FLOAT_COLOR', 'CORNER')
+    ca.data.foreach_set('color', out.ravel())
+    me.color_attributes.active_color = ca
+
+
+def colour_new_meshes(c, before):
+    """Colour every mesh a part added or replaced (a cut returns a new mesh), and any still bare."""
+    tones = None
+    for _tag, me in c.meshes:
+        if me.as_pointer() in before and me.color_attributes.get(COL) is not None:
+            continue
+        tones = tones or slot_tones(c)
+        ensure_vertex_colour(me, c, tones)
+
+
+def coloured(fn):
+    """Wrap a part so the meshes it leaves behind carry their palette as vertex colour."""
+    @functools.wraps(fn)
+    def wrapper(c, *args, **kwargs):
+        before = {me.as_pointer() for _t, me in getattr(c, 'meshes', ())}
+        out = fn(c, *args, **kwargs)
+        if hasattr(c, 'meshes'):
+            colour_new_meshes(c, before)
+        return out
+    return wrapper
+
+
 def part(family, phases=('build',)):
     def deco(fn):
-        fn.family = family
-        fn.phases = phases
-        PARTS[fn.__name__] = fn
-        return fn
+        wrapped = coloured(fn)
+        wrapped.family = family
+        wrapped.phases = phases
+        PARTS[fn.__name__] = wrapped
+        return wrapped
     return deco
 
 

@@ -24,11 +24,14 @@ public class GhostFactory : MonoBehaviour
         public string[] SlotNames;
         public float CentreY;    // mesh metres, the hit and particle centre
         public bool Creature;    // a bestiary NNN.glb: keep its own painted colours
+        public bool VertexColours; // the glb's COLOR_0 carries the palette (brief 22)
     }
 
     [Header("Materials (create per README-ASSEMBLY)")]
     [Tooltip("M_Ghost: URP/Lit, Surface Type Transparent, Emission on. Colours are set by script.")]
     [SerializeField] Material ghostMaterial;
+    [Tooltip("M_GhostVC: GOLIATH/Ghost Vertex Colour. Lit slots of creature glbs that carry COLOR_0.")]
+    [SerializeField] Material vertexColourMaterial;
     [Tooltip("M_Unlit: URP/Unlit, Surface Type Transparent. Used for eyes, particles, trail, vignette.")]
     [SerializeField] Material unlitMaterial;
 
@@ -129,6 +132,7 @@ public class GhostFactory : MonoBehaviour
     Material litShared;
     Material glowShared;
     Material voidShared;
+    Material vertexShared;
     Transform horde;
     FlickRecognizer recognizer;
     GameManager game;
@@ -218,6 +222,8 @@ public class GhostFactory : MonoBehaviour
         litShared.EnableKeyword("_EMISSION");
         glowShared = new Material(unlitMaterial);
         voidShared = new Material(unlitMaterial);
+        if (vertexColourMaterial != null) vertexShared = new Material(vertexColourMaterial);
+        else Debug.LogError("GhostFactory: Vertex Colour Material (M_GhostVC) is not assigned; creatures fall back to M_Ghost and render in their material colour only.");
 
         int creatures = 0;
         for (int id = 1; id <= 100; id++) if (Find(id.ToString("000")) != null) creatures++;
@@ -259,6 +265,7 @@ public class GhostFactory : MonoBehaviour
                 SlotNames = new string[n],
                 CentreY = mesh.bounds.center.y,
                 Creature = char.IsDigit(asset.name[0]),
+                VertexColours = mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color),
             };
             for (int i = 0; i < n; i++)
             {
@@ -337,11 +344,13 @@ public class GhostFactory : MonoBehaviour
         int n = model.Roles.Length;
         Material[] slots = new Material[n];
         Color[] colours = new Color[n];
+        bool vc = model.Creature && model.VertexColours && vertexShared != null;
         for (int i = 0; i < n; i++)
         {
             Role role = model.Roles[i];
-            slots[i] = role == Role.Lit ? litShared : role == Role.Eye ? glowShared : voidShared;
-            Color c = model.Creature && model.Imported[i].a > 0f && role != Role.Void
+            slots[i] = role == Role.Lit ? (vc ? vertexShared : litShared) : role == Role.Eye ? glowShared : voidShared;
+            Color c = vc && role == Role.Lit ? Color.white // the palette is in the vertex colours
+                : model.Creature && model.Imported[i].a > 0f && role != Role.Void
                 ? model.Imported[i]
                 : PaletteColor(rec, role, model.SlotNames[i]);
             c.a = role == Role.Lit ? opacity : 1f;

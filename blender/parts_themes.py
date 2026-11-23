@@ -31,6 +31,7 @@ def extends(name, phases=None):
     orig = P.PARTS[name]
 
     def deco(fn):
+        @P.coloured
         def wrapped(c, **kw):
             return fn(c, orig, **kw)
         wrapped.__name__ = name

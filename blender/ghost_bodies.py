@@ -184,10 +184,21 @@ def boolean_cut(me, cutter_bm):
 
 
 def merge(name, parts, materials, sharp_deg=48):
-    """Copy every part into one mesh, keeping per-face material index and smooth flags."""
+    """Copy every part into one mesh, keeping per-face material index and smooth flags, and the
+    corner colour layer 'Col' when any part has one (brief 22: the Quest palette)."""
     bm = bmesh.new()
+    coloured = any(me.color_attributes.get('Col') is not None for me in parts)
+    layer = bm.loops.layers.float_color.new('Col') if coloured else None
     for me in parts:
         verts = [bm.verts.new(v.co) for v in me.vertices]
+        cols = None
+        ca = me.color_attributes.get('Col') if coloured else None
+        if ca is not None:
+            n = len(ca.data)
+            flat = [0.0] * (n * 4)
+            ca.data.foreach_get('color', flat)
+            cols = [tuple(flat[4 * i:4 * i + 4]) for i in range(n)]
+            point = ca.domain == 'POINT'
         for p in me.polygons:
             try:
                 f = bm.faces.new([verts[i] for i in p.vertices])
@@ -195,11 +206,19 @@ def merge(name, parts, materials, sharp_deg=48):
                 continue
             f.material_index = p.material_index
             f.smooth = p.use_smooth
+            if layer is not None:
+                for j, lp in enumerate(f.loops):
+                    if cols is None:
+                        lp[layer] = (1.0, 1.0, 1.0, 1.0)
+                    else:
+                        lp[layer] = cols[p.vertices[j]] if point else cols[p.loop_start + j]
         bpy.data.meshes.remove(me)
     bm.normal_update()
     me = bpy.data.meshes.new(name)
     bm.to_mesh(me)
     bm.free()
+    if coloured:
+        me.color_attributes.active_color = me.color_attributes.get('Col')
     for m in materials:
         me.materials.append(m)
     if hasattr(me, 'set_sharp_from_angle'):

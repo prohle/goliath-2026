@@ -43,6 +43,8 @@ public static class GoliathAssembly
     const string MaterialsDir = "Assets/Materials";
     const string GhostMaterialPath = "Assets/Materials/M_Ghost.mat";
     const string UnlitMaterialPath = "Assets/Materials/M_Unlit.mat";
+    const string VertexColourMaterialPath = "Assets/Materials/M_GhostVC.mat";
+    const string VertexColourShader = "GOLIATH/Ghost Vertex Colour";
     const string ScenesDir = "Assets/Scenes";
     const string ScenePath = "Assets/Scenes/Goliath.unity";
     const string AppId = "com.intentionalstudio.goliath"; // unity/deploy.ps1 $Package
@@ -453,8 +455,20 @@ public static class GoliathAssembly
         EnsureFolder(MaterialsDir);
         MakeTransparent(GhostMaterialPath, "Universal Render Pipeline/Lit", 2f, true);
         MakeTransparent(UnlitMaterialPath, "Universal Render Pipeline/Unlit", 0f, false);
+        var vcShader = Shader.Find(VertexColourShader);
+        if (vcShader == null) throw new Exception("Shader '" + VertexColourShader + "' not found: Assets/Shaders/GhostVertexColour.shader missing or failed to compile");
+        var vc = AssetDatabase.LoadAssetAtPath<Material>(VertexColourMaterialPath);
+        if (vc == null)
+        {
+            vc = new Material(vcShader);
+            AssetDatabase.CreateAsset(vc, VertexColourMaterialPath);
+        }
+        vc.shader = vcShader;
+        vc.renderQueue = (int)RenderQueue.Transparent;
+        EditorUtility.SetDirty(vc);
         AssetDatabase.SaveAssets();
-        Done("Materials: M_Ghost (URP/Lit, transparent alpha, front face, emission), M_Unlit (URP/Unlit, transparent alpha, both faces)");
+        Done("Materials: M_Ghost (URP/Lit, transparent alpha, front face, emission), M_Unlit (URP/Unlit, transparent alpha, both faces), " +
+             "M_GhostVC (GOLIATH/Ghost Vertex Colour: the creatures' COLOR_0 palette)");
     }
 
     // Step 5b ----------------------------------------------------------------------------------------
@@ -660,6 +674,8 @@ public static class GoliathAssembly
         game.AddComponent<GhostGrab>();
         SetSerialized(factory, "ghostMaterial", p => p.objectReferenceValue = ghost);
         SetSerialized(factory, "unlitMaterial", p => p.objectReferenceValue = unlit);
+        SetSerialized(factory, "vertexColourMaterial", p => p.objectReferenceValue =
+            AssetDatabase.LoadAssetAtPath<Material>(VertexColourMaterialPath));
         var glbs = ArtModels();
         SetSerialized(factory, "models", p =>
         {
