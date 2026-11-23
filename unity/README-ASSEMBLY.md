@@ -1,5 +1,26 @@
 # GOLIATH Quest 3: editor assembly
 
+## Fast path (three steps)
+
+1. **Only if `unity/ProjectSettings/` does not exist yet:** Unity Hub → **New project** →
+   **Universal 3D** (URP) → name `goliath-quest-tmp`, any location outside the repo → **Create
+   project**, then close that editor. Copy its `Assets/`, `Packages/` and `ProjectSettings/` into the
+   repo's `unity/`, merging `Assets/`, and **keep the repo's `Packages/manifest.json`** (it pins the
+   Meta SDK 209.0.0, OpenXR 1.19.0, XR Management 4.6.1 and glTFast). Hub → **Add** → **Add
+   project from disk** → `unity/` → open it.
+2. **Wait for the package resolve** (the progress bar at the bottom right). Compile errors about
+   `OVRHand`, `OVRManager` or `TMPro` before it finishes are expected. If Unity was already open
+   when the manifest changed, click the editor window so it refreshes.
+3. Menu **GOLIATH → Assemble Everything**. When the console prints the checklist and "Fix All
+   finished", run **GOLIATH → Verify**. Every line should say PASS. Then press **Play**.
+
+The script does steps 2-6 below and runs the Meta Project Setup Tool's Fix All. Its checklist names
+anything left for you, which is normally: confirm the Project Setup Tool shows nothing under Required,
+and (optional) drag `Assets/Art/crawler.glb` onto GhostFactory's Crawler Model. The long recipe
+below stays as the manual reference.
+
+## Manual recipe
+
 The scripts in `Assets/Scripts/` are written; this is the editor work they need. Follow it top to
 bottom. It assumes you know Unity but not Meta's SDK. Target: under 30 minutes after the installs.
 
