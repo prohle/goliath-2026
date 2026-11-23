@@ -48,6 +48,7 @@ public class GameManager : MonoBehaviour
     TextMeshPro messageText;
     Material vignetteMat;
     MeshRenderer vignetteRenderer;
+    readonly List<Ghost> killed = new List<Ghost>();
     State state = State.Ready;
     int score;
     int lives;
@@ -103,15 +104,21 @@ public class GameManager : MonoBehaviour
         waves.Begin();
     }
 
-    /// <summary>Called by FlickSweep with the ghosts the flick hit, on the classification frame.</summary>
+    /// <summary>
+    /// Called by FlickSweep with the ghosts the flick hit, on the classification frame. Each takes 1
+    /// damage (product.md: 1 flick = 1 damage); the ones it killed score and get the juice.
+    /// </summary>
     public void FlickKills(List<Ghost> hits)
     {
         if (state != State.Playing || hits.Count == 0) return;
-        for (int i = 0; i < hits.Count; i++) hits[i].Kill();
-        waves.Killed(hits.Count);
-        score += hits.Count * juice.PointsPerKill;
+        killed.Clear();
+        for (int i = 0; i < hits.Count; i++)
+            if (hits[i].Hit()) killed.Add(hits[i]);
+        if (killed.Count == 0) return;
+        waves.Killed(killed.Count);
+        score += killed.Count * juice.PointsPerKill;
         popAt = Time.unscaledTime * 1000f;
-        juice.Kill(hits);
+        juice.Kill(killed);
     }
 
     /// <summary>Called by GhostFactory when a ghost reaches the player.</summary>

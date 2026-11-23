@@ -24,11 +24,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import ghost_bodies as gb  # noqa: E402
 import parts as P  # noqa: E402
+import parts_themes  # noqa: E402,F401  (registers the parts for ids 11-100 and the variants)
 
 REPO = gb.REPO
 FRONT = gb.FRONT
 TAU = gb.TAU
-BUILT_THEMES = ('The Drowned',)
+BUILT_THEMES = ('The Drowned', 'The Hanged', 'The Plague-Dead', 'The Dismembered', 'The Buried Alive',
+                'The Burned', 'The Starved', 'The Anatomised', 'The Frozen', 'The Grand Dead')
 
 # ---------------------------------------------------------------------------- the map
 
@@ -117,6 +119,105 @@ DRESS = {
     8: dict(skin='body', cloth='#4e463e', arms='scrub'),                    # lye-grey skin
     9: dict(skin='body', cloth='#5f5226', top='coat_open', arms='wide'),    # peat-brown skin, oilskin
     10: dict(cloth='body', skin='#b8b0a8', arms='folded', hover=0.035, feet=0),     # sodden black habit
+    # The Hanged
+    11: dict(skin='body', cloth='#3a3226', arms='hang'),
+    12: dict(cloth='body', skin='#c8b4ac', arms='folded'),
+    13: dict(skin='body', cloth='#4a4036', arms='out'),
+    14: dict(skin='#9a7a68', cloth='body', top='none', arms='wide'),
+    15: dict(skin='body', cloth='#2a2018', top='none', arms='hang'),
+    16: dict(skin='body', cloth='#4a5236', arms='lurch'),
+    17: dict(skin='body', cloth='accent', arms='hang'),
+    18: dict(skin='body', cloth='#2a2420', arms='wide'),
+    19: dict(skin='#a09a90', cloth='#8a2a22', top='coat', arms='hang'),
+    20: dict(skin='body', cloth='#5a4a3a', female=1, top='bodice', bottom='skirt'),
+    # The Plague-Dead
+    21: dict(cloth='body', skin='#7a8a6a', arms='hang'),
+    22: dict(skin='body', cloth='#6a5a4a', arms='out'),
+    23: dict(skin='#9a8a70', cloth='#5a4a38', arms='lurch', hunch=0.35),
+    24: dict(skin='body', cloth='#d8d0b8', arms='hang'),
+    25: dict(base='figure_lean', skin='body', cloth='#5a4a6a', top='coat', arms='folded'),
+    26: dict(skin='body', cloth='accent', arms='lurch', hunch=0.25),
+    27: dict(skin='body', cloth='#8a8270', arms='hang'),
+    28: dict(base='figure_lean', skin='body', cloth='#5a4a3a', top='none', bottom='none', arms='hang'),
+    29: dict(skin='body', cloth='#2a2a30', arms='hang'),
+    30: dict(skin='body', arms='wide'),
+    # The Dismembered
+    31: dict(skin='body', cloth='#5a4a3a'),
+    32: dict(base='figure_gown', skin='body', cloth='accent', arms='wide'),
+    33: dict(skin='#a89888', cloth='#5a2a2a', arms='hang'),
+    34: dict(base='figure_stout', skin='body', cloth='#4a3a2a', top='none', arms='lurch'),
+    35: dict(skin='body'),
+    36: dict(skin='body', cloth='#4a4038'),
+    37: dict(base='figure_lean', skin='body', cloth='accent', female=1, top='shirt', bottom='none'),
+    38: dict(skin='body', cloth='#2a2622', hunch=0.2, arms='lurch'),
+    39: dict(skin='body', cloth='#4a3e32', top='none', arms='wide'),
+    40: dict(skin='body', cloth='#4a3a3a', arms='hang'),
+    # The Buried Alive
+    41: dict(skin='body', cloth='#c8c0a8', top='none', bottom='none', arms='reach'),
+    42: dict(skin='#9a9a90', cloth='#3a3028', arms='hang'),
+    43: dict(skin='body', cloth='#4a3a2a', arms='wide'),
+    44: dict(base='figure_gown', skin='body', cloth='#e8e4d8', top='none'),
+    45: dict(skin='body', cloth='#4a3e30', arms='lurch'),
+    46: dict(skin='body', cloth='#2a2418', female=1, top='none', bottom='rag', arms='hang'),
+    47: dict(cloth='body', skin='#b8a088', arms='wide'),
+    48: dict(skin='body'),
+    49: dict(skin='body', cloth='#b08a90', arms='folded'),
+    50: dict(skin='body', arms='wide'),
+    # The Burned
+    51: dict(skin='body', cloth='#1a1410', bottom='rag'),
+    52: dict(base='figure_gown', skin='body', cloth='#3a2a20', top='none', hunch=0.25, arms='behind'),
+    53: dict(skin='body', cloth='#3a2a4a', arms='wide'),
+    54: dict(skin='body', cloth='#1e1a18', arms='lurch', hunch=0.2),
+    55: dict(base='figure_stout', skin='body', cloth='#e0d8c8', belly=0.05, arms='wide'),
+    56: dict(skin='body', cloth='#3a3632', top='none', arms='wide'),
+    57: dict(skin='body', cloth='#c8c0b0', arms='folded'),
+    58: dict(skin='body', cloth='#5a4030', arms='wide'),
+    59: dict(skin='body', cloth='#3a3a40', top='coat', arms='hang'),
+    60: dict(skin='body', cloth='accent', female=1, top='none', arms='wide'),
+    # The Starved
+    61: dict(skin='body', cloth='#4a4a38'),
+    62: dict(skin='body', cloth='#5a5a52'),
+    63: dict(skin='body', cloth='#5a4a3a', arms='hang'),
+    64: dict(base='figure_gown', skin='body', cloth='#4a3a2a', top='none', hunch=0.3, arms='lurch'),
+    65: dict(skin='body', cloth='#e0d8c8', belly=0.03, arms='wide'),
+    66: dict(skin='#d8d0b0', cloth='#8a6a40', arms='folded'),
+    67: dict(skin='body', cloth='#1a1a1a', arms_l='fiddle', arms_r='bow'),
+    68: dict(skin='body', cloth='#2a4a6a', arms='hang'),
+    69: dict(skin='body', cloth='#1a1a20', bottom='trousers', top='coat'),
+    70: dict(base='figure_child', skin='body', cloth='#7a5a4a', bottom='trousers'),
+    # The Anatomised
+    71: dict(skin='body', cloth='#3a3a38', arms='wide'),
+    72: dict(cloth='body', skin='#c8b8a8', top='coat', arms='folded'),
+    73: dict(skin='body', cloth='#3a2a2a', arms='hang'),
+    74: dict(skin='body', cloth='#3a3a3a', top='coat'),
+    75: dict(cloth='body', skin='#a89880', arms='lurch', hunch=0.2),
+    76: dict(skin='body', cloth='#d8d0c8', female=1, arms='wide'),
+    77: dict(base='figure_gown', skin='body', cloth='#e8e0d0', top='none', arms='hang'),
+    78: dict(skin='body', cloth='accent', top='shirt'),
+    79: dict(base='figure_lean', skin='body', cloth='#4a4038', top='shirt', arms='wide'),
+    80: dict(skin='body', cloth='#3a3a38', female=1, arms='wide'),
+    # The Frozen
+    81: dict(skin='body', cloth='#a02818', top='coat', arms='hang'),
+    82: dict(skin='body', cloth='#4a5a70', arms='wide'),
+    83: dict(skin='body', cloth='#5a4030', top='coat', arms='hang'),
+    84: dict(skin='body', cloth='#8a7a5a', arms='behind', hunch=0.2),
+    85: dict(skin='body', cloth='#3a4a7a', arms='folded'),
+    86: dict(skin='body', cloth='#4a4a58', bottom='trousers', arms='wide'),
+    87: dict(skin='body', cloth='#4a3a2a', arms='wide'),
+    88: dict(skin='body', cloth='accent', arms='hang'),
+    89: dict(skin='body', cloth='#5a5248', arms='folded'),
+    90: dict(skin='body', cloth='#3a2a1e', arms='hang'),
+    # The Grand Dead
+    91: dict(skin='body'),
+    92: dict(skin='body', arms='wide'),
+    93: dict(skin='body', cloth='#5a6068', arms='raised'),
+    94: dict(skin='body', arms='wide'),
+    95: dict(skin='body', cloth='#4a2a14', arms='wide'),
+    96: dict(skin='body', arms='spinning'),
+    97: dict(base='robed', skin='body', cloth='#8a8070', hover=0.06, feet=0, arms='out', hood='none'),
+    98: dict(cloth='body', skin='#b8b090'),
+    99: dict(skin='body'),
+    100: dict(skin='body', cloth='#3a3026', top='none', arms='hang'),
 }
 
 # wrist and elbow offsets from the shoulder (x outward, y forward is -, z) per named pose
@@ -128,6 +229,19 @@ ARM_POSES = {
     'scrub': ((0.03, -0.09, -0.15), (-0.02, -0.22, -0.2)),
     'folded': ((0.03, -0.03, -0.18), (-0.07, -0.12, -0.22)),
     'bound': ((0.02, 0.02, -0.19), (0.03, -0.02, -0.355)),
+    'out': ((0.17, -0.04, -0.03), (0.33, -0.09, -0.01)),
+    'reach': ((0.05, -0.16, -0.08), (0.04, -0.33, -0.07)),
+    'forward': ((0.02, -0.18, -0.02), (0.02, -0.36, -0.02)),
+    'raised': ((0.1, -0.05, 0.14), (0.14, -0.1, 0.32)),
+    'boxer': ((0.06, -0.07, -0.16), (0.0, -0.2, -0.04)),
+    'crossed': ((0.07, -0.06, -0.16), (-0.13, -0.12, -0.11)),
+    'offer': ((0.04, -0.1, -0.15), (0.0, -0.27, -0.16)),
+    'hand_to_mouth': ((0.05, -0.14, -0.11), (-0.09, -0.11, 0.1)),
+    'blessing': ((0.12, -0.04, -0.07), (0.13, -0.1, 0.14)),
+    'spinning': ((0.05, -0.09, -0.15), (-0.03, -0.23, -0.11)),
+    'carry': ((0.06, 0.02, -0.18), (0.08, -0.12, -0.24)),
+    'fiddle': ((0.12, -0.12, -0.08), (0.02, -0.2, 0.08)),
+    'bow': ((0.1, -0.02, -0.15), (0.03, -0.22, -0.06)),
 }
 
 TORSO = [  # (z, rx, ry, shoulder weight) at height 1.0 and girth 1.0
@@ -166,9 +280,14 @@ CONDITIONS = {
                    sss=0.15, decay='#2a3a4a', decay_amt=0.5, bruise='#1e2040', crack=0.3),
     'decay': dict(lump=(0.0035, 10.0), pore=(0.0010, 80.0), out=0.0015, rough=0.5, coat=0.1,
                   sss=0.15, decay='#33361e', decay_amt=0.5, bruise='#3b1c28', crack=0.0),
+    'livid': dict(lump=(0.0035, 11.0), pore=(0.0010, 85.0), out=0.0012, rough=0.48, coat=0.12,
+                  sss=0.12, decay='#3a2a3e', decay_amt=0.55, bruise='#2a1430', crack=0.0),
+    'earth': dict(lump=(0.005, 9.0), pore=(0.0012, 70.0), out=0.0015, rough=0.75, coat=0.05,
+                  sss=0.05, decay='#2a2014', decay_amt=0.6, bruise='#2e2a1a', crack=0.25),
 }
 THEME_CONDITION = {'The Drowned': 'bloated', 'The Burned': 'charred', 'The Starved': 'tight',
-                   'The Frozen': 'frozen'}
+                   'The Frozen': 'frozen', 'The Hanged': 'livid', 'The Plague-Dead': 'livid',
+                   'The Buried Alive': 'earth'}
 
 
 def _mix_rgb(nt, fac, a, b):
@@ -323,7 +442,10 @@ def boolean(me, cut_me, solver):
     mod = ob.modifiers.new('cut', 'BOOLEAN')
     mod.operation = 'DIFFERENCE'
     mod.object = cut
-    mod.solver = solver
+    try:
+        mod.solver = solver
+    except TypeError:  # Blender 5.x renamed FAST to FLOAT
+        mod.solver = 'FLOAT'
     out = gb._evaluated(ob)
     bpy.data.objects.remove(ob)
     bpy.data.objects.remove(cut)
@@ -343,6 +465,9 @@ class Creature:
         self.steps = steps  # [(token, part name, kwargs)]
         self.rng = random.Random(self.id * 7919)
         base, over = ARCHETYPES[rec['archetype']]
+        dress = DRESS.get(self.id, {})
+        if 'base' in dress:  # the record's text overrides the archetype's base family
+            base, over = dress['base'], {}
         self.base = base
         self.p = dict(height=1.0, girth=1.0, shoulder=1.0, head=1.0, limb=1.0, belly=0.0, hip=1.0,
                       female=0, hunch=0.0, top='shirt', bottom='trousers', hood='none', head_kind='flesh',
@@ -415,18 +540,26 @@ class Creature:
         elif key == 'eye':  # the eyeball itself: dark, wet, sunk; the light is in the pin
             m = shader(name, (0.03, 0.03, 0.028), rough=0.15, coat=1.0)
         elif key == 'eye_pin':  # the brightest thing in the frame
-            if self.p['eye'] == 'milky':
+            if 'eye_rgb' in kw:
+                rgb = kw['eye_rgb']
+            elif self.p.get('eye_rgb'):
+                rgb = self.p['eye_rgb']
+            elif self.p['eye'] == 'milky':
                 rgb = (0.75, 0.88, 1.0)
             else:
                 b = hexrgb(self.pal['bone'])
                 rgb = tuple(x / max(b) for x in b)
-            m = shader(name, rgb, rough=0.2, emit=rgb, strength=60.0)
+            m = shader(name, rgb, rough=0.2, emit=rgb, strength=90.0)
         elif key == 'pupil':
             m = shader(name, (0.02, 0.012, 0.01), rough=0.1, coat=1.0)
         elif key == 'void':
             m = shader(name, (0.006, 0.003, 0.003), rough=1.0)
         elif key == 'raw':
             m = shader(name, hexrgb(kw.get('hex', '#7a1418')), **STYLES['raw'])
+        elif style == 'flesh':  # skin of another tone (bruise, flush, a stranger's limb): same gross skin
+            m = skin_shader(name, scale_rgb(hexrgb(self.colour(key)), DARK['skin']), kw.get('cond', self.cond),
+                            self.id + len(self.mats), wrinkle='wrinkle' in self.p['skin_style'])
+            self.skin_slots.add(len(self.mats))
         elif key == 'fat':
             m = shader(name, hexrgb('#f2e7b5'), rough=0.25, coat=0.8, mottle=0.7, bump=0.3, scale=60.0, dark=0.8)
         else:
@@ -636,7 +769,7 @@ class Figure:
     def neck_head(self):
         c, p = self.c, self.c.p
         g, hs = self.g, p['head']
-        nz0, nz1 = self.z(0.81), self.z(0.875)
+        nz0, nz1 = self.z(0.81), self.z(0.875) + p.get('neck_len', 0.0)
         ff = p['face_forward']
         rn = 0.036 * g * (1.0 + 0.3 * (g > 1.3))
         neck_pts = [Vector((0, self.lean(nz0) + 0.004, nz0)), Vector((0, self.lean(nz1) - 0.004 - ff * 0.5, nz1))]
@@ -708,15 +841,15 @@ class Figure:
             c.add(sock, c.mat('void'), 'head')
             if not empty:  # the eyeball sits back in the dark; only a pin of light shows
                 c.add(P.blob(e + Vector((0, 0.002, -0.001)), (0.0088 * p['head'],) * 3), c.mat('eye'), 'eyes')
-                c.add(P.blob(e + Vector((sg * 0.001, -0.0066 * p['head'], -0.001)), (0.0026 * p['head'],) * 3, u=8, v=6),
+                c.add(P.blob(e + Vector((sg * 0.001, -0.0052 * p['head'], -0.001)), (0.0065 * p['head'],) * 3, u=10, v=8),
                       c.mat('eye_pin'), 'eyes')
                 lid = P.blob(e + Vector((0, -0.003, 0.0064)), (0.0135 * p['head'], 0.0095, 0.0052))
                 c.add(lid, skin, 'head')
             c.add(P.blob(c.anchors[f'{s}_ear'][0], (0.006, 0.013, 0.02), rot=(0, 0, sg * 0.3)), skin, 'head')
-        if p['head_cover'] != 'helmet_flat':
+        if p['head_cover'] != 'helmet_flat' and not p.get('no_nose'):
             nose, _ = c.anchors['nose']
             c.add(P.blob(nose + Vector((0, 0.008, 0.0)), (0.009 * p['head'], 0.013, 0.017 * p['head']), rot=(0.25, 0, 0)), skin, 'head', subd=1)
-        if not p['no_lower_face']:
+        if not p['no_lower_face'] and not p.get('no_lips'):
             m, _ = c.anchors['mouth']
             c.add(P.blob(m, (0.02 * p['head'], 0.006, 0.0045)), c.mat('void'), 'mouth')
             for dz, rr in ((0.006, 0.0042), (-0.0065, 0.005)):
@@ -753,7 +886,7 @@ class Figure:
             c.add(P.blob(hc + Vector((s * 0.025 * c.p['head'], -b * 0.72, h * 0.1)), (0.012, 0.01, 0.012)), c.mat('void'), 'head')
             side = 'l' if s > 0 else 'r'
             if side not in c.p['no_eye'] and 'both' not in c.p['no_eye']:
-                c.add(P.blob(hc + Vector((s * 0.025 * c.p['head'], -b * 0.8, h * 0.08)), (0.0024,) * 3, u=8, v=6),
+                c.add(P.blob(hc + Vector((s * 0.025 * c.p['head'], -b * 0.8, h * 0.08)), (0.006,) * 3, u=10, v=8),
                       c.mat('eye_pin'), 'eyes')
         for i in range(7):  # upper teeth
             phi = -0.6 + 1.2 * i / 6
@@ -766,13 +899,15 @@ class Figure:
     # -- limbs
     def arms(self):
         c, p = self.c, self.c.p
-        el_o, wr_o = ARM_POSES[p['arms']]
+        poses = {s: ARM_POSES[p.get(f'arms_{s}', p['arms'])] for s in 'lr'}
         sz = self.z(0.765)
         for s, sg in (('l', 1), ('r', -1)):
+            el_o, wr_o = poses[s]
+            k = p.get(f'armlen_{s}', 1.0)  # stretch() lengthens an arm
             rx, _, yo = self.prof(sz)
             sh = Vector((sg * rx * 0.86, yo + 0.004, sz))
-            el = sh + Vector((sg * el_o[0] * self.s, el_o[1], el_o[2] * self.H))
-            wr = sh + Vector((sg * wr_o[0] * self.s, wr_o[1], wr_o[2] * self.H))
+            el = sh + Vector((sg * el_o[0] * self.s, el_o[1], el_o[2] * self.H)) * k
+            wr = sh + Vector((sg * wr_o[0] * self.s, wr_o[1], wr_o[2] * self.H)) * k
             r0, r1, r2 = 0.033 * self.lg, 0.027 * self.lg, 0.019 * self.lg
             if self.g > 1.4:  # the bloated forearm swells past the elbow
                 r1, r2 = r1 * 1.2, r2 * 1.35
@@ -819,13 +954,18 @@ class Figure:
                 pts.append(pts[-1] + d * length / 4)
             radii = [0.0058 * k, 0.0054 * k, 0.005 * k, 0.0045 * k, 0.0038 * k]
             n_flesh = max(1, round(4 * p['finger_flesh']))
+            if i in p.get('finger_cut', {}).get(s, ()):  # a finger gone at the knuckle: a raw stub
+                c.fingers.setdefault(s + '_cut', []).append((pts, radii))
+                c.add(gb.sweep(pts[:2], radii[:2], sides=6), skin, f'{s}_hand', subd=0)
+                c.add(P.blob(pts[1], (radii[1] * 1.05,) * 3, u=8, v=6), c.mat('raw', hex='#7a1418'), 'wound')
+                continue
             c.fingers[s].append((pts, radii, n_flesh))
             c.add(gb.sweep(pts[:n_flesh + 1], radii[:n_flesh + 1], sides=6, cap_end=n_flesh >= 4), skin, f'{s}_hand', subd=0)
             tips.append(pts[n_flesh])
         th = [pc + side * -sg * 0.0 + side * -1 * 0.019 * k, pc + side * -0.03 * k + f * 0.02 * k - palm_n * 0.006,
               pc + side * -0.036 * k + f * 0.04 * k - palm_n * 0.01]
         c.add(gb.sweep(th, [0.0065 * k, 0.0058 * k, 0.0045 * k], sides=6), skin, f'{s}_hand', subd=0)
-        c.anchors[f'{s}_fingertips'] = (sum(tips, Vector()) / len(tips), f)
+        c.anchors[f'{s}_fingertips'] = (sum(tips, Vector()) / len(tips) if tips else pc + f * 0.04 * k, f)
 
     def legs(self):
         c, p = self.c, self.c.p
@@ -850,11 +990,21 @@ class Figure:
             c.anchors[f'{s}_ankle'] = (ank, Vector((0, -1, 0)))
             if 'hips' in p['amputate'] or p['crawl']:
                 continue
+            radii = [r * p.get('leg_girth', 1.0) for r in radii]
+            c.limbs[f'{s}_leg'] = (pts, radii)
+            if 'knees' in p['amputate'] or f'{s}_knee' in p['amputate']:  # stops at the knee
+                c.add(gb.sweep(pts[:5], radii[:5], sides=12), c.mat('skin'), f'{s}_leg', subd=1)
+                c.limbs[f'{s}_leg'] = (pts[:5], radii[:5])
+                continue
             c.add(gb.sweep(pts, radii, sides=12), c.mat('skin'), f'{s}_leg', subd=1)
             fz = max(ank.z - 0.03, 0.022)
-            foot = P.blob(Vector((ank.x, ank.y - 0.03 * self.lg, fz)), (0.026 * self.lg, 0.056 * self.lg, 0.024 * self.lg), u=16, v=10)
-            for v in foot.verts:  # a flat sole, a lower toe
-                v.co.z = max(v.co.z, 0.003 + p['hover']) - 0.008 * max(0.0, -(v.co.y - ank.y) / 0.08)
+            fk = self.lg * p.get('foot_k', 1.0)
+            foot = P.blob(Vector((ank.x, ank.y - 0.03 * fk, fz)), (0.026 * fk, 0.056 * fk, 0.024 * fk), u=16, v=10)
+            for v in foot.verts:  # a flat sole, a lower toe; pointed feet hang toe-down
+                if p.get('pointed'):
+                    v.co.z -= 0.035 * max(0.0, -(v.co.y - ank.y) / 0.08)
+                else:
+                    v.co.z = max(v.co.z, 0.003 + p['hover']) - 0.008 * max(0.0, -(v.co.y - ank.y) / 0.08)
             booted = p['bottom'] == 'trousers' and p.get('boots', 1)
             if p.get('feet', 1):
                 c.add(foot, c.mat('#1d1916', 'matte') if booted else c.mat('skin'), f'{s}_foot', subd=1)
@@ -1005,42 +1155,149 @@ class Figure:
 # ---------------------------------------------------------------------------- the special bases
 
 def build_special(c):
-    """Stub bases for the non-figure families (maggot, lump, mound, tree): one honest silhouette
-    each, palette applied, anchors pointed at the obvious places."""
+    """The non-figure families. maggot: a fat segmented grub standing on its tail, the head end
+    bowed forward; lump: a raw core for whatever is fused to it; mound: a heaped grave with a face
+    and two earth arms; tree: a dead oak trunk with a face in the bark and bare branches. Each
+    registers an outer surface (c.layers) and the anchors the parts ask for."""
     kind = c.p['special']
     body = c.mat('skin')
+    rng = c.rng
     if kind == 'maggot':
-        rings = [(0.0, 0.16), (0.08, 0.26), (0.2, 0.3), (0.34, 0.29), (0.48, 0.25), (0.6, 0.2), (0.7, 0.15), (0.78, 0.09), (0.82, 0.02)]
-        c.add(gb.lathe(rings, 24, lambda i, z, r, th: ((r * (1 + 0.06 * math.sin(z * 60))) * math.cos(th), (r * (1 + 0.06 * math.sin(z * 60))) * math.sin(th) * 0.9, z),
-                       top=(0, 0, 0.83), bottom=(0, 0, 0.0)), body, 'torso', subd=1)
-        top = 0.8
+        rings = [(0.0, 0.13), (0.07, 0.22), (0.18, 0.27), (0.32, 0.27), (0.46, 0.24), (0.58, 0.2),
+                 (0.68, 0.16), (0.76, 0.12), (0.82, 0.07), (0.85, 0.02)]
+        g = c.p['girth']
+        seg = c.p.get('segments', 0)
+
+        def r_at(z):
+            return gb.interp([(z_, r_ * g) for z_, r_ in rings], z) * (1 + 0.07 * abs(math.sin(z * math.pi * max(seg, 6) / 0.85)))
+
+        def bow(z):  # the head end bows forward
+            return -0.12 * gb.clamp((z - 0.45) / 0.4) ** 2
+
+        def xy(z, th):
+            r = r_at(z)
+            return r * math.cos(th), bow(z) + r * math.sin(th) * 0.9
+        c.add(gb.lathe([(k * 0.85 / 34, 0.1) for k in range(35)], 28,
+                       lambda i, z, r, th: (*xy(z, th), z), top=(0, bow(0.85), 0.855), bottom=(0, 0, 0.0)),
+              body, 'torso', subd=1)
+        c.layers.append((0.0, 0.85, xy))
+        hc, hr = Vector((0, bow(0.74) - 0.02, 0.74)), (0.12 * g, 0.12 * g, 0.1)
+        top = 0.85
     elif kind == 'lump':
-        for k in range(14):
-            a, e = c.rng.uniform(0, TAU), c.rng.uniform(-0.3, 1.0)
-            ctr = Vector((0.16 * math.cos(a) * math.cos(e), 0.16 * math.sin(a) * math.cos(e), 0.25 + 0.16 * math.sin(e)))
-            c.add(P.blob(ctr, (0.09, 0.08, 0.07), rot=(a, e, 0)), body, 'torso', subd=1)
-        top = 0.45
+        core = Vector((0, 0, 0.3))
+        c.add(P.lump(rng, core, (0.12, 0.11, 0.1), amp=0.3, u=20, v=14), c.mat('raw', hex='#7a1418'), 'torso', subd=1)
+        c.layers.append((0.2, 0.4, lambda z, th: (0.12 * math.cos(th), 0.11 * math.sin(th))))
+        hc, hr = core + Vector((0, -0.05, 0.08)), (0.06, 0.06, 0.05)
+        c.sites['core'] = (core, Vector((0, -1, 0)))
+        top = 0.42
     elif kind == 'mound':
-        rings = [(0.0, 0.7), (0.15, 0.62), (0.35, 0.48), (0.55, 0.3), (0.7, 0.12), (0.76, 0.02)]
-        c.add(gb.lathe(rings, 28, lambda i, z, r, th: (r * math.cos(th) * 1.2, r * math.sin(th), z), top=(0, 0, 0.77)),
-              c.mat('#3a2a1e', 'matte'), 'torso', subd=1)
-        top = 0.76
+        H, S = c.p.get('mound_h', 1.0) * 0.8, c.p.get('mound_spread', 1.0) * 0.55
+
+        def r_m(z):
+            u = gb.clamp(z / H)
+            return S * (1 - u ** 1.7) ** 0.8 + 0.02
+
+        def xy(z, th):
+            k = 1 + 0.08 * math.sin(5 * th + 3 * z) + 0.05 * math.sin(11 * th - 7 * z)
+            return r_m(z) * k * math.cos(th) * 1.15, r_m(z) * k * math.sin(th)
+        bm = gb.lathe([(H * k / 30, 0.1) for k in range(31)], 40, lambda i, z, r, th: (*xy(z, th), z), top=(0, 0, H + 0.01))
+        c.add(bm, body, 'torso', subd=1)
+        c.layers.append((0.0, H, xy))
+        for k in range(26):  # stones and clods worked into the heap
+            th, z = rng.uniform(0, TAU), rng.uniform(0.03, H * 0.85)
+            x, y = xy(z, th)
+            r = rng.uniform(0.02, 0.05)
+            c.add(P.lump(rng, Vector((x, y, z)) * 0.99, (r, r * 0.8, r * 0.7), amp=0.35), c.mat('#4a4844', 'matte'), 'stones')
+        hz = H * 0.62
+        hc, hr = Vector((0, xy(hz, FRONT)[1] * 0.55, hz)), (0.16, 0.16, 0.12)
+        for s, sg in (('l', 1), ('r', -1)):  # two earth arms out of the flanks, reaching forward
+            sh = Vector((*xy(H * 0.45, FRONT + sg * 1.25), H * 0.45))
+            el = sh + Vector((sg * 0.18, -0.1, -0.12))
+            wr = el + Vector((sg * 0.04, -0.22, -0.08))
+            pts = [sh.lerp(el, t / 4) for t in range(5)] + [el.lerp(wr, t / 4) for t in range(1, 5)]
+            rad = [0.07, 0.065, 0.06, 0.055, 0.05, 0.047, 0.044, 0.04, 0.036]
+            c.add(gb.sweep(pts, rad, sides=12), body, f'{s}_arm', subd=1)
+            c.limbs[f'{s}_arm'] = (pts, rad)
+            c.limbs[f'{s}_fore'] = (pts[4:], rad[4:])
+            c.anchors[f'{s}_hand'] = (wr, Vector((0, -1, 0)))
+            c.anchors[f'{s}_wrist'] = (wr, (wr - el).normalized())
+            c.anchors[f'{s}_shoulder'] = (sh + Vector((0, 0, 0.06)), Vector((0, 0, 1)))
+            c.anchors[f'{s}_fingertips'] = (wr + (wr - el).normalized() * 0.05, (wr - el).normalized())
+            c.anchors[f'{s}_arm'] = (pts[3], Vector((sg, 0, 0)))
+        c.anchors['back'] = (Vector((0, xy(H * 0.5, -FRONT)[1], H * 0.5)), Vector((0, 1, 0)))
+        top = H
     else:  # tree
-        rings = [(0.0, 0.3), (0.2, 0.2), (0.6, 0.17), (1.1, 0.15), (1.5, 0.12), (1.7, 0.08)]
-        c.add(gb.lathe(rings, 18, lambda i, z, r, th: (r * math.cos(th), r * math.sin(th), z), top=(0, 0, 1.72)),
-              c.mat('#3a3028', 'matte'), 'torso', subd=1)
-        for k in range(6):
-            a = TAU * k / 6
-            pts = [Vector((0, 0, 1.1 + 0.08 * k)), Vector((0.35 * math.cos(a), 0.35 * math.sin(a), 1.45 + 0.05 * k)),
-                   Vector((0.55 * math.cos(a), 0.55 * math.sin(a), 1.4 + 0.05 * k))]
-            c.add(gb.sweep(pts, [0.05, 0.03, 0.01], sides=6), c.mat('#3a3028', 'matte'), 'branch')
-        top = 1.7
+        Ht, G = c.p.get('trunk_h', 1.0) * 1.0, c.p.get('trunk_g', 0.5) * 0.36
+
+        def r_t(z):
+            u = gb.clamp(z / Ht)
+            return G * (1.25 - 0.55 * u + 0.5 * math.exp(-z / 0.08))
+
+        def xy(z, th):
+            tw = th + 1.3 * z  # the grain twists up the trunk
+            k = 1 + 0.07 * math.sin(9 * tw) + 0.035 * math.sin(23 * tw + 2 * z)
+            return r_t(z) * k * math.cos(th), r_t(z) * k * math.sin(th)
+        c.add(gb.lathe([(Ht * k / 40, 0.1) for k in range(41)], 32, lambda i, z, r, th: (*xy(z, th), z),
+                       top=(0, 0, Ht + 0.01)), body, 'torso', subd=1)
+        c.layers.append((0.0, Ht, xy))
+        branches = []
+        bark = body
+        for k in range(8):
+            a = TAU * k / 8 + rng.uniform(-0.25, 0.25)
+            z0 = Ht * rng.uniform(0.7, 0.96)
+            out = Vector((math.cos(a), math.sin(a), 0))
+            p0 = Vector((*xy(z0, a), z0)) * 0.9
+            p0.z = z0
+            L = rng.uniform(0.32, 0.5)
+            pts = [p0, p0 + out * L * 0.35 + Z_UP * L * 0.35, p0 + out * L * 0.7 + Z_UP * L * 0.45,
+                   p0 + out * L + Z_UP * L * 0.42 + Vector((0, 0, rng.uniform(-0.05, 0.05)))]
+            c.add(gb.sweep(pts, [0.05, 0.035, 0.022, 0.008], sides=8), bark, 'branch', subd=1)
+            branches.append((pts[2], out))
+            tw = pts[2] + out * 0.06
+            c.add(gb.sweep([pts[2], tw + Z_UP * 0.08, tw + out * 0.07 + Z_UP * 0.12], [0.014, 0.008, 0.003], sides=6), bark, 'branch')
+        c.sites['branches'] = branches
+        hz = Ht * 0.62
+        hc, hr = Vector((0, xy(hz, FRONT)[1] * 0.7, hz)), (G * 0.9, G * 0.9, 0.12)
+        c.anchors['base'] = (Vector((0, 0, 0.02)), Vector((0, -1, 0)))
+        top = Ht
+    c.sites['head'] = (hc, hr)
+    a, b, h = hr
+    face = Vector((*c.outer(hc.z, 0.0)[0].xy, hc.z)) if c.layers else hc + Vector((0, -b, 0))
+    fy = face.y
     for s, sg in (('l', 1), ('r', -1)):
-        e = Vector((sg * 0.04, -0.2 if kind != 'tree' else -0.15, top * 0.78))
-        c.add(P.blob(e, (0.016, 0.01, 0.014)), c.mat('void'), 'eyes')
-        c.add(P.blob(e + Vector((0, -0.008, 0)), (0.0035,) * 3, u=8, v=6), c.mat('eye_pin'), 'eyes')
-    for name in ('head', 'face', 'chest', 'belly', 'back', 'body', 'crown', 'base'):
-        c.anchors[name] = (Vector((0, -0.2, top * 0.6)), Vector((0, -1, 0)))
+        e = Vector((sg * a * 0.42, fy + 0.004, hc.z + h * 0.18))
+        c.anchors[f'{s}_eye'] = (e, Vector((sg * 0.2, -1, 0)).normalized())
+        c.anchors[f'{s}_cheek'] = (e + Vector((sg * 0.02, 0.0, -h * 0.4)), Vector((sg * 0.5, -1, 0)).normalized())
+        c.anchors[f'{s}_ear'] = (Vector((sg * a * 0.95, hc.y, hc.z)), Vector((sg, 0, 0)))
+        if s not in c.p['no_eye'] and 'both' not in c.p['no_eye'] and kind != 'lump':
+            c.add(P.blob(e, (0.022 * a / 0.12 + 0.006, 0.012, 0.018 * a / 0.12 + 0.005)), c.mat('void'), 'eyes')
+            c.add(P.blob(e + Vector((0, -0.009, 0)), (0.0085,) * 3, u=10, v=8), c.mat('eye_pin'), 'eyes')
+    mouth = Vector((0, fy + 0.006, hc.z - h * 0.45))
+    if kind in ('mound', 'tree'):
+        c.add(P.lump(rng, mouth, (a * 0.45, 0.02, h * 0.16), amp=0.3), c.mat('void'), 'mouth')
+    for name, pos, n in (('face', Vector((0, fy, hc.z)), Vector((0, -1, 0))), ('mouth', mouth, Vector((0, -1, 0))),
+                         ('lower_lip', mouth + Vector((0, 0, -0.01)), Vector((0, -1, 0))),
+                         ('chin', mouth + Vector((0, 0, -h * 0.4)), Vector((0, -1, -0.5)).normalized()),
+                         ('nose', Vector((0, fy - 0.004, hc.z - h * 0.1)), Vector((0, -1, 0))),
+                         ('forehead', Vector((0, fy + 0.01, hc.z + h * 0.55)), Vector((0, -1, 0.4)).normalized()),
+                         ('head', hc + Vector((0, 0, h)), Vector((0, 0, 1))), ('crown', Vector((0, 0, top)), Vector((0, 0, 1))),
+                         ('scalp', Vector((0, 0, top)), Vector((0, 0, 1))), ('above_head', Vector((0, 0, top + 0.25)), Vector((0, 0, 1))),
+                         ('neck', Vector((0, fy + 0.02, hc.z - h * 1.2)), Vector((0, -1, 0)))):
+        c.anchors.setdefault(name, (pos, n))
+    for name, z, d in (('chest', 0.55, 0.0), ('belly', 0.35, 0.0), ('waist', 0.33, 0.0), ('hips', 0.2, 0.0),
+                       ('back', 0.55, math.pi), ('body', 0.45, 0.0), ('l_side', 0.45, math.pi / 2),
+                       ('r_side', 0.45, -math.pi / 2), ('throat', 0.7, 0.0)):
+        if name not in c.anchors:
+            if c.layers:
+                pos, n = c.outer(top * z, d)
+            else:
+                pos, n = Vector((0, -0.2, top * z)), Vector((0, -1, 0))
+            c.anchors[name] = (pos, n)
+    c.anchors['torso'] = c.anchors['chest']
+    c.anchors['wounds'] = c.anchors['chest']
+
+
+Z_UP = Vector((0, 0, 1))
 
 
 # ---------------------------------------------------------------------------- assembly
@@ -1054,8 +1311,10 @@ def plan(rec, pmap):
 
 
 def run_parts(c, phase):
-    """Run every step's part for this phase. A part missing from parts.py, or one that returns
-    UNBUILT for the variant asked, is recorded once in c.skipped and not run again."""
+    """Run every step's part for this phase ('shape' before the base is meshed, 'build' on the
+    meshed base, 'post' once everything is built: poses and cuts that move finished geometry).
+    A part missing from the library, one that returns UNBUILT, or one that raises, is recorded
+    once in c.skipped and not run again."""
     c.phase = phase
     for k, (tok, name, kw) in enumerate(c.steps):
         label = f"{name}({','.join(f'{a}={v}' for a, v in kw.items())})"
@@ -1070,7 +1329,7 @@ def run_parts(c, phase):
             continue
         try:
             inspect.signature(fn).bind(c, **kw)
-        except TypeError:  # a parameter this part does not take yet: an unbuilt variant
+        except TypeError:  # a parameter this part does not take: an unbuilt variant
             c.dead.add(k)
             c.skipped.append(label)
             continue
@@ -1078,11 +1337,14 @@ def run_parts(c, phase):
             result = fn(c, **kw)
         except Exception:
             print(f'PART-ERROR #{c.id} {label} for {tok}')
-            raise
+            traceback.print_exc()
+            c.dead.add(k)
+            c.skipped.append(label + '!error')
+            continue
         if result == P.UNBUILT:
             c.dead.add(k)
             c.skipped.append(label)
-        elif phase == 'build' or fn.phases == ('shape',):
+        elif phase == fn.phases[-1]:
             c.applied.append(label)
 
 
@@ -1135,7 +1397,7 @@ def gross_skin(c, me, fade=0.012):
     return len(skin_v)
 
 
-EXPORT_TRIS = 14500  # Quest budget per creature; render meshes keep full detail
+EXPORT_TRIS = 19000  # Quest budget per creature (the brief's ceiling is 20,000); render meshes keep full detail
 
 
 def build_creature(rec, pmap):
@@ -1146,23 +1408,23 @@ def build_creature(rec, pmap):
         build_special(c)
     else:
         Figure(c).build()
-        if c.p['twin']:
-            for tag, me in list(c.meshes):
-                twin = me.copy()
-                twin.transform(Matrix.Translation((0, 0.17, 0)) @ Matrix.Rotation(math.pi, 4, 'Z'))
-                c.meshes.append([tag + '_twin', twin])
-        if c.p['crawl']:
-            m = Matrix.Translation((0, 0, 0.12)) @ Matrix.Rotation(math.radians(-62), 4, 'X') @ Matrix.Translation((0, 0, -0.45))
-            for _tag, me in c.meshes:
-                me.transform(m)
     run_parts(c, 'build')
+    if c.p['twin']:  # the second body, back to back, carries every part the first one has
+        for tag, me in list(c.meshes):
+            twin = me.copy()
+            twin.transform(Matrix.Translation((0, 0.17, 0)) @ Matrix.Rotation(math.pi, 4, 'Z'))
+            c.meshes.append([tag + '_twin', twin])
+        c.lights += [(Vector((-p.x, 0.17 - p.y, p.z)), rgb, w) for p, rgb, w in c.lights]
+    if c.p['crawl']:
+        parts_themes.warp(c, Matrix.Translation((0, 0, 0.12)) @ Matrix.Rotation(math.radians(-62), 4, 'X')
+                          @ Matrix.Translation((0, 0, -0.45)))
+    run_parts(c, 'post')
     me = gb.merge(f'Creature_{c.id:03d}', [m for _t, m in c.meshes], c.mats)
     c.skin_verts = gross_skin(c, me)
     me.update()
-    lo = min(v.co.z for v in me.vertices)
-    if lo < 0:
-        me.transform(Matrix.Translation((0, 0, -lo)))
-        c.lights = [(pos + Vector((0, 0, -lo)), rgb, w) for pos, rgb, w in c.lights]
+    lo = min(min(v.co.z for v in me.vertices), 0.0) - c.p.get('lift', 0.0)  # lift: hangs or hovers clear of the floor
+    me.transform(Matrix.Translation((0, 0, -lo)))
+    c.lights = [(pos + Vector((0, 0, -lo)), rgb, w) for pos, rgb, w in c.lights]
     c.mesh = me
     return c
 

@@ -1,23 +1,76 @@
 # GOLIATH Quest 3: editor assembly
 
-## Fast path (three steps)
+## Fast path: from "Unity is open on My project" to "I am playing on the Quest"
 
-1. **Only if `unity/ProjectSettings/` does not exist yet:** Unity Hub → **New project** →
-   **Universal 3D** (URP) → name `goliath-quest-tmp`, any location outside the repo → **Create
-   project**, then close that editor. Copy its `Assets/`, `Packages/` and `ProjectSettings/` into the
-   repo's `unity/`, merging `Assets/`, and **keep the repo's `Packages/manifest.json`** (it pins the
-   Meta SDK 209.0.0, OpenXR 1.19.0, XR Management 4.6.1 and glTFast). Hub → **Add** → **Add
-   project from disk** → `unity/` → open it.
-2. **Wait for the package resolve** (the progress bar at the bottom right). Compile errors about
-   `OVRHand`, `OVRManager` or `TMPro` before it finishes are expected. If Unity was already open
-   when the manifest changed, click the editor window so it refreshes.
-3. Menu **GOLIATH → Assemble Everything**. When the console prints the checklist and "Fix All
-   finished", run **GOLIATH → Verify**. Every line should say PASS. Then press **Play**.
+The Unity project is the repo's `My project/` (Unity 6000.6.2f1, Mixed Reality template). The game
+files are already copied in: `Assets/Scripts/` (Bestiary, Flick, FlickRecognizer, FlickSweep,
+GameManager, Ghost, GhostFactory, KillJuice, WaveManager), `Assets/Editor/GoliathAssembly.cs`,
+`Assets/Art/*.glb` (9 base bodies), `Assets/Art/Creatures/NNN.glb` (the creatures built so far) and
+`Assets/StreamingAssets/bestiary.json` (the 100 creatures). `Packages/manifest.json` pins
+`com.meta.xr.sdk.core` 209.0.0 and `com.unity.cloud.gltfast` 6.21.0.
 
-The script does steps 2-6 below and runs the Meta Project Setup Tool's Fix All. Its checklist names
-anything left for you, which is normally: confirm the Project Setup Tool shows nothing under Required,
-and (optional) drag `Assets/Art/crawler.glb` onto GhostFactory's Crawler Model. The long recipe
-below stays as the manual reference.
+Before you start: Unity 6000.6.2f1 has the **Android Build Support** module (with OpenJDK and
+Android SDK & NDK Tools); the Quest 3 is in developer mode; a USB-C cable.
+
+1. **Unity Hub → Projects → My project** (opens in 6000.6.2f1). If the editor was already open when
+   the manifest changed, click once inside the editor window so it rereads `Packages/manifest.json`.
+2. **Wait for the package resolve.** A "Resolving packages" dialog, then an import progress bar,
+   then the compile spinner at the bottom right. Several minutes the first time: it downloads the Meta
+   XR Core SDK 209.0.0 and glTFast 6.21.0 and imports the 19 glbs. Red console errors about `OVR...`
+   or `GLTFast` before it finishes are expected.
+3. **If the Meta XR SDK asks** (first import only): a "restart the editor" dialog → **Restart**; a
+   hand-skeleton question → choose the **OpenXR** skeleton (the assembly reads whichever you pick).
+   Anything else from Meta: close it; step 7 handles setup.
+4. **The MCP wizard:** **Window → MCP for Unity** → in the setup window click **Done**. (MCP for
+   Unity is the agent bridge; the game does not need it, but the window stays open until dismissed.)
+5. **Check the resolve finished:** **Window → General → Console** → **Clear**. No red lines should
+   come back. If any do, **Window → Package Manager → In Project** must list **Meta XR Core SDK
+   209.0.0** and **glTFast**; if one is missing, wait, then click the editor again.
+6. **Menu GOLIATH → Assemble Everything.** If a dialog says packages are not resolved yet: **OK**,
+   wait for the spinner to stop, run it again. Otherwise it switches the platform to Android (a
+   reimport of a few minutes), sets the player, XR (OpenXR + Meta XR Feature on Android, and on
+   Standalone for Link), URP, the materials, checks the bestiary and the glbs, builds and saves
+   `Assets/Scenes/Goliath.unity` and starts the Meta Project Setup Tool's Fix All. Wait for the console
+   lines "GOLIATH assembly checklist" and then "Meta Project Setup Tool Fix All finished".
+7. **Meta → Tools → Project Setup Tool** → **Android** tab: if anything is listed under **Required**,
+   click **Fix All**, then fix any line that stays with its own **Fix** button. Repeat on the
+   **Windows** tab if you will play over Link.
+8. **Menu GOLIATH → Verify.** It opens `Goliath.unity` and logs one PASS/FAIL line per check,
+   including "Bestiary loaded: 100 records", "Meta XR Core SDK ... 209.0.0 present" and "glTFast
+   ... present". Every line must say PASS. A FAIL line names what to fix; then run step 6 again.
+9. **Plug the Quest 3 in over USB-C, put it on, and accept "Allow USB debugging"** (tick **Always
+   allow from this computer**). Take it off again.
+10. **File → Build Profiles → Android.** Check the scene list shows only `Scenes/Goliath`. **Run
+    Device** → **Refresh** → pick the Quest 3. Click **Build And Run**, save as
+    `My project/Builds/goliath.apk`. The first IL2CPP build takes 5-15 minutes.
+11. **Put the headset on.** GOLIATH launches by itself (later: **Library → Unknown Sources →
+    GOLIATH**). You see your room, your tracked hands and "Flick.". Flick your index finger to start.
+    The bestiary arrives in order: Bloated Bram and the Drowned first, every creature by wave 9.
+
+Reinstall without rebuilding: `unity/deploy.ps1 -Apk "My project\Builds\goliath.apk"` (see
+`unity/DEPLOY.md`).
+
+**Optional, Play over Quest Link** (faster iteration): Meta Horizon Link app on Windows →
+**Settings → General → OpenXR Runtime → Set Meta Horizon Link as active**, and **Settings → Beta →
+Passthrough over Meta Quest Link** on. Headset: **Quick Settings → Link → Launch**. In Unity press
+**Play**. (Assemble Everything already replaced the template's XR Simulation with OpenXR on
+Standalone.)
+
+### When more creature glbs land
+
+Creatures 11-100 are built in parallel into `unity/Assets/Art/Creatures/`. Until a creature's glb is
+in the project it spawns as its archetype's base body with its own palette, size, hp and speed; the
+game never waits on art. To bring them in, from the repo root:
+
+```
+# PowerShell
+Copy-Item -Force unity\Assets\Art\Creatures\*.glb "My project\Assets\Art\Creatures\"
+# Git Bash / WSL
+cp unity/Assets/Art/Creatures/*.glb "My project/Assets/Art/Creatures/"
+```
+
+Then click the editor, wait for the import, run **GOLIATH → Assemble Everything** (it relinks every
+glb into GhostFactory's `models` list), **GOLIATH → Verify**, and step 10 again.
 
 ## Manual recipe
 
@@ -125,7 +178,7 @@ Then build this, top to bottom. Prefabs are in the Project window under
 | 3 | `OVRCameraRig/TrackingSpace/CenterEyeAnchor` | already in the prefab | Camera (tag **MainCamera**) | Camera → **Environment → Background Type: Solid Color**, colour **(0,0,0) with A = 0**. **Rendering → Post Processing off**. The scripts find the head as `Camera.main`, else by the name `CenterEyeAnchor`. |
 | 4 | `OVRHandPrefab` (left) | drag prefab `OVRHandPrefab` onto `TrackingSpace/LeftHandAnchor` | OVRHand, OVRSkeleton, OVRMesh, OVRMeshRenderer, SkinnedMeshRenderer | OVRHand **Hand Type: Hand Left**; OVRSkeleton **Skeleton Type: Hand Left**; OVRMesh **Mesh Type: Hand Left**. Optional: untick **Skinned Mesh Renderer** so your real hand shows through passthrough. |
 | 5 | `OVRHandPrefab` (right) | drag prefab onto `TrackingSpace/RightHandAnchor` | same as #4 | same as #4 with **Right**. |
-| 6 | `Game` | GameObject → Create Empty, position (0,0,0) | **FlickRecognizer**, **FlickSweep**, **GhostFactory**, **WaveManager**, **KillJuice**, **GameManager**, AudioSource (added by KillJuice) | **GhostFactory → Ghost Material** (`ghostMaterial`) = `M_Ghost`; **GhostFactory → Unlit Material** (`unlitMaterial`) = `M_Unlit`. Optional, the crawler: **GhostFactory → Crawler Model** (`crawlerModel`) = `Assets/Art/crawler.glb` (see "The crawler"). Nothing else to wire. |
+| 6 | `Game` | GameObject → Create Empty, position (0,0,0) | **FlickRecognizer**, **FlickSweep**, **GhostFactory**, **WaveManager**, **KillJuice**, **GameManager**, AudioSource (added by KillJuice) | **GhostFactory → Ghost Material** (`ghostMaterial`) = `M_Ghost`; **GhostFactory → Unlit Material** (`unlitMaterial`) = `M_Unlit`. **GhostFactory → Models** (`models`) = every glb under `Assets/Art` (the 9 base bodies and the `Creatures/NNN.glb`); Assemble Everything fills it. Nothing else to wire. |
 
 Add all six scripts to the one `Game` object: they find each other with `GetComponent`, and they
 find the hands at runtime (any `OVRSkeleton` with an `OVRHand` on the same object; the fingertip is
@@ -150,20 +203,24 @@ flick starts the game; ghosts spawn around you, march at your head, and cost a l
 within 2 m (web `GHOST_REACH_DIST`). Three lives. Game over shows the score and "Flick."; a flick at
 least 2 s later restarts.
 
-## The crawler (task 3.5)
+## The bestiary and the crawler
 
-12% of spawns are crawlers (12 of the registry's 100 variants): the half-torso from
-`Assets/Art/crawler.glb` dragging itself on its hands, at half the march speed, from the 60° arc of the
-ring in front of where you look. They stop 1.2 m from you, not 2 m. To turn them on:
+**Bestiary** (`Assets/Scripts/Bestiary.cs`) loads `Assets/StreamingAssets/bestiary.json` (a copy of the
+repo's `data/bestiary.json`) once, at startup. **WaveManager** spawns the records in bestiary order,
+ids 1 to 100 and round again, carried across waves; every random draw is mulberry32 seeded with the
+wave number, as in the web build. **GhostFactory** picks, per record: `Creatures/NNN.glb` if linked,
+else the archetype's base body (the table in `Bestiary.BaseBody`), else the procedural soldier. It
+tints the slots with the record's palette (or the creature glb's own painted colours) through one
+MaterialPropertyBlock per slot, scales by `size`, and sets `hp` (a flick is 1 damage; a hit that does
+not kill flashes white and pulses) and `speed` (a multiplier on the 1.6 m/s march).
 
-1. **Window → Package Manager → + → Add package by name** `com.unity.cloud.gltfast` (glTFast,
-   Apache-2.0). Unity then imports every `Assets/Art/*.glb` as a model.
-2. Drag `Assets/Art/crawler.glb` onto **GhostFactory → Crawler Model** (`crawlerModel`).
-
-If Crawler Model is empty, the game runs with the soldier only. The crawl is two beats per 0.9 s
-and uses no rig or Animator. On the reach beat the body rears up about its torn waist and creeps
-forward. On the pull beat it pitches over the planted hands and surges forward. It rolls toward a
-different hand each cycle.
+**The crawler** (task 3.5) keeps its rule: 12% of spawns are `Assets/Art/crawler.glb`, the half-torso
+dragging itself on its hands at half the march speed, from the 60° arc of the ring in front of where
+you look; they stop 1.2 m from you, not 2 m. A crawler roll does not use up a bestiary slot. The
+bestiary's own crawler-archetype creatures use the same drag. If `crawler.glb` is not linked, there
+are no crawler rolls. The crawl is two beats per 0.9 s and uses no rig or Animator. On the reach beat
+the body rears up about its torn waist and creeps forward. On the pull beat it pitches over the
+planted hands and surges forward. It rolls toward a different hand each cycle.
 
 ## Spawn bounds: which fallback applies
 

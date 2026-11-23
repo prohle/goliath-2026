@@ -1,6 +1,7 @@
 # unity/deploy.ps1 — one command from APK to headset.
-# From the repo root (Windows PowerShell):  .\unity\deploy.ps1 -Apk "unity\Builds\Goliath.apk"
-# From WSL:  powershell.exe -ExecutionPolicy Bypass -File unity/deploy.ps1 -Apk "unity/Builds/Goliath.apk"
+# From the repo root (Windows PowerShell):  .\unity\deploy.ps1 -Apk "My project\Builds\goliath.apk"
+# From WSL:  powershell.exe -ExecutionPolicy Bypass -File unity/deploy.ps1 -Apk "My project\Builds\goliath.apk"
+# Build + deploy in one go: unity/build-and-install.ps1 (it passes this same APK path).
 # Procedure: unity/DEPLOY.md (adapted from the verified Kiln guide, build 557).
 
 param(

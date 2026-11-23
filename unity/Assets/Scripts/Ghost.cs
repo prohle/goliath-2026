@@ -1,7 +1,8 @@
 using UnityEngine;
 
 /// <summary>
-/// One ghost soldier: marches straight at the head with a sideways drift (web waves.ts stepGhost),
+/// One ghost, one bestiary creature (hp 1-5; a flick is 1 damage, a hit that does not kill flashes and
+/// pulses): marches straight at the head with a sideways drift (web waves.ts stepGhost),
 /// walks with a bob and a lean (web horde.ts ghostMatrix), dies with the squash (web juice.ts
 /// squashScale) and fades out while its particles rise. Built and owned by GhostFactory.
 /// Positions are in the factory's Horde-local space, floor at y = 0.
@@ -13,7 +14,13 @@ public class Ghost : MonoBehaviour
 {
     GhostFactory f;
     Transform body;
-    Material mat;
+    Renderer rend;
+    Color[] colours;
+    int hp;
+    float size;
+    float meshK;
+    float heightK;
+    float hitMs = -1f;
     float bx;
     float bz;
     float phase;
@@ -26,17 +33,26 @@ public class Ghost : MonoBehaviour
 
     public bool Alive => dyingMs < 0f;
     public bool Crawler => crawler;
-    /// <summary>Hit and particle centre height relative to the soldier's.</summary>
-    public float HeightK => crawler ? f.CrawlerHeightK : 1f;
+    /// <summary>Hit and particle centre height relative to the soldier's (1.1 web units).</summary>
+    public float HeightK => heightK;
+    /// <summary>The record's size: scales the hit radius.</summary>
+    public float Size => size;
+    public int Hp => hp;
 
-    public void Init(GhostFactory factory, Transform bodyTransform, Material bodyMaterial, Vector3 local,
-                     float marchSpeed, float driftPhase, float bobOffset, bool crawls = false)
+    public void Init(GhostFactory factory, Transform bodyTransform, Renderer bodyRenderer, Color[] slotColours,
+                     Vector3 local, float marchSpeed, float driftPhase, float bobOffset, bool crawls,
+                     int hitPoints, float sizeK, float meshScaleK, float hitHeightK)
     {
+        rend = bodyRenderer;
+        colours = slotColours;
+        hp = hitPoints;
+        size = sizeK;
+        meshK = meshScaleK;
+        heightK = hitHeightK;
         crawler = crawls;
         crawlT = bobOffset;
         f = factory;
         body = bodyTransform;
-        mat = bodyMaterial;
         bx = local.x;
         bz = local.z;
         speed = marchSpeed;
@@ -45,6 +61,21 @@ public class Ghost : MonoBehaviour
         transform.localPosition = new Vector3(bx, 0f, bz);
         FaceHead(bx, bz);
         Pose(Vector3.one);
+        f.Paint(rend, colours, 1f, 0f);
+    }
+
+    /// <summary>One flick's damage. True when it killed (the caller scores it); else flash and pulse.</summary>
+    public bool Hit()
+    {
+        if (!Alive) return false;
+        hp--;
+        if (hp <= 0)
+        {
+            Kill();
+            return true;
+        }
+        hitMs = 0f;
+        return false;
     }
 
     /// <summary>Start the death. Idempotent.</summary>
@@ -61,7 +92,7 @@ public class Ghost : MonoBehaviour
         if (Alive)
         {
             March(dt);
-            Pose(Vector3.one);
+            Pose(HitPulse(dt));
             return;
         }
         dyingMs += dt * 1000f;
@@ -71,7 +102,24 @@ public class Ghost : MonoBehaviour
             return;
         }
         Pose(squash);
-        f.SetAlpha(mat, alphaK);
+        f.Paint(rend, colours, alphaK, 0f);
+    }
+
+    /// <summary>The non-lethal hit: squash toward hitSquash and back, white flash fading, over hitFlashMs.</summary>
+    Vector3 HitPulse(float dt)
+    {
+        if (hitMs < 0f) return Vector3.one;
+        hitMs += dt * 1000f;
+        float k = 1f - hitMs / f.HitFlashMs;
+        if (k <= 0f)
+        {
+            hitMs = -1f;
+            f.Paint(rend, colours, 1f, 0f);
+            return Vector3.one;
+        }
+        f.Paint(rend, colours, 1f, k);
+        float xz = 1f + (f.HitSquashXZ - 1f) * k;
+        return new Vector3(xz, 1f + (f.HitSquashY - 1f) * k, xz);
     }
 
     void March(float dt)
@@ -116,11 +164,11 @@ public class Ghost : MonoBehaviour
         }
         float s = f.WorldScale;
         float step = bobT * f.StepRate;
-        body.localPosition = new Vector3(0f, Mathf.Abs(Mathf.Sin(step)) * f.BobHeight * s * squash.y, 0f);
+        body.localPosition = new Vector3(0f, Mathf.Abs(Mathf.Sin(step)) * f.BobHeight * s * size * squash.y, 0f);
         float lean = (f.LeanRad + Mathf.Sin(step) * f.LeanSwingRad) * Mathf.Rad2Deg;
         float roll = Mathf.Sin(step * 0.5f) * f.RollSwingRad * Mathf.Rad2Deg;
         body.localRotation = Quaternion.Euler(lean, 0f, roll);
-        body.localScale = squash * s;
+        body.localScale = squash * s * meshK;
     }
 
     /// <summary>Cycle position 0..1: the first half is the reach, the second the pull.</summary>
@@ -140,7 +188,7 @@ public class Ghost : MonoBehaviour
     /// reaching hand, alternating left and right each cycle.</summary>
     void CrawlPose(Vector3 squash)
     {
-        float k = f.WorldScale * f.CrawlerMeshScale;
+        float k = f.WorldScale * meshK;
         float u = CrawlU;
         bool reach = u < 0.5f;
         float beat = Mathf.Sin(Mathf.PI * (reach ? u : u - 0.5f) * 2f);
@@ -152,10 +200,5 @@ public class Ghost : MonoBehaviour
         body.localRotation = q;
         body.localPosition = (pivot - q * pivot) * squash.y;
         body.localScale = squash * k;
-    }
-
-    void OnDestroy()
-    {
-        if (mat != null) Destroy(mat);
     }
 }

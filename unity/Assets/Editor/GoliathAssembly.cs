@@ -2,11 +2,21 @@
 //
 // GOLIATH -> Assemble Everything   does the recipe, step by step, with a progress bar.
 // GOLIATH -> Verify                re-checks every step and logs pass/fail per line.
+// GoliathAssembly.FullPipeline     batch mode: assemble + build the APK (unity/build-and-install.ps1).
 //
 // The configuration mirrors the founder's Kiln Quest project (same Unity 6, Meta XR Core SDK 209):
 // Android, IL2CPP, ARM64, API 29/34, linear, OpenXR loader + Meta XR feature, OVRProjectConfig hands
 // only. Every API name was checked against the Meta SDK 209, OpenXR 1.19, XR Management 4.6.1 and
 // URP 17.6 sources on disk. No GUIDs: prefabs are found with AssetDatabase.FindAssets.
+//
+// Target project: "My project/" (Unity 6 Mixed Reality template). The template already ships the
+// OpenXR loader on Android with Meta Quest Support, the Hand Tracking Subsystem and TMP essentials;
+// those steps now just confirm them. Its Standalone loader is XR Simulation, which this script swaps
+// for OpenXR so Play over Quest Link reaches the headset. The template's AR Foundation Meta features
+// (passthrough camera, planes, anchors, ...) are switched off: GOLIATH's passthrough is
+// OVRPassthroughLayer over the Meta XR Feature, and the Goliath scene has no AR Session.
+// The game reads data from Assets/StreamingAssets/bestiary.json (copied from ../data if missing) and
+// links every glb under Assets/Art into GhostFactory.models; run Assemble again after new glbs land.
 // This file is editor tooling only; it never touches Assets/Scripts/.
 
 using System;
@@ -14,6 +24,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using UnityEditor;
+using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEditor.XR.Management;
 using UnityEditor.XR.Management.Metadata;
@@ -36,14 +47,21 @@ public static class GoliathAssembly
     const string ScenePath = "Assets/Scenes/Goliath.unity";
     const string AppId = "com.intentionalstudio.goliath"; // unity/deploy.ps1 $Package
     const string MetaCore = "com.meta.xr.sdk.core";
+    const string MetaCoreVersion = "209.0.0";
+    const string GltFast = "com.unity.cloud.gltfast";
     const string OpenXrLoaderType = "UnityEngine.XR.OpenXR.OpenXRLoader";
+    const string SimulationLoaderType = "UnityEngine.XR.Simulation.SimulationLoader";
+    const string UnityMetaFeatureNamespace = "UnityEngine.XR.OpenXR.Features.Meta"; // com.unity.xr.meta-openxr
+    const string ArtDir = "Assets/Art";
+    const string BestiaryAsset = "Assets/StreamingAssets/bestiary.json";
+    const string BestiarySource = "../data/bestiary.json"; // the repo's data/, relative to My project/
     const int MinSdk = 29;    // Kiln: AndroidMinSdkVersion 29
     const int TargetSdk = 34; // Kiln: AndroidTargetSdkVersion 34 ("Meta rejects 35+")
 
     static readonly string[] RequiredPackages =
     {
         MetaCore, "com.unity.xr.management", "com.unity.xr.openxr", "com.unity.xr.hands",
-        "com.unity.render-pipelines.universal", "com.unity.ugui", "com.unity.cloud.gltfast",
+        "com.unity.render-pipelines.universal", "com.unity.ugui", GltFast,
     };
 
     static readonly List<string> doneLog = new List<string>();
@@ -73,16 +91,7 @@ public static class GoliathAssembly
         manualLog.Clear();
         failedLog.Clear();
 
-        var steps = new (string name, Action run)[]
-        {
-            ("1 [recipe 2] Android platform + player settings", new Action(AndroidAndPlayer)),
-            ("2 [recipe 3] XR Plug-in Management: OpenXR + Meta XR feature, Quest 3, multiview", new Action(XrManagement)),
-            ("3 [recipe 4] URP asset + renderer for passthrough", new Action(Urp)),
-            ("4 [recipe 3.4] TextMeshPro essentials", new Action(TmpEssentials)),
-            ("5 [recipe 5] Materials M_Ghost + M_Unlit", new Action(Materials)),
-            ("6 [recipe 6] Scene Goliath.unity", new Action(BuildScene)),
-            ("7 [recipe 3.5] Meta Project Setup Tool: Fix All", new Action(ProjectSetupFixAll)),
-        };
+        var steps = AssemblySteps(false);
 
         try
         {
@@ -112,13 +121,38 @@ public static class GoliathAssembly
         Report();
     }
 
-    static bool PackagesReady()
+    /// <summary>The Assemble Everything recipe. In batch mode step 7 is skipped: Fix All runs in the
+    /// background and -quit would kill it half way.</summary>
+    static (string name, Action run)[] AssemblySteps(bool batch)
+    {
+        return new (string name, Action run)[]
+        {
+            ("1 [recipe 2] Android platform + player settings", new Action(AndroidAndPlayer)),
+            ("2 [recipe 3] XR Plug-in Management: OpenXR + Meta XR feature, Quest 3, multiview", new Action(XrManagement)),
+            ("3 [recipe 4] URP asset + renderer for passthrough", new Action(Urp)),
+            ("4 [recipe 3.4] TextMeshPro essentials", new Action(TmpEssentials)),
+            ("5 [recipe 5] Materials M_Ghost + M_Unlit", new Action(Materials)),
+            ("5b Bestiary in StreamingAssets + glb import check", new Action(BestiaryAndArt)),
+            ("6 [recipe 6] Scene Goliath.unity", new Action(BuildScene)),
+            batch
+                ? ("7 [recipe 3.5] Meta Project Setup Tool: Fix All (skipped in batch mode)", new Action(ProjectSetupSkipped))
+                : ("7 [recipe 3.5] Meta Project Setup Tool: Fix All", new Action(ProjectSetupFixAll)),
+        };
+    }
+
+    static List<string> MissingPackages()
     {
         var installed = new HashSet<string>();
         foreach (var p in UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages()) installed.Add(p.name);
         var missing = new List<string>();
         foreach (string name in RequiredPackages)
             if (!installed.Contains(name)) missing.Add(name);
+        return missing;
+    }
+
+    static bool PackagesReady()
+    {
+        var missing = MissingPackages();
         if (missing.Count == 0) return true;
 
         UnityEditor.PackageManager.Client.Resolve();
@@ -215,22 +249,25 @@ public static class GoliathAssembly
         EditorUtility.SetDirty(android.Manager);
         Done("XR Plug-in Management: OpenXR loader on Android, initialise on startup (Kiln's setup)");
 
-        FeatureHelpers.RefreshFeatures(BuildTargetGroup.Android);
-        var openxr = OpenXRSettings.GetSettingsForBuildTargetGroup(BuildTargetGroup.Android);
-        if (openxr == null) throw new Exception("No OpenXR settings for Android: is com.unity.xr.openxr installed?");
-        bool meta = false;
-        foreach (var feature in openxr.GetFeatures<OpenXRFeature>())
-        {
-            string type = feature.GetType().Name;
-            if (type != "MetaXRFeature" && type != "HandTracking") continue;
-            feature.enabled = true;
-            EditorUtility.SetDirty(feature);
-            if (type == "MetaXRFeature") meta = true;
-        }
-        if (!meta) throw new Exception("The Meta XR OpenXR feature is not registered: is com.meta.xr.sdk.core 209 installed?");
+        var openxr = ConfigureFeatures(BuildTargetGroup.Android, true);
         openxr.renderMode = OpenXRSettings.RenderMode.SinglePassInstanced; // Multiview on Android
         EditorUtility.SetDirty(openxr);
-        Done("OpenXR (Android): Meta XR Feature + Hand Tracking Subsystem on, render mode Single Pass Instanced (Multiview)");
+        Done("OpenXR (Android): Meta XR Feature + Meta Quest Support + Hand Tracking Subsystem on, " +
+             "template AR Foundation Meta features off, render mode Single Pass Instanced (Multiview)");
+
+        // Standalone = Play in the editor over Quest Link. The MR template ships XR Simulation here.
+        if (!per.HasSettingsForBuildTarget(BuildTargetGroup.Standalone)) per.CreateDefaultSettingsForBuildTarget(BuildTargetGroup.Standalone);
+        if (!per.HasManagerSettingsForBuildTarget(BuildTargetGroup.Standalone)) per.CreateDefaultManagerSettingsForBuildTarget(BuildTargetGroup.Standalone);
+        var desktop = per.SettingsForBuildTarget(BuildTargetGroup.Standalone);
+        desktop.InitManagerOnStart = true;
+        EditorUtility.SetDirty(desktop);
+        XRPackageMetadataStore.RemoveLoader(desktop.Manager, SimulationLoaderType, BuildTargetGroup.Standalone);
+        if (!HasOpenXrLoader(desktop.Manager) &&
+            !XRPackageMetadataStore.AssignLoader(desktop.Manager, OpenXrLoaderType, BuildTargetGroup.Standalone))
+            throw new Exception("XR Plug-in Management refused the OpenXR loader for Standalone.");
+        EditorUtility.SetDirty(desktop.Manager);
+        ConfigureFeatures(BuildTargetGroup.Standalone, false);
+        Done("XR Plug-in Management (Standalone, for Play over Link): XR Simulation off, OpenXR on, Meta XR Feature + Hand Tracking on");
 
         var config = OVRProjectConfig.CachedProjectConfig;
         config.targetDeviceTypes = new List<OVRProjectConfig.DeviceType>
@@ -240,6 +277,47 @@ public static class GoliathAssembly
         config.insightPassthroughSupport = OVRProjectConfig.FeatureSupport.Required;
         OVRProjectConfig.CommitProjectConfig(config);
         Done("Meta project config: Quest 3 + 3S, Hands Only, hand tracking High, Passthrough Required");
+    }
+
+    /// <summary>Meta XR Feature + hand tracking on (and Meta Quest Support on Android); the MR template's
+    /// AR Foundation Meta features off.</summary>
+    static OpenXRSettings ConfigureFeatures(BuildTargetGroup group, bool android)
+    {
+        FeatureHelpers.RefreshFeatures(group);
+        var openxr = OpenXRSettings.GetSettingsForBuildTargetGroup(group);
+        if (openxr == null) throw new Exception("No OpenXR settings for " + group + ": is com.unity.xr.openxr installed?");
+        bool meta = false;
+        var off = new List<string>();
+        foreach (var feature in openxr.GetFeatures<OpenXRFeature>())
+        {
+            Type t = feature.GetType();
+            bool on = t.Name == "MetaXRFeature" || t.Name == "HandTracking" || (android && t.Name == "MetaQuestFeature");
+            if (on)
+            {
+                feature.enabled = true;
+                EditorUtility.SetDirty(feature);
+                if (t.Name == "MetaXRFeature") meta = true;
+            }
+            else if (t.Namespace == UnityMetaFeatureNamespace && t.Name.StartsWith("AR") && feature.enabled)
+            {
+                feature.enabled = false;
+                EditorUtility.SetDirty(feature);
+                off.Add(t.Name);
+            }
+        }
+        if (!meta) throw new Exception("The Meta XR OpenXR feature is not registered for " + group +
+                                       ": is com.meta.xr.sdk.core " + MetaCoreVersion + " installed?");
+        if (off.Count > 0) Done("OpenXR (" + group + "): switched off " + string.Join(", ", off));
+        return openxr;
+    }
+
+    static bool FeatureEnabled(BuildTargetGroup group, string typeName)
+    {
+        var s = OpenXRSettings.GetSettingsForBuildTargetGroup(group);
+        if (s == null) return false;
+        foreach (var f in s.GetFeatures<OpenXRFeature>())
+            if (f.GetType().Name == typeName) return f.enabled;
+        return false;
     }
 
     // Step 3 [recipe 4] ---------------------------------------------------------------------------
@@ -371,6 +449,62 @@ public static class GoliathAssembly
         MakeTransparent(UnlitMaterialPath, "Universal Render Pipeline/Unlit", 0f, false);
         AssetDatabase.SaveAssets();
         Done("Materials: M_Ghost (URP/Lit, transparent alpha, front face, emission), M_Unlit (URP/Unlit, transparent alpha, both faces)");
+    }
+
+    // Step 5b ----------------------------------------------------------------------------------------
+
+    static void BestiaryAndArt()
+    {
+        if (!File.Exists(BestiaryAsset))
+        {
+            if (!File.Exists(BestiarySource))
+                throw new Exception(BestiaryAsset + " is missing and " + BestiarySource + " is not there to copy. " +
+                                    "Copy the repo's data/bestiary.json to My project/Assets/StreamingAssets/.");
+            Directory.CreateDirectory(Path.GetDirectoryName(BestiaryAsset));
+            File.Copy(BestiarySource, BestiaryAsset);
+            AssetDatabase.Refresh();
+            Done("Copied " + BestiarySource + " to " + BestiaryAsset);
+        }
+        int n = Bestiary.Load();
+        if (n != 100) throw new Exception(BestiaryAsset + " holds " + n + " records, expected 100");
+        Done("Bestiary: " + n + " records in " + BestiaryAsset);
+
+        var glbs = ArtModels();
+        int creatures = CreatureCount(glbs);
+        if (glbs.Count == 0)
+            throw new Exception("No glb under " + ArtDir + " imports as a model: is " + GltFast + " installed?");
+        Done("glTFast: " + glbs.Count + " glbs import as models (" + creatures + " of 100 creatures; the rest spawn their base body)");
+        if (creatures < 100)
+            Manual("When more creature glbs land in unity/Assets/Art/Creatures, copy them in (README fast path) " +
+                   "and run GOLIATH > Assemble Everything again to link them");
+    }
+
+    /// <summary>Every .glb under Assets/Art that glTFast imported as a model, sorted by path.</summary>
+    static List<GameObject> ArtModels()
+    {
+        var result = new List<GameObject>();
+        if (!AssetDatabase.IsValidFolder(ArtDir)) return result;
+        var paths = new List<string>();
+        foreach (string guid in AssetDatabase.FindAssets("", new[] { ArtDir }))
+        {
+            string path = AssetDatabase.GUIDToAssetPath(guid);
+            if (path.EndsWith(".glb", StringComparison.OrdinalIgnoreCase) && !paths.Contains(path)) paths.Add(path);
+        }
+        paths.Sort(StringComparer.Ordinal);
+        foreach (string path in paths)
+        {
+            var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            if (go != null && go.GetComponentInChildren<MeshFilter>(true) != null) result.Add(go);
+        }
+        return result;
+    }
+
+    static int CreatureCount(List<GameObject> glbs)
+    {
+        int n = 0;
+        foreach (var g in glbs)
+            if (g.name.Length == 3 && int.TryParse(g.name, out int id) && id >= 1 && id <= 100) n++;
+        return n;
     }
 
     // Step 6 [recipe 6] ---------------------------------------------------------------------------
@@ -507,14 +641,20 @@ public static class GoliathAssembly
         game.AddComponent<GameManager>();
         SetSerialized(factory, "ghostMaterial", p => p.objectReferenceValue = ghost);
         SetSerialized(factory, "unlitMaterial", p => p.objectReferenceValue = unlit);
+        var glbs = ArtModels();
+        SetSerialized(factory, "models", p =>
+        {
+            p.arraySize = glbs.Count;
+            for (int i = 0; i < glbs.Count; i++) p.GetArrayElementAtIndex(i).objectReferenceValue = glbs[i];
+        });
         Done("Game at origin: FlickRecognizer, FlickSweep, GhostFactory, WaveManager, KillJuice, GameManager; " +
-             "GhostFactory ghostMaterial = M_Ghost, unlitMaterial = M_Unlit");
+             "GhostFactory ghostMaterial = M_Ghost, unlitMaterial = M_Unlit, models = " + glbs.Count + " glbs (" +
+             CreatureCount(glbs) + " creatures)");
 
         EnsureFolder(ScenesDir);
         if (!EditorSceneManager.SaveScene(scene, ScenePath)) throw new Exception("Could not save " + ScenePath);
         EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
         Done("Scene saved as " + ScenePath + ", the only scene in the build");
-        Manual("Optional, the crawler: drag Assets/Art/crawler.glb onto Game > GhostFactory > Crawler Model");
     }
 
     // Step 7 [recipe 3.5] -------------------------------------------------------------------------
@@ -530,6 +670,144 @@ public static class GoliathAssembly
         Done("Meta Project Setup Tool: Fix All started for Android (runs in the background)");
         Manual("Meta > Tools > Project Setup Tool > Android: when Fix All has finished, check nothing is left " +
                "under Required (some items need their own click)");
+    }
+
+    static void ProjectSetupSkipped()
+    {
+        Done("Meta Project Setup Tool: skipped in batch mode; steps 1-2 already set every setting GOLIATH relies on");
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Batch mode: AssembleFromCommandLine, BuildApkFromCommandLine, FullPipeline
+    // ------------------------------------------------------------------------------------------
+    // Unity.exe -batchmode -quit -buildTarget Android -projectPath "My project"
+    //           -executeMethod GoliathAssembly.FullPipeline -logFile goliath-batch.log
+    // No dialogs or progress bars here: batch mode has no UI and a dialog hangs the run. Failures
+    // throw, so Unity exits non-zero. Paths are relative to the project root (Unity's working dir).
+
+    const string AssemblyLogPath = "Library/goliath-assembly.log";
+    const string AssemblyDonePath = "Library/goliath-assembly.done";
+    const string BuildLogPath = "Library/goliath-build.log";
+    const string DefaultApkPath = "Builds/goliath.apk"; // = My project/Builds/goliath.apk; unity/build-and-install.ps1 $apk
+
+    static void LogLine(string path, string line)
+    {
+        File.AppendAllText(path, DateTime.Now.ToString("HH:mm:ss") + "  " + line + Environment.NewLine);
+        Debug.Log(Tag + line);
+    }
+
+    /// <summary>Batch-mode Assemble Everything: one PASS/FAIL line per step in Library/goliath-assembly.log,
+    /// Library/goliath-assembly.done written only when every step passed.</summary>
+    public static void AssembleFromCommandLine()
+    {
+        Directory.CreateDirectory("Library");
+        if (File.Exists(AssemblyDonePath)) File.Delete(AssemblyDonePath);
+        File.WriteAllText(AssemblyLogPath, "GOLIATH batch assembly " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") +
+                                           ", Unity " + Application.unityVersion + Environment.NewLine);
+
+        var missing = MissingPackages();
+        if (missing.Count > 0)
+        {
+            string list = string.Join(", ", missing);
+            LogLine(AssemblyLogPath, "FAIL  0 Packages resolved: missing " + list);
+            throw new Exception("GOLIATH assembly: packages not resolved: " + list +
+                                ". Check Packages/manifest.json and the package resolution errors in the -logFile.");
+        }
+        LogLine(AssemblyLogPath, "PASS  0 Packages resolved");
+
+        doneLog.Clear();
+        manualLog.Clear();
+        failedLog.Clear();
+        foreach (var step in AssemblySteps(true))
+        {
+            try
+            {
+                step.run();
+                LogLine(AssemblyLogPath, "PASS  " + step.name);
+            }
+            catch (Exception e)
+            {
+                failedLog.Add("Step " + step.name + ": " + e.Message);
+                LogLine(AssemblyLogPath, "FAIL  " + step.name + ": " + e.Message);
+                Debug.LogError(Tag + e);
+            }
+        }
+        AssetDatabase.SaveAssets();
+        foreach (string line in manualLog) LogLine(AssemblyLogPath, "NOTE  " + line);
+
+        if (failedLog.Count > 0)
+            throw new Exception("GOLIATH assembly: " + failedLog.Count + " step(s) failed; see " + AssemblyLogPath);
+        File.WriteAllText(AssemblyDonePath, DateTime.Now.ToString("o") + Environment.NewLine);
+        LogLine(AssemblyLogPath, "DONE  wrote " + AssemblyDonePath);
+    }
+
+    /// <summary>The APK path: the value after -buildPath on the command line, else Builds/goliath.apk
+    /// under the project root. Always absolute.</summary>
+    static string ApkPath()
+    {
+        string[] args = Environment.GetCommandLineArgs();
+        for (int i = 0; i < args.Length - 1; i++)
+            if (string.Equals(args[i], "-buildPath", StringComparison.OrdinalIgnoreCase))
+                return Path.GetFullPath(args[i + 1]);
+        return Path.GetFullPath(DefaultApkPath);
+    }
+
+    /// <summary>Builds Assets/Scenes/Goliath.unity to an Android APK. Summary in Library/goliath-build.log;
+    /// throws unless the build succeeded.</summary>
+    public static void BuildApkFromCommandLine()
+    {
+        Directory.CreateDirectory("Library");
+        string apk = ApkPath();
+        File.WriteAllText(BuildLogPath, "GOLIATH batch build " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") +
+                                        ", Unity " + Application.unityVersion + Environment.NewLine);
+        LogLine(BuildLogPath, "Scene " + ScenePath + " -> " + apk);
+
+        if (!File.Exists(ScenePath))
+        {
+            LogLine(BuildLogPath, "FAIL  " + ScenePath + " missing");
+            throw new Exception("GOLIATH build: " + ScenePath + " missing. Run GoliathAssembly.AssembleFromCommandLine first.");
+        }
+        if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
+        {
+            LogLine(BuildLogPath, "FAIL  active build target is " + EditorUserBuildSettings.activeBuildTarget);
+            throw new Exception("GOLIATH build: active build target is " + EditorUserBuildSettings.activeBuildTarget +
+                                ", not Android. Pass -buildTarget Android to Unity.exe.");
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(apk));
+        if (File.Exists(apk)) File.Delete(apk); // never leave a stale APK for the deploy step to install
+        EditorUserBuildSettings.buildAppBundle = false;
+
+        var options = new BuildPlayerOptions
+        {
+            scenes = new[] { ScenePath },
+            locationPathName = apk,
+            target = BuildTarget.Android,
+            targetGroup = BuildTargetGroup.Android,
+            options = BuildOptions.None,
+        };
+        BuildReport report = BuildPipeline.BuildPlayer(options);
+        BuildSummary summary = report.summary;
+
+        long size = File.Exists(apk) ? new FileInfo(apk).Length : 0;
+        LogLine(BuildLogPath, "Result " + summary.result + ", " + summary.totalErrors + " error(s), " +
+                              summary.totalWarnings + " warning(s), duration " +
+                              summary.totalTime.TotalSeconds.ToString("F0") + " s, APK " +
+                              (size / (1024.0 * 1024.0)).ToString("F1") + " MB");
+        if (summary.result != BuildResult.Succeeded || size == 0)
+        {
+            LogLine(BuildLogPath, "FAIL  build " + summary.result);
+            throw new Exception("GOLIATH build: BuildPipeline.BuildPlayer result " + summary.result + " with " +
+                                summary.totalErrors + " error(s). The errors are in the -logFile; summary in " + BuildLogPath);
+        }
+        LogLine(BuildLogPath, "PASS  " + apk);
+    }
+
+    /// <summary>Assemble, then build the APK, in one Unity invocation. Stops before the build if assembly failed.</summary>
+    public static void FullPipeline()
+    {
+        AssembleFromCommandLine();
+        BuildApkFromCommandLine();
     }
 
     // ------------------------------------------------------------------------------------------
@@ -551,6 +829,19 @@ public static class GoliathAssembly
             if (ok) pass++; else fail++;
             sb.AppendLine((ok ? "PASS  " : "FAIL  ") + label + (error != null ? "  (" + error + ")" : ""));
         }
+
+        // Packages and data
+        var registered = new Dictionary<string, string>();
+        foreach (var p in UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages()) registered[p.name] = p.version;
+        Check("Meta XR Core SDK " + MetaCore + " " + MetaCoreVersion + " present", () =>
+            registered.TryGetValue(MetaCore, out string v) && v == MetaCoreVersion);
+        Check("glTFast " + GltFast + " present", () => registered.ContainsKey(GltFast));
+        var glbs = ArtModels();
+        Check("glTFast imports the base bodies (hood.glb, crawler.glb, ...) as models", () =>
+            glbs.Exists(g => g.name == "hood") && glbs.Exists(g => g.name == "crawler"));
+        Check("Bestiary loaded: 100 records in " + BestiaryAsset, () => Bestiary.Load() == 100);
+        Debug.Log(Tag + "Info: " + CreatureCount(glbs) + " of 100 creature glbs in " + ArtDir + "/Creatures; " +
+                  "the rest spawn their archetype's base body.");
 
         // Platform and player [recipe 2]
         Check("Build target is Android", () => EditorUserBuildSettings.activeBuildTarget == BuildTarget.Android);
@@ -575,12 +866,16 @@ public static class GoliathAssembly
             var android = per != null ? per.SettingsForBuildTarget(BuildTargetGroup.Android) : null;
             return android != null && android.InitManagerOnStart && HasOpenXrLoader(android.Manager);
         });
-        Check("OpenXR: Meta XR Feature enabled", () =>
+        Check("OpenXR: Meta XR Feature enabled", () => FeatureEnabled(BuildTargetGroup.Android, "MetaXRFeature"));
+        Check("OpenXR: Meta Quest Support enabled", () => FeatureEnabled(BuildTargetGroup.Android, "MetaQuestFeature"));
+        Check("Standalone (Play over Link): OpenXR loader, no XR Simulation, Meta XR Feature on", () =>
         {
-            var s = OpenXRSettings.GetSettingsForBuildTargetGroup(BuildTargetGroup.Android);
-            foreach (var f in s.GetFeatures<OpenXRFeature>())
-                if (f.GetType().Name == "MetaXRFeature") return f.enabled;
-            return false;
+            var per = XrSettingsAsset(false);
+            var desktop = per != null ? per.SettingsForBuildTarget(BuildTargetGroup.Standalone) : null;
+            if (desktop == null || !HasOpenXrLoader(desktop.Manager)) return false;
+            foreach (var loader in desktop.Manager.activeLoaders)
+                if (loader != null && loader.GetType().FullName == SimulationLoaderType) return false;
+            return FeatureEnabled(BuildTargetGroup.Standalone, "MetaXRFeature");
         });
         Check("OpenXR: render mode Single Pass Instanced (Multiview)", () =>
             OpenXRSettings.GetSettingsForBuildTargetGroup(BuildTargetGroup.Android).renderMode ==
@@ -703,8 +998,16 @@ public static class GoliathAssembly
             return so.FindProperty("ghostMaterial").objectReferenceValue == ghost &&
                    so.FindProperty("unlitMaterial").objectReferenceValue == unlit;
         });
-        if (factory != null && new SerializedObject(factory).FindProperty("crawlerModel").objectReferenceValue == null)
-            Debug.Log(Tag + "Info: GhostFactory > Crawler Model is empty (optional; the soldier still plays).");
+        check("GhostFactory models: every glb under " + ArtDir + " linked", () =>
+        {
+            if (factory == null) return false;
+            var p = new SerializedObject(factory).FindProperty("models");
+            var want = ArtModels();
+            if (p == null || p.arraySize != want.Count || want.Count == 0) return false;
+            for (int i = 0; i < want.Count; i++)
+                if (p.GetArrayElementAtIndex(i).objectReferenceValue != want[i]) return false;
+            return true;
+        });
     }
 
     // ------------------------------------------------------------------------------------------

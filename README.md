@@ -46,9 +46,20 @@ Flick = a fast stroke. Fist = right-click (3 s cooldown). Waves are endless.
 
 ## Assemble and run the Quest build
 
-Follow `unity/README-ASSEMBLY.md` top to bottom (30 minutes after installs), then
-`unity/deploy.ps1 -Apk "My project\Builds\goliath.apk"`. Sideloaded builds appear on the headset
-under Library → Unknown Sources; no store upload is needed for testing.
+Open `My project/` in Unity 6000.6.2f1 and follow the 11-step fast path at the top of
+`unity/README-ASSEMBLY.md`: wait for the package resolve, dismiss the MCP for Unity window, then
+**GOLIATH → Assemble Everything**, **GOLIATH → Verify**, and **Build And Run** to the Quest 3.
+Reinstall later with `unity/deploy.ps1 -Apk "My project\Builds\goliath.apk"`. Sideloaded builds
+appear on the headset under Library → Unknown Sources; no store upload is needed for testing.
+
+All 100 bestiary creatures spawn, in order. Those whose glb is not in the project yet spawn as their
+archetype's base body. When more glbs land in `unity/Assets/Art/Creatures/`, copy them in from the
+repo root and run **GOLIATH → Assemble Everything** again:
+
+```
+Copy-Item -Force unity\Assets\Art\Creatures\*.glb "My project\Assets\Art\Creatures\"   # PowerShell
+cp unity/Assets/Art/Creatures/*.glb "My project/Assets/Art/Creatures/"                     # Git Bash / WSL
+```
 
 ## The rules of the game
 
