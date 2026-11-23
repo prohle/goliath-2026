@@ -5,33 +5,39 @@ using UnityEngine;
 
 /// <summary>
 /// The lift, on the real hand (brief 19). Per tracked hand, from the OVRSkeleton thumb and index tips:
-/// - pinch distance = |thumbTip - indexTip|; pinch point = their midpoint;
-/// - grab: distance under pinchCloseM (4 cm), or the system pinch (OVRHand index pinch), and a live,
-///   free ghost's body axis within grabRadiusM (5 cm) of the pinch point -> that ghost (the nearest) is held;
+/// - pinch point = the thumb and index tips' midpoint;
+/// - grab (brief 24): the headset's own index pinch strength over grabStrength (0.8), and a live,
+///   free ghost's body axis within grabRadiusM (15 cm) of the pinch point -> that ghost (the nearest) is held;
 /// - indicator: a free hand's pinch point in range of a ghost makes it pulse (Ghost.MarkGrabbable);
+/// - flick vs grab (brief 24): a hand in range moving under the flick speed, pinching or holding pauses
+///   its flicks for flickGraceS (0.5 s): close and slow is a grab, never a kill;
 /// - hold: the ghost dangles at the pinch point and struggles (Ghost.Struggle); a TextMeshPro bubble
 ///   above it, facing the eye, says a "lifted" grumble, then a new "held" one every lineEveryS;
-/// - release: distance over pinchOpenM (6 cm) and no system pinch, or tracking lost. The pinch point's speed over the
+/// - release: strength under releaseStrength (0.4), or tracking lost. The pinch point's speed over the
 ///   last velocityWindowS decides: over throwSpeedMps (0.5 m/s) it is thrown with that velocity, else
-///   dropped. Either way it takes 1 damage when it lands; a thrown one also damages each ghost it
-///   passes within 9 cm (GhostFactory.ThrowSweep).
+///   dropped. It takes 1 damage when it lands if thrown or held at least minHoldForDamageS (a grab and
+///   an instant let-go sets it down unhurt); a thrown one also damages each ghost it passes
+///   (GhostFactory.ThrowSweep).
 /// Hands are discovered like FlickRecognizer's: any OVRSkeleton with an OVRHand on the same object.
-/// Brief 23 (the founder could not pick one up): the thresholds were 2/3/3 cm for 5 cm ghosts; every
-/// pinch start and end is logged with its distances ("[GOLIATH grab]" in logcat), and the fingertip
+/// Every pinch start and end is logged with its strength ("[GOLIATH grab]" in logcat), and the fingertip
 /// positions once a second for the first 5 s of tracking.
 /// </summary>
 [RequireComponent(typeof(GhostFactory), typeof(KillJuice))]
 public class GhostGrab : MonoBehaviour
 {
-    [Header("Pinch (metres)")]
-    [Tooltip("Thumb-index tip gap that closes the pinch. Brief 23: 4 cm (2 cm fired unreliably under tracking jitter).")]
-    [SerializeField] float pinchCloseM = 0.04f;
-    [Tooltip("Gap that opens it again (hysteresis over pinchCloseM).")]
-    [SerializeField] float pinchOpenM = 0.06f;
-    [Tooltip("Pinch point to the ghost's body axis (ankle to crown). Brief 23: 5 cm.")]
-    [SerializeField] float grabRadiusM = 0.05f;
-    [Tooltip("Also close on OVRHand's own index pinch, which filters the jitter.")]
-    [SerializeField] bool useSystemPinch = true;
+    [Header("Pinch (brief 24: the headset's own pinch, not ours)")]
+    [Tooltip("OVRHand index pinch strength that closes the grab.")]
+    [SerializeField] float grabStrength = 0.8f;
+    [Tooltip("Strength under which it opens again (hysteresis).")]
+    [SerializeField] float releaseStrength = 0.4f;
+    [Tooltip("Pinch point to the ghost's body axis (ankle to crown), metres. Brief 24: 15 cm for 45 cm ghosts.")]
+    [SerializeField] float grabRadiusM = 0.15f;
+
+    [Header("Flick vs grab (brief 24)")]
+    [Tooltip("A hand in grab range under the flick speed, pinching or holding pauses its flicks this long.")]
+    [SerializeField] float flickGraceS = 0.5f;
+    [Tooltip("A release sooner than this after the grab sets the ghost down unhurt: a grab alone does no damage.")]
+    [SerializeField] float minHoldForDamageS = 0.35f;
 
     [Header("Debug (brief 23)")]
     [SerializeField] bool logPinches = true;
@@ -43,9 +49,9 @@ public class GhostGrab : MonoBehaviour
 
     [Header("Speech bubble")]
     [SerializeField] float lineEveryS = 1.5f;
-    [Tooltip("Text height in virtual web-screen px at its distance (KillJuice.FontSizeFor).")]
-    [SerializeField] float bubblePx = 22f;
-    [SerializeField] float bubbleGapM = 0.036f;
+    [Tooltip("Text height in virtual web-screen px at its distance (KillJuice.FontSizeFor). Brief 24: 22 -> 32.")]
+    [SerializeField] float bubblePx = 32f;
+    [SerializeField] float bubbleGapM = 0.10f;
     [SerializeField] Color bubbleColor = new Color32(0xe6, 0xff, 0xf0, 0xff); // the HUD message colour
 
     struct Sample
@@ -61,6 +67,7 @@ public class GhostGrab : MonoBehaviour
         public Transform Thumb;
         public Transform Index;
         public Ghost Held;
+        public float HeldSince;
         public TextMeshPro Bubble;
         public List<string> Lines;
         public int Line;
@@ -160,24 +167,25 @@ public class GhostGrab : MonoBehaviour
         h.Samples.Add(new Sample { Pos = mid, T = now });
         while (h.Samples.Count > 2 && now - h.Samples[0].T > velocityWindowS) h.Samples.RemoveAt(0);
 
-        bool sys = useSystemPinch && h.Hand.GetFingerIsPinching(OVRHand.HandFinger.Index);
-        bool closed = pinch < pinchCloseM || sys;
-        bool open = pinch > pinchOpenM && !sys;
+        float strength = h.Hand.GetFingerPinchStrength(OVRHand.HandFinger.Index);
+        bool closed = strength > grabStrength;
+        bool open = strength < releaseStrength;
         if (logPinches) LogTips(h, thumb, index, pinch, now);
 
         if (!h.Pinching && closed)
         {
             h.Pinching = true;
-            if (logPinches) LogPinch(h, "start", pinch, sys, mid, now);
+            if (logPinches) LogPinch(h, "start", pinch, strength, mid, now);
         }
         else if (h.Pinching && open)
         {
             h.Pinching = false;
-            if (logPinches) LogPinch(h, "end", pinch, sys, mid, now);
+            if (logPinches) LogPinch(h, "end", pinch, strength, mid, now);
         }
 
         if (h.Held != null)
         {
+            Grace(h, now);
             if (!h.Pinching)
             {
                 Let(h, Velocity(h));
@@ -188,12 +196,19 @@ public class GhostGrab : MonoBehaviour
             return;
         }
         Ghost g = Nearest(mid, out float gd);
-        if (g == null) return;
+        if (g == null)
+        {
+            if (h.Pinching) Grace(h, now);
+            return;
+        }
         g.MarkGrabbable(); // the pulse: it is in reach
+        // Brief 24: close and slow (reaching, hovering, pinching) means grab, not flick.
+        if (h.Pinching || Velocity(h).magnitude < (recognizer != null ? recognizer.MinSpeedMps : 1.5f)) Grace(h, now);
         if (!h.Pinching) return;
-        if (logPinches) Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: GRAB {g.name} at {gd * 100f:F1} cm, gap {pinch * 100f:F1} cm");
+        if (logPinches) Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: GRAB {g.name} at {gd * 100f:F1} cm, strength {strength:F2}");
         g.Grab(mid);
         h.Held = g;
+        h.HeldSince = now;
         h.Lines = Grumbles.For(g.GrumbleBody, "held");
         h.Line = h.Lines.Count > 0 ? UnityEngine.Random.Range(0, h.Lines.Count) : 0;
         h.NextLineAt = now + lineEveryS;
@@ -226,12 +241,17 @@ public class GhostGrab : MonoBehaviour
         return best;
     }
 
-    void LogPinch(HandState h, string edge, float gap, bool sys, Vector3 mid, float now)
+    void Grace(HandState h, float now)
+    {
+        if (recognizer != null) recognizer.Pause(h.Hand, now + flickGraceS);
+    }
+
+    void LogPinch(HandState h, string edge, float gap, float strength, Vector3 mid, float now)
     {
         Ghost g = NearestAny(mid, out float d);
         string near = g != null ? $"{g.name} at {d * 100f:F1} cm (grab radius {grabRadiusM * 100f:F1} cm)" : "no free ghost";
-        Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: pinch {edge}, gap {gap * 100f:F1} cm (close {pinchCloseM * 100f:F1}, " +
-                  $"open {pinchOpenM * 100f:F1}), system pinch {sys} strength {h.Hand.GetFingerPinchStrength(OVRHand.HandFinger.Index):F2}, " +
+        Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: pinch {edge}, strength {strength:F2} (grab {grabStrength:F2}, " +
+                  $"release {releaseStrength:F2}), gap {gap * 100f:F1} cm, " +
                   $"nearest {near}, holding {(h.Held != null ? h.Held.name : "nothing")}, live {factory.Live.Count}");
     }
 
@@ -264,7 +284,8 @@ public class GhostGrab : MonoBehaviour
         if (h.Bubble != null) h.Bubble.gameObject.SetActive(false);
         if (g == null || !g.Alive) return;
         bool isThrow = velocity.magnitude > throwSpeedMps;
-        g.Drop(velocity, isThrow);
+        bool hurts = isThrow || Time.unscaledTime - h.HeldSince >= minHoldForDamageS;
+        g.Drop(velocity, isThrow, hurts);
     }
 
     void ShowBubble(HandState h, string line)

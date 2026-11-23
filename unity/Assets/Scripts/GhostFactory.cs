@@ -12,7 +12,8 @@ using UnityEngine;
 /// All ghosts live under a runtime "Horde" root that KillJuice rotates about the head for the shake.
 /// Brief 19: every room distance is in metres here, not web units. Brief 23: the ghosts are 15 cm
 /// (ghostHeightM, was 5 cm), every distance tuned for 5 cm is x3, every speed x0.5, and the creature
-/// glbs walk on procedural legs (GhostWalk.cs) instead of gliding.
+/// glbs walk on procedural legs (GhostWalk.cs) instead of gliding. Brief 24: 45 cm (ghostHeightM), every
+/// creature distance x3, and the room is walked by raycasts on RoomScene's colliders.
 /// </summary>
 public class GhostFactory : MonoBehaviour
 {
@@ -48,13 +49,13 @@ public class GhostFactory : MonoBehaviour
     [Header("Scale (brief 19: the room-haunt)")]
     [Tooltip("Height in metres of a size-1 ghost. The web soldier is 2.25 units tall, so the body scale " +
              "(mesh, bob, drift, particles, hit centre) is this / 2.25. Record size multiplies it.")]
-    [SerializeField] float ghostHeightM = 0.15f;
+    [SerializeField] float ghostHeightM = 0.45f; // brief 24: 45 cm (brief 23: 15 cm)
 
     [Header("March (room metres; the web's 2 m-ghost numbers no longer apply)")]
-    [Tooltip("A 3 m room in about 24 s (brief 23: half of 0.25). Times wave growth, the record's speed (0.45-1.35) and the jitter.")]
+    [Tooltip("A 3 m room in about 24 s. Brief 24: kept at 0.125 (not halved again): at 45 cm that is already a slow, heavy stalk, a step every ~1.5 s. Times wave growth, the record's speed (0.45-1.35) and the jitter.")]
     [SerializeField] float marchSpeedMps = 0.125f;
-    [Tooltip("Horizontal distance from the head that costs a life: the ghost is at your feet. Brief 23: 0.10 x 3.")]
-    [SerializeField] float reachM = 0.30f;
+    [Tooltip("Horizontal distance from the head that costs a life: the ghost is at your feet. Brief 24: 0.45 m (one body height), not 1.5 m: it must stay under arm's reach (~0.7 m) or no ghost could ever be grabbed, squashed or pounded before it scores.")]
+    [SerializeField] float reachM = 0.45f;
     [SerializeField] float driftAmplitude = 0.15f; // web: waves.ts DRIFT_AMPLITUDE, body units
     [SerializeField] float driftRadPerS = 0.65f; // web: waves.ts DRIFT_RAD_PER_S 1.3, halved (brief 23)
     [Tooltip("web makeMarchGhost: speed * (0.9 + rand * 0.2)")]
@@ -63,21 +64,34 @@ public class GhostFactory : MonoBehaviour
     [Tooltip("Scale up from 0 when a ghost crawls out of the room, ms.")]
     [SerializeField] float materialiseMs = 200f;
 
-    [Header("Climb (scene obstacles from RoomScene)")]
-    [Tooltip("Seconds between the forward probes (the brief's raycast every 100 ms).")]
+    [Header("Room walking (brief 24: raycasts on RoomScene's colliders)")]
+    [Tooltip("Seconds between the forward (knee-height) probes.")]
     [SerializeField] float probeIntervalS = 0.1f;
-    [Tooltip("How far ahead the probe looks, metres: about a ghost's depth.")]
-    [SerializeField] float probeAheadM = 0.06f;
-    [SerializeField] float climbSpeedMps = 0.075f;
-    [SerializeField] float descendSpeedMps = 0.15f;
+    [Tooltip("Seconds between the downward ground probes (the brief: every 500 ms).")]
+    [SerializeField] float groundProbeS = 0.5f;
+    [Tooltip("How far past the body's front the forward probe looks, metres.")]
+    [SerializeField] float probeAheadM = 0.10f;
+    [Tooltip("Knee height as a share of the body height: the forward probe's height and the biggest rise walked onto.")]
+    [SerializeField] float kneeK = 0.25f;
+    [Tooltip("Body radius as a share of the body height (a 45 cm soldier is 16 cm wide).")]
+    [SerializeField] float bodyRadiusK = 0.18f;
+    [Tooltip("A drop deeper than this under the feet is an edge: the ghost falls.")]
+    [SerializeField] float stepDownM = 0.04f;
+    [Tooltip("The highest top climbed, metres above the current ground; anything higher is walked around.")]
+    [SerializeField] float climbMaxM = 1.0f;
+    [Tooltip("The top is probed this far past the face, metres.")]
+    [SerializeField] float topInsetM = 0.06f;
+    [SerializeField] float climbSpeedMps = 0.15f;
+    [Tooltip("Seconds a blocked ghost walks sideways along the obstacle before heading for the player again.")]
+    [SerializeField] float detourS = 1.2f;
 
     [Header("Lift (GhostGrab)")]
     [SerializeField] float struggleHz = 4f;
-    [SerializeField] float struggleAmpM = 0.012f;
+    [SerializeField] float struggleAmpM = 0.036f;
     [SerializeField] float struggleDeg = 20f;
     [SerializeField] float gravity = 9.8f;
-    [Tooltip("A thrown ghost damages every other ghost whose centre passes this close, metres.")]
-    [SerializeField] float throwHitRadiusM = 0.09f;
+    [Tooltip("A thrown ghost damages every other ghost whose centre passes this close, metres. Brief 24: x3.")]
+    [SerializeField] float throwHitRadiusM = 0.27f;
     [SerializeField] float throwTumbleDegPerS = 900f;
     [Tooltip("Hit centre height of a size-1 soldier in body units (FlickSweep.hitCentreHeight, web 1.1).")]
     [SerializeField] float centreHeight = 1.1f;
@@ -86,8 +100,8 @@ public class GhostFactory : MonoBehaviour
     [Tooltip("Share of spawns that are the crawler.glb: 12 of the registry's 100 variants were crawlers.")]
     [SerializeField] float crawlerShare = 0.12f;
     [SerializeField] float crawlerSpeedMul = 0.5f;
-    [Tooltip("Crawlers are already low: they stop nearer than the others. Brief 23: 0.06 x 3.")]
-    [SerializeField] float crawlerReachM = 0.18f;
+    [Tooltip("Crawlers are already low: they stop nearer than the others. Brief 24: 0.30 for 45 cm.")]
+    [SerializeField] float crawlerReachM = 0.30f;
     [Tooltip("One reach-and-plant plus one pull, seconds. Brief 23: 0.9 x 2, so the half-speed drag covers the same ground per pull.")]
     [SerializeField] float crawlCycleS = 1.8f;
     [Tooltip("Mesh metres: the planted hands sit this far ahead of the origin (build_bodies.py prints it).")]
@@ -188,9 +202,50 @@ public class GhostFactory : MonoBehaviour
     public float FloorY => room != null && room.Ready ? room.FloorY : 0f;
     public float MaterialiseMs => materialiseMs;
     public float ProbeIntervalS => probeIntervalS;
+    public float GroundProbeS => groundProbeS;
     public float ProbeAheadM => probeAheadM;
+    public float KneeK => kneeK;
+    public float BodyRadiusK => bodyRadiusK;
+    public float StepDownM => stepDownM;
+    public float TopInsetM => topInsetM;
     public float ClimbSpeedMps => climbSpeedMps;
-    public float DescendSpeedMps => descendSpeedMps;
+    public float DetourS => detourS;
+    /// <summary>After a climb: walk this far onto the top before the ground probe runs (centre past the lip).</summary>
+    public float MountM(float bodyHeight) => 2f * bodyRadiusK * bodyHeight + topInsetM;
+
+    const float RayUp = 0.02f;
+
+    /// <summary>The ground under a Horde-local point (= world): a raycast down onto the room colliders,
+    /// else the walking floor.</summary>
+    public float GroundBelow(Vector3 from)
+    {
+        return Physics.Raycast(from, Vector3.down, out RaycastHit hit, 10f, RoomScene.Mask, QueryTriggerInteraction.Ignore)
+            ? hit.point.y
+            : FloorY;
+    }
+
+    /// <summary>A room face ahead within dist (walls, furniture sides). Up-facing hits are not faces.</summary>
+    public bool ForwardHit(Vector3 from, Vector3 dir, float dist, out Vector3 point)
+    {
+        point = default;
+        if (!Physics.Raycast(from, dir, out RaycastHit hit, dist, RoomScene.Mask, QueryTriggerInteraction.Ignore)) return false;
+        if (hit.normal.y > 0.7f) return false;
+        point = hit.point;
+        return true;
+    }
+
+    /// <summary>The top over p, if it is a surface between a knee-step and climbMaxM above ground. A
+    /// taller obstacle holds the ray's start inside it, so the ray finds only what is under it: no climb.</summary>
+    public bool ClimbableTop(Vector3 p, float ground, out float top)
+    {
+        top = ground;
+        Vector3 from = new Vector3(p.x, ground + climbMaxM + RayUp, p.z);
+        if (!Physics.Raycast(from, Vector3.down, out RaycastHit hit, climbMaxM + 2f * RayUp, RoomScene.Mask, QueryTriggerInteraction.Ignore))
+            return false;
+        if (hit.normal.y < 0.7f) return false;
+        top = hit.point.y;
+        return top > ground + stepDownM && top <= ground + climbMaxM;
+    }
     public float StruggleHz => struggleHz;
     public float StruggleAmpM => struggleAmpM;
     public float StruggleDeg => struggleDeg;

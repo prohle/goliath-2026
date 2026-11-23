@@ -45,11 +45,18 @@ public class RoomScene : MonoBehaviour
     [SerializeField] float wallMinHeightM = 1.2f;
     [SerializeField] float ceilingMinM = 1.9f;
     [SerializeField] float cornerMatchM = 0.15f;
-    [Tooltip("A spawn sits this far off the wall or furniture, into the room.")]
-    [SerializeField] float spawnOffsetM = 0.09f; // brief 23: x3 for 15 cm ghosts
-    [Tooltip("Top spawns sit this far inside the furniture's top edge.")]
-    [SerializeField] float topInsetM = 0.06f;
+    [Tooltip("A spawn sits this far off the wall or furniture, into the room. Brief 24: x3 for 45 cm ghosts.")]
+    [SerializeField] float spawnOffsetM = 0.27f;
+    [Tooltip("Top spawns sit this far inside the furniture's top edge (at most half the top).")]
+    [SerializeField] float topInsetM = 0.18f;
     [SerializeField] float minObstacleHeightM = 0.09f;
+    [Tooltip("Brief 24: wall colliders are this thick, set behind the wall plane.")]
+    [SerializeField] float wallThicknessM = 0.1f;
+
+    /// <summary>Brief 24: the physics layer of the room colliders (an unnamed user layer; the ghosts and
+    /// hands have no colliders on it). Ghost raycasts use Mask.</summary>
+    public const int Layer = 30;
+    public static int Mask => 1 << Layer;
 
     struct Obstacle
     {
@@ -67,7 +74,7 @@ public class RoomScene : MonoBehaviour
         }
 
         public Vector3 Corner(float su, float sv, float y, float inset) =>
-            ToWorld(C + U * (su * (Hu - inset)) + V * (sv * (Hv - inset)), y);
+            ToWorld(C + U * (su * Mathf.Max(Hu - inset, Hu * 0.5f)) + V * (sv * Mathf.Max(Hv - inset, Hv * 0.5f)), y);
     }
 
     struct Wall
@@ -75,6 +82,7 @@ public class RoomScene : MonoBehaviour
         public Vector3 A; // bottom seam ends, at floor height
         public Vector3 B;
         public Vector3 Normal;
+        public float Height;
     }
 
     enum State { WaitingPermission, Fetching, Locating, Ready, Failed }
@@ -87,6 +95,30 @@ public class RoomScene : MonoBehaviour
     float nextPoll;
     float locateDeadline;
     int pendingLocates;
+    Transform colliderRoot;
+    Transform floorBox;
+
+    /// <summary>
+    /// Brief 24: the walking floor exists from the first frame (a 40 m box whose top is y 0, the tracking
+    /// floor), so the ghosts' ground raycasts always land; Build moves it to the scene floor and adds the
+    /// walls and furniture.
+    /// </summary>
+    void Awake()
+    {
+        colliderRoot = new GameObject("Room Colliders").transform;
+        floorBox = AddBox("Floor", new Vector3(0f, -0.05f, 0f), Quaternion.identity, new Vector3(40f, 0.1f, 40f)).transform;
+        Physics.SyncTransforms();
+    }
+
+    BoxCollider AddBox(string name, Vector3 centre, Quaternion rot, Vector3 size)
+    {
+        var go = new GameObject(name) { layer = Layer };
+        go.transform.SetParent(colliderRoot, false);
+        go.transform.SetPositionAndRotation(centre, rot);
+        var box = go.AddComponent<BoxCollider>();
+        box.size = size;
+        return box;
+    }
 
     /// <summary>True once the room is read and at least one spawn edge exists.</summary>
     public bool Ready => state == State.Ready && edges.Count > 0;
@@ -247,7 +279,7 @@ public class RoomScene : MonoBehaviour
                 sorted.Sort((x, y) => x.y.CompareTo(y.y));
                 Vector3 n = Flat(pl.Normal);
                 if (Vector3.Dot(Flat(roomCentre - pl.Pos), n) < 0f) n = -n; // into the room
-                walls.Add(new Wall { A = OnFloor(sorted[0]), B = OnFloor(sorted[1]), Normal = n });
+                walls.Add(new Wall { A = OnFloor(sorted[0]), B = OnFloor(sorted[1]), Normal = n, Height = hi - FloorY });
             }
             else if (pl.Normal.y > 0.9f && pl.Pos.y > FloorY + minObstacleHeightM && pl.Pos.y < ceilingMinM)
             {
@@ -300,10 +332,36 @@ public class RoomScene : MonoBehaviour
         }
 
         state = State.Ready;
+        BuildColliders(walls);
         Debug.Log($"RoomScene: {anchors.Count} anchors -> {planes.Count} planes, {volumes.Count} volumes; " +
                   $"floor y {FloorY:F2}{(haveFloor ? "" : " (none found, using 0)")}, {walls.Count} walls, " +
-                  $"{obstacles.Count} obstacles, {edges.Count} spawn edges.");
+                  $"{obstacles.Count} obstacles, {edges.Count} spawn edges; colliders: floor + {walls.Count} walls + " +
+                  $"{obstacles.Count} furniture boxes on layer {Layer}.");
         if (edges.Count == 0) Debug.Log("RoomScene: no walls or furniture in the scene model; spawning from the floor ring.");
+    }
+
+    /// <summary>Brief 24: the room as static box colliders: the floor at the scene floor, each wall a
+    /// slab behind its plane, each obstacle a box from the floor to its top (a table is solid to climb).</summary>
+    void BuildColliders(List<Wall> walls)
+    {
+        floorBox.position = new Vector3(0f, FloorY - 0.05f, 0f);
+        foreach (Wall w in walls)
+        {
+            Vector3 along = w.B - w.A;
+            float len = along.magnitude;
+            if (len < 1e-3f) continue;
+            float h = Mathf.Max(w.Height, wallMinHeightM);
+            Vector3 c = 0.5f * (w.A + w.B) + Vector3.up * (h * 0.5f) - w.Normal * (wallThicknessM * 0.5f);
+            AddBox("Wall", c, Quaternion.LookRotation(w.Normal, Vector3.up), new Vector3(len, h, wallThicknessM));
+        }
+        foreach (Obstacle o in obstacles)
+        {
+            float h = o.Top - FloorY;
+            Vector3 c = ToWorld(o.C, FloorY + h * 0.5f);
+            Quaternion rot = Quaternion.LookRotation(new Vector3(o.V.x, 0f, o.V.y), Vector3.up);
+            AddBox("Furniture", c, rot, new Vector3(2f * o.Hu, h, 2f * o.Hv));
+        }
+        Physics.SyncTransforms();
     }
 
     void AddObstacle(Vector3 pos, Quaternion rot, Vector3 localCentre, Vector3 localExtents)

@@ -12,10 +12,17 @@ using UnityEngine;
 /// </summary>
 public class FlickRecognizer : MonoBehaviour
 {
-    [Header("Classification (web flick.ts, screen px and ms)")]
-    [SerializeField] float minSpeedPxPerMs = 1.2f; // web: flick.ts FLICK_MIN_SPEED
-    [SerializeField] float maxLengthPx = 180f; // web: flick.ts FLICK_MAX_LEN
-    [SerializeField] float minLengthPx = 30f; // web: flick.ts FLICK_MIN_LEN
+    // Brief 24 ("just touching it, it dies"): the web px gates (1.2 px/ms, 30-180 px) at 0.4 m from the
+    // eye accepted any 0.46-0.69 m/s hand motion, i.e. reaching for a ghost, and rejected real fast
+    // flicks (over 180 px). The Quest classifies in fingertip metres instead; px is only the sweep.
+    [Header("Classification (brief 24: fingertip metres, ms)")]
+    [Tooltip("Net fingertip displacement over the window / its duration. Reaching is under ~1 m/s, a flick 2-3 m/s.")]
+    [SerializeField] float minSpeedMps = 1.5f;
+    [Tooltip("Net fingertip displacement, start to end of the window. Tracking jitter is millimetres.")]
+    [SerializeField] float minLengthM = 0.06f;
+    [SerializeField] float maxLengthM = 0.45f;
+    [Tooltip("The newest interval must still move at this share of minSpeedMps: a one-frame tracking pop that stays put is not a stroke.")]
+    [SerializeField] float lastIntervalShare = 0.5f;
     [SerializeField] int minSamples = 3; // web: flick.ts FLICK_MIN_SAMPLES
     [SerializeField] float windowMs = 100f; // web: flick.ts FLICK_WINDOW_MS
     [SerializeField] float minDepth = 0.1f; // web main.ts rebuildHash skips depth < 0.1
@@ -51,7 +58,24 @@ public class FlickRecognizer : MonoBehaviour
         public OVRHand Hand;
         public OVRSkeleton Skeleton;
         public Transform Tip;
+        public float PausedUntil = -1f;
         public readonly List<Sample> Samples = new List<Sample>();
+    }
+
+    public float MinSpeedMps => minSpeedMps;
+
+    /// <summary>
+    /// Brief 24: no flick from this hand until unscaled time `until` (GhostGrab: a hand slowly in grab
+    /// range, pinching or holding; HandSmash: a fist). Clears the stroke so far.
+    /// </summary>
+    public void Pause(OVRHand hand, float until)
+    {
+        for (int i = 0; i < hands.Count; i++)
+        {
+            if (hands[i].Hand != hand) continue;
+            if (until > hands[i].PausedUntil) hands[i].PausedUntil = until;
+            hands[i].Samples.Clear();
+        }
     }
 
     readonly List<HandTrack> hands = new List<HandTrack>();
@@ -131,15 +155,25 @@ public class FlickRecognizer : MonoBehaviour
         bool ok = h.Tip != null && h.Hand != null && h.Hand.IsTracked &&
                   (!requireHighConfidence || h.Hand.HandConfidence == OVRHand.TrackingConfidence.High);
         List<Sample> s = h.Samples;
-        if (!ok)
+        if (!ok || Time.unscaledTime < h.PausedUntil)
         {
-            s.Clear(); // a tracking gap ends the stroke
+            s.Clear(); // a tracking gap or a pause ends the stroke
             return;
         }
         s.Add(new Sample { Pos = h.Tip.position, TMs = now });
         // web onMove: keep the last windowMs, never fewer than 2 samples
         while (s.Count > 2 && now - s[0].TMs > windowMs) s.RemoveAt(0);
-        if (s.Count < 2) return;
+        if (s.Count < minSamples) return;
+
+        float duration = (float)(now - s[0].TMs);
+        if (duration <= 0f || duration > windowMs) return;
+        float net = Vector3.Distance(s[s.Count - 1].Pos, s[0].Pos);
+        float speedMps = net / (duration * 0.001f);
+        float lastDt = (float)(s[s.Count - 1].TMs - s[s.Count - 2].TMs) * 0.001f;
+        float lastMps = lastDt > 0f ? Vector3.Distance(s[s.Count - 1].Pos, s[s.Count - 2].Pos) / lastDt : 0f;
+        bool isFlick = net >= minLengthM && net <= maxLengthM && speedMps >= minSpeedMps &&
+                       lastMps >= minSpeedMps * lastIntervalShare;
+        if (!isFlick) return;
 
         px.Clear();
         for (int i = 0; i < s.Count; i++)
@@ -149,14 +183,7 @@ public class FlickRecognizer : MonoBehaviour
         }
         float length = 0f;
         for (int i = 1; i < px.Count; i++) length += Vector2.Distance(px[i], px[i - 1]);
-        float duration = (float)(now - s[0].TMs);
-        float speed = duration > 0f ? length / duration : 0f;
-        bool isFlick = px.Count >= minSamples &&
-                       duration <= windowMs &&
-                       speed > minSpeedPxPerMs &&
-                       length >= minLengthPx &&
-                       length < maxLengthPx;
-        if (!isFlick) return;
+        float speed = length / duration;
 
         Flick flick = new Flick
         {
@@ -168,6 +195,7 @@ public class FlickRecognizer : MonoBehaviour
             SpeedPxPerMs = speed,
         };
         s.Clear(); // web: one flick, one sweep
+        Debug.Log($"[GOLIATH flick] t={Time.unscaledTime:F2}: {net * 100f:F1} cm at {speedMps:F2} m/s over {duration:F0} ms");
         OnFlick?.Invoke(flick);
     }
 

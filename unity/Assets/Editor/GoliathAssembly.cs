@@ -604,15 +604,13 @@ public static class GoliathAssembly
         SetSerialized(hand, "HandType", p => p.intValue = handType);
         SetSerialized(skeleton, "_skeletonType", p => p.intValue = SkeletonFor(left));
         SetSerialized(mesh, "_meshType", p => p.intValue = MeshFor(left));
-        // Brief 19: the player sees their tracked hands (the Meta hand mesh over passthrough).
+        // Brief 24: the Meta hand mesh is never drawn (passthrough shows the real hand); HandRings draws the
+        // boundary and switches both off again at runtime, because OVRMeshRenderer re-enables the skin.
         var skin = go.GetComponent<SkinnedMeshRenderer>();
         var meshRenderer = go.GetComponent<OVRMeshRenderer>();
         if (skin == null || meshRenderer == null) throw new Exception("OVRHandPrefab lacks SkinnedMeshRenderer/OVRMeshRenderer");
-        var handMat = AssetDatabase.LoadAssetAtPath<Material>(HandMaterialPath);
-        if (handMat == null) throw new Exception("M_GhostHand missing: step 5 must succeed first");
-        skin.sharedMaterial = handMat; // brief 23: an outline, the real hand visible through it
-        skin.enabled = true;
-        meshRenderer.enabled = true;
+        skin.enabled = false;
+        meshRenderer.enabled = false;
         PrefabUtility.RecordPrefabInstancePropertyModifications(skin);
         PrefabUtility.RecordPrefabInstancePropertyModifications(meshRenderer);
     }
@@ -678,7 +676,8 @@ public static class GoliathAssembly
 
         AddHand(handPrefab, leftAnchor, true);
         AddHand(handPrefab, rightAnchor, false);
-        Done("OVRHandPrefab under Left/RightHandAnchor (hand, skeleton, mesh types set; hand mesh rendered in M_GhostHand; skeleton " +
+        Done("OVRHandPrefab under Left/RightHandAnchor (hand, skeleton, mesh types set; hand mesh off, HandRings draws " +
+             "the wrist and fingertip rings; skeleton " +
              (OpenXrSkeleton() ? "OpenXR" : "OVR") + ")");
 
         var game = new GameObject("Game");
@@ -691,6 +690,8 @@ public static class GoliathAssembly
         game.AddComponent<GameManager>();
         game.AddComponent<RoomScene>();
         game.AddComponent<GhostGrab>();
+        game.AddComponent<HandRings>();
+        game.AddComponent<HandSmash>();
         SetSerialized(factory, "ghostMaterial", p => p.objectReferenceValue = ghost);
         SetSerialized(factory, "unlitMaterial", p => p.objectReferenceValue = unlit);
         SetSerialized(factory, "vertexColourMaterial", p => p.objectReferenceValue =
@@ -702,7 +703,7 @@ public static class GoliathAssembly
             for (int i = 0; i < glbs.Count; i++) p.GetArrayElementAtIndex(i).objectReferenceValue = glbs[i];
         });
         Done("Game at origin: FlickRecognizer, FlickSweep, GhostFactory, WaveManager, KillJuice, GameManager, " +
-             "RoomScene, GhostGrab; " +
+             "RoomScene, GhostGrab, HandRings, HandSmash; " +
              "GhostFactory ghostMaterial = M_Ghost, unlitMaterial = M_Unlit, models = " + glbs.Count + " glbs (" +
              CreatureCount(glbs) + " creatures)");
 
@@ -1044,7 +1045,7 @@ public static class GoliathAssembly
         foreach (bool left in new[] { true, false })
         {
             string side = left ? "Left" : "Right";
-            check("OVRHandPrefab under " + side + "HandAnchor with " + side + " hand/skeleton/mesh types, mesh rendered in M_GhostHand", () =>
+            check("OVRHandPrefab under " + side + "HandAnchor with " + side + " hand/skeleton/mesh types, hand mesh off (brief 24)", () =>
             {
                 var anchor = rig.transform.Find("TrackingSpace/" + side + "HandAnchor");
                 var hand = anchor != null ? anchor.GetComponentInChildren<OVRHand>(true) : null;
@@ -1052,8 +1053,8 @@ public static class GoliathAssembly
                 var skeleton = hand.GetComponent<OVRSkeleton>();
                 var mesh = hand.GetComponent<OVRMesh>();
                 var skin = hand.GetComponent<SkinnedMeshRenderer>();
-                if (skin == null || !skin.enabled) return false; // brief 19: hands visible
-                if (skin.sharedMaterial == null || skin.sharedMaterial.shader.name != HandShader) return false; // brief 23
+                var meshRenderer = hand.GetComponent<OVRMeshRenderer>();
+                if (skin == null || skin.enabled || meshRenderer == null || meshRenderer.enabled) return false; // brief 24: rings only
                 return ReadInt(hand, "HandType") == (int)(left ? OVRHand.Hand.HandLeft : OVRHand.Hand.HandRight) &&
                        skeleton != null && ReadInt(skeleton, "_skeletonType") == SkeletonFor(left) &&
                        mesh != null && ReadInt(mesh, "_meshType") == MeshFor(left);
@@ -1061,11 +1062,12 @@ public static class GoliathAssembly
         }
 
         var game = GameObject.Find("Game");
-        check("Game has all eight scripts", () =>
+        check("Game has all ten scripts", () =>
             game != null && game.GetComponent<FlickRecognizer>() != null && game.GetComponent<FlickSweep>() != null &&
             game.GetComponent<GhostFactory>() != null && game.GetComponent<WaveManager>() != null &&
             game.GetComponent<KillJuice>() != null && game.GetComponent<GameManager>() != null &&
-            game.GetComponent<RoomScene>() != null && game.GetComponent<GhostGrab>() != null);
+            game.GetComponent<RoomScene>() != null && game.GetComponent<GhostGrab>() != null &&
+            game.GetComponent<HandRings>() != null && game.GetComponent<HandSmash>() != null);
         var factory = game != null ? game.GetComponent<GhostFactory>() : null;
         check("GhostFactory ghostMaterial = M_Ghost, unlitMaterial = M_Unlit", () =>
         {

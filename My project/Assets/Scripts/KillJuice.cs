@@ -89,6 +89,7 @@ public class KillJuice : MonoBehaviour
     Transform[] pTf;
     Vector3[] pVel;
     float[] pAge;
+    float[] pScale;
     float shakeAt = -1e9f;
     bool shakeMulti;
     readonly List<Label> labels = new List<Label>();
@@ -115,6 +116,7 @@ public class KillJuice : MonoBehaviour
         pTf = new Transform[particleCapacity];
         pVel = new Vector3[particleCapacity];
         pAge = new float[particleCapacity];
+        pScale = new float[particleCapacity];
         Transform root = new GameObject("Particles").transform;
         for (int i = 0; i < particleCapacity; i++)
         {
@@ -132,17 +134,18 @@ public class KillJuice : MonoBehaviour
         }
     }
 
-    /// <summary>Juice for ghosts a flick just killed (web scoreKills with fistKill = false).</summary>
-    public void Kill(IReadOnlyList<Ghost> killed)
+    /// <summary>Juice for ghosts a flick just killed (web scoreKills with fistKill = false). big: the
+    /// fist smash's shake (brief 24), the multi-kill amplitude whatever the count.</summary>
+    public void Kill(IReadOnlyList<Ghost> killed, bool big = false)
     {
         if (killed.Count == 0) return;
         bool multi = killed.Count >= multiKill;
         float s = factory.WorldScale;
         float h = sweep != null ? sweep.HitCentreHeight : 1.1f;
         for (int i = 0; i < killed.Count; i++)
-            SpawnParticles(killed[i].transform.position + Vector3.up * (h * s * killed[i].HeightK));
+            SpawnParticles(killed[i].transform.position + Vector3.up * (h * s * killed[i].HeightK), killed[i].Size);
         shakeAt = Time.unscaledTime;
-        shakeMulti = multi;
+        shakeMulti = multi || big;
         source.PlayOneShot(multi ? thudMulti : thud);
         int pts = killed.Count * pointsPerKill;
         string label = multi ? $"+{pts} BANISHED" : $"+{pts}";
@@ -184,9 +187,11 @@ public class KillJuice : MonoBehaviour
         return t;
     }
 
-    void SpawnParticles(Vector3 at)
+    /// <summary>The burst at body scale (WorldScale follows ghostHeightM, so 45 cm ghosts get a 3x burst
+    /// over brief 23's) times the record's size; size, speed and gravity scale together, so the arc keeps its shape.</summary>
+    void SpawnParticles(Vector3 at, float sizeK)
     {
-        float s = factory.WorldScale;
+        float s = factory.WorldScale * sizeK;
         int made = 0;
         for (int i = 0; i < particleCapacity && made < particlesPerKill; i++)
         {
@@ -195,6 +200,7 @@ public class KillJuice : MonoBehaviour
             float outward = outwardMin + Random.value * outwardRange;
             pVel[i] = new Vector3(Mathf.Cos(a) * outward, upMin + Random.value * upRange, Mathf.Sin(a) * outward) * s;
             pTf[i].position = at;
+            pScale[i] = s;
             pAge[i] = 0f;
             pTf[i].gameObject.SetActive(true);
             made++;
@@ -227,7 +233,6 @@ public class KillJuice : MonoBehaviour
         float dt = Mathf.Min(Time.deltaTime, 0.05f);
         Transform head = recognizer.Head;
         Quaternion face = head != null ? head.rotation : Quaternion.identity;
-        float s = factory.WorldScale;
 
         // particles: web ParticleSystem.update, shrink to fade
         if (pTf != null)
@@ -242,10 +247,10 @@ public class KillJuice : MonoBehaviour
                     pTf[i].gameObject.SetActive(false);
                     continue;
                 }
-                pVel[i].y -= gravity * s * dt;
+                pVel[i].y -= gravity * pScale[i] * dt;
                 pTf[i].position += pVel[i] * dt;
                 pTf[i].rotation = face;
-                pTf[i].localScale = Vector3.one * (particleSize * s * (1f - pAge[i] / particleLifeMs));
+                pTf[i].localScale = Vector3.one * (particleSize * pScale[i] * (1f - pAge[i] / particleLifeMs));
             }
         }
 

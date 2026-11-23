@@ -149,6 +149,28 @@ public class GameManager : MonoBehaviour
         juice.Kill(killed);
     }
 
+    /// <summary>
+    /// Brief 24, HandSmash: the squash (an open hand pushed down onto ghosts) and the fist smash (a fist
+    /// pounded onto the ground) kill outright whatever their hp. Scored like flick kills, no bonus;
+    /// big = the fist's big shake.
+    /// </summary>
+    public void InstantKills(List<Ghost> hits, bool big)
+    {
+        if (state != State.Playing || hits.Count == 0) return;
+        killed.Clear();
+        for (int i = 0; i < hits.Count; i++)
+        {
+            if (!hits[i].Alive) continue;
+            hits[i].Kill();
+            killed.Add(hits[i]);
+        }
+        if (killed.Count == 0) return;
+        waves.Killed(killed.Count);
+        score += killed.Count * juice.PointsPerKill;
+        popAt = Time.unscaledTime * 1000f;
+        juice.Kill(killed, big);
+    }
+
     /// <summary>Called by GhostFactory when a ghost reaches the player.</summary>
     public void GhostReached(Ghost g)
     {
