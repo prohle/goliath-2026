@@ -7,16 +7,11 @@
   ],
   "toolAliases": {},
   "allowedTools": [
-    "@sim-tools/eval_suite",
-    "@sim-tools/run_episode",
-    "@sim-tools/render_clip"
+    "*"
   ],
   "mcpServers": {
-    "sim-tools": {
-      "command": "sim/.venv/bin/python",
-      "args": [
-        "sim/mcp_server.py"
-      ]
+    "unityMCP": {
+      "url": "http://localhost:8080/mcp"
     }
   },
   "resources": [
