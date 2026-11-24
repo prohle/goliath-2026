@@ -303,6 +303,24 @@ public class GhostFactory : MonoBehaviour
     Material litShared;
     Material glowShared;
     Material voidShared;
+    Material sceneryVoid;
+
+    /// <summary>Brief 39, no alpha on a living monster: the eye and void slots draw with GOLIATH/Monster Glow
+    /// (opaque, Geometry+1, Blend Off, ZWrite On). Missing shader: URP/Unlit forced opaque, logged loud.</summary>
+    Material MonsterGlow(string role)
+    {
+        Shader s = Shader.Find("GOLIATH/Monster Glow");
+        Material m;
+        if (s != null) m = new Material(s) { renderQueue = 2001, name = "Monster " + role };
+        else
+        {
+            Debug.LogError($"[GOLIATH opaque] GOLIATH/Monster Glow missing from the build: the {role} slot falls back to URP/Unlit forced opaque");
+            m = new Material(unlitMaterial) { name = "Monster " + role + " (fallback)" };
+            if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 0f);
+            RestoreOpaque(m);
+        }
+        return m;
+    }
     Material vertexShared;
     Transform horde;
     FlickRecognizer recognizer;
@@ -660,15 +678,15 @@ public class GhostFactory : MonoBehaviour
         }
         litShared = new Material(ghostMaterial);
         litShared.EnableKeyword("_EMISSION");
-        // Brief 31: opaque flesh on the URP/Lit fallback too (the crawler and the base bodies). It keeps the
-        // transparent-surface variant (the opaque one may be stripped from the build), drawn in the opaque range.
-        // Brief 38: and it no longer BLENDS at all: One/Zero on colour and alpha, so whatever alpha the
-        // variant computes, the body replaces what is behind it and the passthrough mask is 1.
+        // Brief 31: opaque flesh on the URP/Lit fallback too (the crawler and the base bodies). Brief 38: One/Zero.
+        // Brief 39, no alpha: M_Ghost is an opaque asset now (the opaque variant ships), and RestoreOpaque drops
+        // the transparent-surface keyword: no blend factor and no blend keyword on any living pixel.
         RestoreOpaque(litShared);
         litShared.renderQueue = 2450;
         if (litShared.HasProperty("_Smoothness")) litShared.SetFloat("_Smoothness", 0.22f); // matte flesh, no glassy highlight
-        glowShared = new Material(unlitMaterial);
-        voidShared = new Material(unlitMaterial);
+        glowShared = MonsterGlow("eye");
+        voidShared = MonsterGlow("void");
+        sceneryVoid = new Material(unlitMaterial); // brief 39: mounds and cracks keep their alpha fade (scenery, not a monster)
         if (vertexColourMaterial != null) vertexShared = new Material(vertexColourMaterial);
         else Debug.LogError("GhostFactory: Vertex Colour Material (M_GhostVC) is not assigned; creatures fall back to M_Ghost and render in their material colour only.");
 
@@ -833,7 +851,7 @@ public class GhostFactory : MonoBehaviour
         {
             if (mounds.Count >= moundPool) return;
             if (vertexShared == null) return;
-            m = GraveMound.Create(horde, vertexShared, voidShared);
+            m = GraveMound.Create(horde, vertexShared, sceneryVoid);
             mounds.Add(m);
         }
         m.Play(at, moundRadiusK * bodyHeight, moundHeightK * bodyHeight, riseDelayS, riseS);
@@ -850,8 +868,8 @@ public class GhostFactory : MonoBehaviour
             if (!cracks[i].Playing) { c = cracks[i]; break; }
         if (c == null)
         {
-            if (cracks.Count >= moundPool || voidShared == null) return;
-            c = WallCrack.Create(horde, voidShared);
+            if (cracks.Count >= moundPool || sceneryVoid == null) return;
+            c = WallCrack.Create(horde, sceneryVoid);
             cracks.Add(c);
         }
         c.Play(seam, normal, bodyHeight, riseDelayS, riseS * CrackRiseK);
@@ -1125,8 +1143,8 @@ public class GhostFactory : MonoBehaviour
     /// Brief 38: a live ghost renders 100% opaque; the only transparency in its life is death's dither.
     /// Every body (lit) slot must draw in the opaque range (queue under 2500; alpha-clip is fine), with no
     /// blending and depth written; every slot of a settled ghost (not rising, cracking out or entombed)
-    /// must hold alpha 1 in its property block, and an eye or wound slot may only add to the passthrough
-    /// mask (alpha source One). A violation is logged and corrected on the spot. Returns the violations.
+    /// must hold alpha 1 in its property block. Brief 39: the same opaque rules for EVERY slot (eyes, glow,
+    /// void too) plus no transparent-surface keyword. A violation is logged and corrected on the spot.
     /// </summary>
     public int GuardOpaque(Ghost g, string why)
     {
@@ -1148,21 +1166,18 @@ public class GhostFactory : MonoBehaviour
             r.GetPropertyBlock(probe, i);
             float a = probe.isEmpty ? 1f : probe.GetColor(BaseColorId).a;
             string fault = null;
-            if (role == SlotRole.Lit)
-            {
-                if (m.renderQueue >= 2500) fault = "transparent queue";
-                else if (Blends(m)) fault = "alpha blend";
-                else if (m.HasProperty("_ZWrite") && m.GetFloat("_ZWrite") < 0.5f) fault = "no depth write";
-            }
-            else if (m.HasProperty("_SrcBlendAlpha") && m.GetFloat("_SrcBlendAlpha") != (float)UnityEngine.Rendering.BlendMode.One)
-                fault = "eye/wound slot thins the passthrough mask";
+            // Brief 39, no alpha: EVERY slot of a living monster (body, eyes, glow, void) draws in the opaque range,
+            // never blends, writes depth and carries no transparent-surface keyword.
+            if (m.renderQueue >= 2500) fault = "transparent queue";
+            else if (Blends(m)) fault = "alpha blend";
+            else if (m.HasProperty("_ZWrite") && m.GetFloat("_ZWrite") < 0.5f) fault = "no depth write";
+            else if (TransparentKeyword(m) is string kw) fault = "blend keyword " + kw;
             if (fault == null && settled && a < 0.999f) fault = "alpha below 1";
             if (fault == null) continue;
             bad++;
             Debug.LogWarning($"[GOLIATH opaque] VIOLATION {g.name} slot {i} ({role}, {m.shader.name}) queue={m.renderQueue} alpha={a:F3}: " +
                              $"{fault} (at {why}); restored opaque");
-            if (role == SlotRole.Lit) RestoreOpaque(m);
-            else if (m.HasProperty("_SrcBlendAlpha")) m.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
+            RestoreOpaque(m);
             repaint |= a < 0.999f;
         }
         if (repaint) g.ForceRepaint();
@@ -1175,15 +1190,27 @@ public class GhostFactory : MonoBehaviour
         m.HasProperty("_DstBlend") && m.GetFloat("_DstBlend") != (float)UnityEngine.Rendering.BlendMode.Zero ||
         m.HasProperty("_DstBlendAlpha") && m.GetFloat("_DstBlendAlpha") != (float)UnityEngine.Rendering.BlendMode.Zero;
 
-    /// <summary>A body material back to opaque: no blending, depth on, the opaque range.</summary>
+    static readonly string[] BlendKeywords = { "_SURFACE_TYPE_TRANSPARENT", "_ALPHAPREMULTIPLY_ON", "_ALPHAMODULATE_ON" };
+
+    /// <summary>Brief 39: the first transparent-surface keyword the material carries, null when none.</summary>
+    static string TransparentKeyword(Material m)
+    {
+        for (int i = 0; i < BlendKeywords.Length; i++)
+            if (m.IsKeywordEnabled(BlendKeywords[i])) return BlendKeywords[i];
+        return null;
+    }
+
+    /// <summary>A monster material back to opaque: no blending, depth on, the opaque range, no blend keyword.</summary>
     static void RestoreOpaque(Material m)
     {
+        for (int i = 0; i < BlendKeywords.Length; i++) m.DisableKeyword(BlendKeywords[i]);
+        if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 0f);
         if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
         if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.Zero);
         if (m.HasProperty("_SrcBlendAlpha")) m.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
         if (m.HasProperty("_DstBlendAlpha")) m.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.Zero);
         if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 1f);
-        if (m.renderQueue >= 2500) m.renderQueue = m.HasProperty("_DstBlend") ? 2450 : 2000;
+        if (m.renderQueue >= 2500) m.renderQueue = 2001;
     }
 
     /// <summary>Brief 38: every live ghost every opaqueCheckEveryS, and the invariant's clean (or not) log.</summary>

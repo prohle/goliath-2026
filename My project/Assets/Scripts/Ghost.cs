@@ -193,6 +193,12 @@ public class Ghost : MonoBehaviour
     public bool Standing => standingNow || f.Frozen;
     /// <summary>Brief 27: inside a trap bubble (TrapBubble moves it).</summary>
     public bool Trapped => trapped;
+    /// <summary>Brief 39: standing on the ground habitat (not latched, not on a wall, the ceiling or a rope).</summary>
+    public bool OnGround => habitat == Habitat.Ground && !latched;
+    /// <summary>Brief 39: standing on the player's open palm (HandTouch places it every frame).</summary>
+    public bool Riding => riding;
+    /// <summary>Brief 39: the live contact dent 0..1 (a fingertip or the palm pressing it).</summary>
+    public float Dented => dentK;
     /// <summary>Brief 27: in the grave's pit, waiting for the dirt.</summary>
     public bool Entombed => entombed;
     /// <summary>Brief 27: a held ward is near: it flees (or cowers when cornered).</summary>
@@ -609,6 +615,7 @@ public class Ghost : MonoBehaviour
     /// <summary>Brief 31: off the player, the wall, the ceiling and the rope.</summary>
     void Unhook()
     {
+        riding = false; // brief 39: plucked or trapped off the palm
         latched = false;
         aimed = false;
         habitat = Habitat.Ground;
@@ -776,6 +783,89 @@ public class Ghost : MonoBehaviour
 
     /// <summary>GhostGrab: the pinch opened. A drop (isThrow false) falls unhurt: brief 26, a grab never
     /// kills. A throw flies with the hand's velocity and lands for 1 damage.</summary>
+    // --- brief 39: the hand is solid (contact dents) and the palm is terrain ---------------------------
+
+    bool riding;
+    bool rideWalking;
+    float dentK, dentVel, dentTarget;
+    Vector3 dentAxis = Vector3.forward;
+
+    /// <summary>HandTouch, every frame a fingertip or the palm presses this body: the deepest press this frame
+    /// wins. k 0..1, worldFrom: the contact point (the body flattens along centre-to-contact).</summary>
+    public void Dent(Vector3 worldFrom, float k)
+    {
+        if (!Alive || k <= dentTarget) return;
+        dentTarget = Mathf.Clamp01(k);
+        Vector3 a = Centre - worldFrom;
+        if (a.sqrMagnitude > 1e-8f) dentAxis = a.normalized;
+    }
+
+    /// <summary>Pressed: it follows the press in ~30 ms. Released: an underdamped spring back (about 4 Hz,
+    /// three or four visible wobbles), so a poke reads as flesh, not a scale snap.</summary>
+    void DentStep(float dt)
+    {
+        float target = dentTarget;
+        dentTarget = 0f;
+        if (target > dentK)
+        {
+            dentK = Mathf.Lerp(dentK, target, 1f - Mathf.Exp(-dt / 0.03f));
+            dentVel = 0f;
+            return;
+        }
+        dentVel += (-600f * (dentK - target) - 14f * dentVel) * dt;
+        dentK += dentVel * dt;
+        if (Mathf.Abs(dentK) < 1e-4f && Mathf.Abs(dentVel) < 1e-3f) dentK = dentVel = 0f;
+    }
+
+    Vector3 DentScale()
+    {
+        if (Mathf.Abs(dentK) < 1e-4f) return Vector3.one;
+        Vector3 l = Quaternion.Inverse(transform.rotation) * dentAxis;
+        float c = Mathf.Max(1f - 0.38f * dentK, 0.45f);
+        float bulge = 1f / Mathf.Sqrt(c);
+        return new Vector3(Mathf.Lerp(bulge, c, l.x * l.x), Mathf.Lerp(bulge, c, l.y * l.y), Mathf.Lerp(bulge, c, l.z * l.z));
+    }
+
+    /// <summary>HandTouch: it steps onto the open palm (or is scooped up). From now on RideAt places it.</summary>
+    public void Mount()
+    {
+        if (!Alive || Held) return;
+        Unhook();
+        riding = true;
+        flying = false;
+        thrown = false;
+        waving = false;
+        if (riseT >= 0f) { riseT = -1f; by = burrowY; }
+        crackT = -1f;
+        spawnMs = f.MaterialiseMs;
+    }
+
+    /// <summary>HandTouch, every frame on the palm: where the soles are and how it stands (world).</summary>
+    public void RideAt(Vector3 worldFeet, Quaternion worldRot, float walkedM)
+    {
+        transform.SetPositionAndRotation(worldFeet, worldRot);
+        Vector3 l = transform.localPosition;
+        bx = l.x;
+        by = l.y;
+        bz = l.z;
+        groundTarget = by;
+        rideWalking = walkedM > 1e-5f;
+        if (legs != null && rideWalking) gaitU += walkedM / Mathf.Max(legs.StrideM(f.WorldScale * meshK, f.StrideLegs), 1e-4f);
+    }
+
+    /// <summary>HandTouch: off the palm. Slid off a tilted hand or the hand lost: it falls, unhurt. Flung by a fast
+    /// hand: a throw (1 damage on landing, the throw rule).</summary>
+    public void Dismount(Vector3 worldVelocity, bool flung)
+    {
+        if (!riding) return;
+        riding = false;
+        flying = true;
+        thrown = flung;
+        hurtOnLand = flung;
+        vel = worldVelocity;
+        thrownHits.Clear();
+    }
+
     public void Drop(Vector3 worldVelocity, bool isThrow)
     {
         if (!Held) return;
@@ -910,6 +1000,7 @@ public class Ghost : MonoBehaviour
         float dt = Mathf.Min(Time.deltaTime, 0.05f); // web main loop caps dt at 50 ms
         bobT += dt;
         lifeT += dt;
+        DentStep(dt);
         if (!seen && lifeT >= 3f) LogSeen();
         if (scaleK != scaleTarget) scaleK = Mathf.MoveTowards(scaleK, scaleTarget, dt * 1.6f);
         if (puffT >= 0f) puffT += dt;
@@ -956,6 +1047,14 @@ public class Ghost : MonoBehaviour
                 screamAt = Time.unscaledTime + Random.Range(2.5f, 4f);
             }
             Struggle();
+            Gaze(dt);
+            Repaint(1f);
+            return;
+        }
+        if (riding)
+        {
+            // brief 39: on the palm. HandTouch moved the root; it stands (or ambles), watching your eyes.
+            Pose(HitPulse(dt));
             Gaze(dt);
             Repaint(1f);
             return;
@@ -1752,6 +1851,7 @@ public class Ghost : MonoBehaviour
     void Pose(Vector3 squash)
     {
         squash *= SizeMul();
+        if (Alive) squash = Vector3.Scale(squash, DentScale()); // brief 39: pressed by a finger or the palm
         PoseBody(squash);
         if (waving && Alive && !Held) WavePose();
         if (!Alive || Held) return;

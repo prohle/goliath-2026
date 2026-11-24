@@ -149,6 +149,15 @@ public class WaveManager : MonoBehaviour
     public float ClimbFor(int w) => w <= 2 ? earlyClimbK : Mathf.Min(1f + climbStep * (w - 3), climbCap);
     float RiserFor(int w) => w <= earlyRiserWaves ? Mathf.Max(riserShare, earlyRiserShare) : Mathf.Max(riserShare, 0.2f);
 
+    // Brief 39, the founder: "i also still only see them if i look down". The room was read (17 anchors, 6 walls,
+    // a ceiling) but the shares put nearly everyone on the floor. Every wave now opens with one ghost in each
+    // direction the founder looks: up (on the ceiling, near overhead), left and right (on or out of a wall on
+    // that side of the gaze), ahead (the far approach). Then the shares as before.
+    static readonly string[] Directions = { "up", "left", "right", "ahead" };
+    readonly System.Collections.Generic.List<string> dirQuota = new System.Collections.Generic.List<string>();
+    readonly int[] dirDone = new int[4];
+    int dirMiss;
+
     void Count(string kind)
     {
         mix.TryGetValue(kind, out int n);
@@ -235,6 +244,7 @@ public class WaveManager : MonoBehaviour
         spawned = 0;
         clock = 0f;
         rnd = new Mulberry32((uint)Wave);
+        DirectionsFor(Wave);
         bool walls = room != null && room.Ready && room.WallCount > 0;
         Debug.Log($"[GOLIATH wave] wave {Wave} starts: {size} ghosts over {Wave * spawnSecondsPerWave:F0} s, march x{SpeedFor(Wave):F2}, " +
                   $"climbers/perches x{ClimbFor(Wave):F2} (furniture {Mathf.Min(topShare * ClimbFor(Wave), 0.8f) * 100f:F0}%, crawlers on walls/ceiling " +
@@ -369,6 +379,78 @@ public class WaveManager : MonoBehaviour
         return kind.Length > 0 && SpawnIn(kind, rec, crawl, r, speedMul, head, Vector3.zero, 0f);
     }
 
+    void DirectionsFor(int wave)
+    {
+        if (wave > 1)
+            Debug.Log($"[GOLIATH room] wave {wave - 1} directions: up {dirDone[0]}, left {dirDone[1]}, right {dirDone[2]}, ahead {dirDone[3]}" +
+                      $"{(dirQuota.Count > 0 ? " (never placed: " + string.Join(", ", dirQuota) + ")" : "")}");
+        dirQuota.Clear();
+        for (int i = 0; i < dirDone.Length; i++) dirDone[i] = 0;
+        dirMiss = 0;
+        bool walls = room != null && room.Ready && room.WallCount > 0;
+        if (room == null || !room.Ready)
+        {
+            Debug.Log($"[GOLIATH room] wave {wave}: no room read ({(room != null ? room.Source : "none")}): floor ring only, no up/left/right");
+            return;
+        }
+        // the order is the wave's own, so the first ghost is not always overhead
+        var order = new System.Collections.Generic.List<string>(Directions);
+        for (int i = order.Count - 1; i > 0; i--)
+        {
+            int j = Mathf.Min((int)(rnd.Next() * (i + 1)), i);
+            (order[i], order[j]) = (order[j], order[i]);
+        }
+        foreach (string d in order)
+            if (d == "up" ? room.HasCeiling : d == "ahead" || walls) dirQuota.Add(d);
+        Debug.Log($"[GOLIATH room] wave {wave} opens with one ghost each way: {string.Join(", ", dirQuota)} " +
+                  $"(walls {room.WallCount}, ceiling {(room.HasCeiling ? "yes" : "no")})");
+    }
+
+    /// <summary>Brief 39: the next direction the wave owes, placed with this ghost. False: not placeable now.</summary>
+    bool SpawnDirection(string dir, Bestiary.Record rec, bool crawl, Func<float> r, float speedMul, Vector3 head)
+    {
+        Vector3 fwd = factory.HeadForwardLocal;
+        bool ok = false;
+        switch (dir)
+        {
+            case "up":
+                ok = SpawnIn("ceiling", rec, crawl, r, speedMul, head, Vector3.zero, 0f);
+                break;
+            case "left":
+            case "right":
+                float side = dir == "left" ? -1f : 1f;
+                // one side climbs out of the wall (emergence), the other walks on it (a climber), alternating by wave
+                bool emerge = (Wave % 2 == 0) == (dir == "left");
+                if (emerge) ok = SpawnWall(rec, crawl, r, speedMul, head, 0f, fwd, side);
+                if (!ok && room.TryPickWall(head, r, 0.6f, 3.2f, head.y + 0.25f, out Vector3 p, out Vector3 n, fwd, side) &&
+                    factory.Spawn(p, speedMul, rec, crawl, r, n, false, false, "wall " + dir))
+                {
+                    factory.LastSpawned.OnWall(n, wallLingerS * (1f + r()));
+                    lastSpawn = p;
+                    hasLast = true;
+                    Count("wall");
+                    ok = true;
+                }
+                break;
+            case "ahead":
+                ok = SpawnFar(rec, crawl, r, speedMul, head);
+                break;
+        }
+        if (!ok) return false;
+        dirDone[Array.IndexOf(Directions, dir)]++;
+        Ghost g = factory.LastSpawned;
+        if (g != null)
+        {
+            Vector3 to = g.transform.position - factory.HeadWorld;
+            float pitch = Mathf.Atan2(to.y, Flat(to)) * Mathf.Rad2Deg;
+            float yaw = Vector3.SignedAngle(factory.HeadForwardWorld.x * Vector3.right + factory.HeadForwardWorld.z * Vector3.forward,
+                                            new Vector3(to.x, 0f, to.z), Vector3.up);
+            Debug.Log($"[GOLIATH room] wave {Wave} {dir.ToUpperInvariant()}: {g.name} {g.Where}, {to.magnitude:F1} m from the eye, " +
+                      $"{yaw:F0} deg {(yaw < 0f ? "left" : "right")} of the gaze, {pitch:F0} deg {(pitch < 0f ? "down" : "up")}");
+        }
+        return true;
+    }
+
     /// <summary>Brief 31: one ghost in a habitat. at: a fixed point (the showcase), else picked. linger: 0 = the default.</summary>
     bool SpawnIn(string kind, Bestiary.Record rec, bool crawl, Func<float> r, float speedMul, Vector3 head, Vector3 at, float linger,
                  Vector3 wallNormal = default)
@@ -472,11 +554,12 @@ public class WaveManager : MonoBehaviour
 
     /// <summary>Brief 34, wall emergence: a seam blooms on the wall face at any height and the ghost pushes
     /// through, shoulders first, peels off and drops (a flyer drifts away). y: the height, 0 = any.</summary>
-    bool SpawnWall(Bestiary.Record rec, bool crawl, Func<float> r, float speedMul, Vector3 head, float y)
+    bool SpawnWall(Bestiary.Record rec, bool crawl, Func<float> r, float speedMul, Vector3 head, float y,
+                   Vector3 fwd = default, float side = 0f)
     {
         if (room == null || !room.Ready || room.WallCount == 0 || rec == null || !factory.CanRise(rec, crawl)) return false;
         float top = room.CeilingAt(head, out float cy) ? cy - 0.25f : factory.FloorY + 2.2f;
-        if (!room.TryPickWall(head, r, 0.9f, 4f, y > 0f ? factory.FloorY + y + 0.05f : top, out Vector3 p, out Vector3 n)) return false;
+        if (!room.TryPickWall(head, r, 0.9f, 4f, y > 0f ? factory.FloorY + y + 0.05f : top, out Vector3 p, out Vector3 n, fwd, side)) return false;
         if (y > 0f) p.y = factory.FloorY + y;
         if (!factory.Spawn(p, speedMul, rec, crawl, r, Vector3.up, false, false, "wall emerge", n)) return false;
         Debug.Log($"[GOLIATH wall] {factory.LastSpawned.name} phases out of a wall {p.y - factory.FloorY:F2} m up, {Flat(p - head):F1} m away " +
@@ -759,6 +842,21 @@ public class WaveManager : MonoBehaviour
         // Brief 34: flyers come by air (mid-air or out of a wall); then the far approach is the primary mode,
         // wall emergence a first-class second; edges, cracks, risers and perches stay the secondary rest.
         if (rec != null && rec.flies && !crawl && SpawnFlyer(rec, r, speedMul, head)) return true;
+        if (dirQuota.Count > 0 && !(rec != null && rec.flies && !crawl) && room != null && room.Ready)
+        {
+            if (SpawnDirection(dirQuota[0], rec, crawl, r, speedMul, head))
+            {
+                dirQuota.RemoveAt(0);
+                dirMiss = 0;
+                return true;
+            }
+            if (++dirMiss >= 3)
+            {
+                Debug.Log($"[GOLIATH room] wave {Wave}: {dirQuota[0].ToUpperInvariant()} could not be placed 3 times running (no surface there in reach): skipped");
+                dirQuota.RemoveAt(0);
+                dirMiss = 0;
+            }
+        }
         float u = r();
         if (!front && u < farShare && SpawnFar(rec, crawl, r, speedMul, head)) return true;
         if (!front && u >= farShare && u < farShare + wallShare && SpawnWall(rec, crawl, r, speedMul, head, 0f)) return true;

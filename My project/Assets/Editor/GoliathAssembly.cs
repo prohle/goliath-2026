@@ -286,9 +286,12 @@ public static class GoliathAssembly
         // scene model or the permission the game spawns from the floor ring.
         config.anchorSupport = OVRProjectConfig.AnchorSupport.Enabled;
         config.sceneSupport = OVRProjectConfig.FeatureSupport.Supported;
+        // Brief 39 (the purple orb when looking down): a passthrough app may suppress the system boundary
+        // visuals; BOUNDARY_VISIBILITY in the manifest, OVRManager asks for it once passthrough is up.
+        config.boundaryVisibilitySupport = OVRProjectConfig.FeatureSupport.Supported;
         OVRProjectConfig.CommitProjectConfig(config);
         Done("Meta project config: Quest 3 + 3S, Hands Only, hand tracking High, Passthrough Required, " +
-             "Anchor support Enabled, Scene support Supported (USE_SCENE in the manifest)");
+             "Anchor support Enabled, Scene support Supported (USE_SCENE in the manifest), boundary visibility Supported");
     }
 
     /// <summary>Meta XR Feature + hand tracking on (and Meta Quest Support on Android); the MR template's
@@ -423,7 +426,7 @@ public static class GoliathAssembly
 
     // Step 5 [recipe 5] ---------------------------------------------------------------------------
 
-    static Material MakeTransparent(string path, string shaderName, float cull, bool emission)
+    static Material MakeTransparent(string path, string shaderName, float cull, bool emission, bool opaque = false)
     {
         var shader = Shader.Find(shaderName);
         if (shader == null) throw new Exception("Shader '" + shaderName + "' not found: is URP installed and active?");
@@ -438,7 +441,7 @@ public static class GoliathAssembly
             mat.shader = shader;
         }
 
-        mat.SetFloat("_Surface", 1f);   // Transparent
+        mat.SetFloat("_Surface", opaque ? 0f : 1f);   // Transparent (brief 39: M_Ghost opaque)
         mat.SetFloat("_Blend", 0f);     // Alpha
         mat.SetFloat("_AlphaClip", 0f);
         mat.SetFloat("_Cull", cull);    // 2 = Back (render Front), 0 = Off (render Both)
@@ -457,7 +460,9 @@ public static class GoliathAssembly
     static void Materials()
     {
         EnsureFolder(MaterialsDir);
-        MakeTransparent(GhostMaterialPath, "Universal Render Pipeline/Lit", 2f, true);
+        // Brief 39, no alpha on a living monster: M_Ghost (the crawler's and base bodies' lit flesh) is opaque,
+        // so the opaque URP/Lit variant ships and the runtime copy needs no transparent keyword.
+        MakeTransparent(GhostMaterialPath, "Universal Render Pipeline/Lit", 2f, true, opaque: true);
         MakeTransparent(UnlitMaterialPath, "Universal Render Pipeline/Unlit", 0f, false);
         var vcShader = Shader.Find(VertexColourShader);
         if (vcShader == null) throw new Exception("Shader '" + VertexColourShader + "' not found: Assets/Shaders/GhostVertexColour.shader missing or failed to compile");
@@ -491,7 +496,7 @@ public static class GoliathAssembly
         hand.SetFloat("_RimPower", 2.2f);
         EditorUtility.SetDirty(hand);
         AssetDatabase.SaveAssets();
-        Done("Materials: M_Ghost (URP/Lit, transparent alpha, front face, emission), M_Unlit (URP/Unlit, transparent alpha, both faces), " +
+        Done("Materials: M_Ghost (URP/Lit, OPAQUE, front face, emission), M_Unlit (URP/Unlit, transparent alpha, both faces), " +
              "M_GhostVC (GOLIATH/Ghost Vertex Colour: the creatures' COLOR_0 palette, depth pre-pass), " +
              "M_GhostHand (GOLIATH/Ghost Hand: cold pale glove, 42% centre, 95% boundary)");
     }
@@ -659,6 +664,7 @@ public static class GoliathAssembly
         SetSerialized(manager, "_trackingOriginType", p => p.intValue = (int)OVRManager.TrackingOrigin.FloorLevel);
         SetSerialized(manager, "isInsightPassthroughEnabled", p => p.boolValue = true);
         SetSerialized(manager, "requestScenePermissionOnStartup", p => p.boolValue = true);
+        SetSerialized(manager, "shouldBoundaryVisibilityBeSuppressed", p => p.boolValue = true); // brief 39
 
         // Passthrough layer. In SDK 209 it is always an underlay on the reconstructed surface;
         // the old Projection Surface / Placement fields no longer exist (checked in the source).
@@ -706,6 +712,7 @@ public static class GoliathAssembly
         game.AddComponent<GameManager>();
         game.AddComponent<RoomScene>();
         game.AddComponent<GhostGrab>();
+        game.AddComponent<HandTouch>(); // brief 39: contact dents, the palm platform, the scoop
         var ghostHands = game.AddComponent<GhostHands>();
         SetSerialized(ghostHands, "handMaterial", p => p.objectReferenceValue =
             AssetDatabase.LoadAssetAtPath<Material>(HandMaterialPath));
@@ -1000,9 +1007,12 @@ public static class GoliathAssembly
         // Materials [recipe 5]
         var ghost = AssetDatabase.LoadAssetAtPath<Material>(GhostMaterialPath);
         var unlit = AssetDatabase.LoadAssetAtPath<Material>(UnlitMaterialPath);
-        Check("M_Ghost: URP/Lit, transparent, front face, emission", () =>
+        Check("M_Ghost: URP/Lit, opaque (brief 39), front face, emission", () =>
             ghost != null && ghost.shader.name == "Universal Render Pipeline/Lit" &&
-            ghost.GetFloat("_Surface") == 1f && ghost.GetFloat("_Cull") == 2f && ghost.IsKeywordEnabled("_EMISSION"));
+            ghost.GetFloat("_Surface") == 0f && !ghost.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT") &&
+            ghost.GetFloat("_Cull") == 2f && ghost.IsKeywordEnabled("_EMISSION"));
+        Check("GOLIATH/Monster Glow (the eye/void slots, opaque) in Resources", () =>
+            Shader.Find("GOLIATH/Monster Glow") != null && AssetDatabase.LoadAssetAtPath<Shader>("Assets/Resources/GoliathMonsterGlow.shader") != null);
         Check("M_Unlit: URP/Unlit, transparent, both faces", () =>
             unlit != null && unlit.shader.name == "Universal Render Pipeline/Unlit" &&
             unlit.GetFloat("_Surface") == 1f && unlit.GetFloat("_Cull") == 0f);
@@ -1019,9 +1029,8 @@ public static class GoliathAssembly
             var m = AssetDatabase.LoadAssetAtPath<Material>(VertexColourMaterialPath);
             return m != null && m.renderQueue <= (int)RenderQueue.GeometryLast;
         });
-        Check("M_Ghost / M_Unlit: alpha channel blends One/OneMinusSrcAlpha", () =>
-            ghost != null && unlit != null &&
-            ghost.GetFloat("_SrcBlendAlpha") == (float)UnityEngine.Rendering.BlendMode.One && ghost.GetFloat("_DstBlendAlpha") == (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha &&
+        Check("M_Unlit (effects, never a monster slot): alpha channel blends One/OneMinusSrcAlpha", () =>
+            unlit != null &&
             unlit.GetFloat("_SrcBlendAlpha") == (float)UnityEngine.Rendering.BlendMode.One && unlit.GetFloat("_DstBlendAlpha") == (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
 
         // Scene [recipe 6]

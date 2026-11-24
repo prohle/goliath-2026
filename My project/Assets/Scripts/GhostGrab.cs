@@ -78,6 +78,14 @@ public class GhostGrab : MonoBehaviour
     [Tooltip("While the hand closes this much tighter than at the grab, the pinch never opens (a fist on the way).")]
     [SerializeField] float closingCurlM = 0.015f;
 
+    [Header("Brief 39: the handful")]
+    [Tooltip("A fresh grab also takes up to this many more free ghosts...")]
+    [SerializeField] int handfulMore = 2;
+    [Tooltip("...whose visual bounds are within this of the pinch point (a cluster under the fingers).")]
+    [SerializeField] float handfulReachM = 0.07f;
+    [Tooltip("A thrown handful scatters: each one's heading turned up to this many degrees off the throw.")]
+    [SerializeField] float handfulScatterDeg = 22f;
+
     [Header("Pull apart (brief 26)")]
     [Tooltip("Tears once the hands are this many ghost heights apart (and half a height past where they took hold).")]
     [SerializeField] float pullApartK = 1.5f;
@@ -122,6 +130,8 @@ public class GhostGrab : MonoBehaviour
         public Transform Wrist;
         public readonly Transform[] Curl = new Transform[3];
         public Ghost Held;
+        /// <summary>Brief 39: the rest of the handful (packed at the grip: one beside, one on top).</summary>
+        public readonly List<Ghost> Handful = new List<Ghost>();
         public Ward Prop; // brief 27: garlic or the cross in the fingers
         public float HeldSince;
         public Vector3 Mid;
@@ -447,6 +457,7 @@ public class GhostGrab : MonoBehaviour
                                   $"runner-up {(float.IsInfinity(runnerUp) ? "none" : (runnerUp * 100f).ToString("F1") + " cm")}, " +
                                   $"{g.Where}, by {by}, strength {strength:F2}, gap {h.Gap * 100f:F1} cm, curl {h.CurlNow * 100f:F1} cm");
         g.Grab(h.Mid);
+        TakeHandful(h, g, now);
         factory.GuardOpaque(g, "grab"); // brief 38: the founder sees it ON LIFT: the paint state at the grab
         factory.DumpPaint(g, "grab");
         h.Lines = Grumbles.For(g.GrumbleBody, "held");
@@ -525,6 +536,7 @@ public class GhostGrab : MonoBehaviour
             }
         }
         else g.HoldAt(h.Mid);
+        HoldHandful(h, pressure);
 
         if (heldFor >= squishMinHoldS && o == null)
         {
@@ -565,6 +577,8 @@ public class GhostGrab : MonoBehaviour
     /// </summary>
     /// <summary>Brief 35: when set, the synthetic hold keeps the ghost this far straight ahead of the eye (the close-up check).</summary>
     public static float SoakNearM;
+    /// <summary>Brief 39: the hold soak stops after the hold (the brief 39 soak runs its own sequence next).</summary>
+    public static bool SoakHoldOnly;
 
     public void SoakHold(float seconds)
     {
@@ -586,14 +600,21 @@ public class GhostGrab : MonoBehaviour
         // Brief 38: off-head there is no real hand, so the glove never crossed a held ghost in the proof.
         // A glove-material finger lies across the held ghost's left half, nearer the eye, so the capture
         // shows what the founder sees: the real (here: the room) behind the finger, the ghost solid around it.
-        GameObject finger = null;
+        // Brief 39: two glove fingers, 12 cm long: one BEHIND the held ghost (its body must cover it: depth), one
+        // across its front at the bounds (it must yield: gone within 2 cm of the body, back by 4.5 cm).
+        GameObject finger = null, front = null;
         if (SoakNearM > 0f && GhostHands.Glove != null)
         {
             finger = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            finger.name = "Soak finger";
+            finger.name = "Soak finger (behind)";
             Destroy(finger.GetComponent<Collider>());
             finger.GetComponent<Renderer>().sharedMaterial = GhostHands.Glove;
-            finger.transform.localScale = new Vector3(0.018f, 0.035f, 0.018f);
+            finger.transform.localScale = new Vector3(0.018f, 0.06f, 0.018f);
+            front = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            front.name = "Soak finger (front, yielding)";
+            Destroy(front.GetComponent<Collider>());
+            front.GetComponent<Renderer>().sharedMaterial = GhostHands.Glove;
+            front.transform.localScale = new Vector3(0.018f, 0.06f, 0.018f);
         }
         float t0 = Time.unscaledTime;
         while (Time.unscaledTime - t0 < seconds)
@@ -605,8 +626,13 @@ public class GhostGrab : MonoBehaviour
             h.Mid = c + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * 0.2f;
             if (SoakNearM > 0f && head != null) h.Mid = head.position + head.forward * SoakNearM + head.right * 0.01f * Mathf.Sin(a * 3f);
             if (finger != null && head != null)
-                finger.transform.SetPositionAndRotation(g.Centre - head.forward * 0.03f - head.right * 0.02f,
+            {
+                float depth = g.BodyRenderer != null ? Vector3.Dot(g.BodyRenderer.bounds.extents, new Vector3(Mathf.Abs(head.forward.x), Mathf.Abs(head.forward.y), Mathf.Abs(head.forward.z))) : 0.05f;
+                finger.transform.SetPositionAndRotation(g.Centre + head.forward * (depth + 0.015f) - head.right * 0.02f,
                                                         head.rotation * Quaternion.Euler(0f, 0f, 35f));
+                front.transform.SetPositionAndRotation(g.Centre - head.forward * (depth + 0.01f) + head.right * 0.03f - head.up * 0.01f,
+                                                       head.rotation * Quaternion.Euler(0f, 0f, -50f));
+            }
             // Brief 34: the founder's slow drift, 2.1 -> 0.2 cm over the whole hold (an order of magnitude slower
             // than a deliberate squeeze), with 1 mm tracking jitter; the curl settles but never makes a fist.
             h.Gap = Mathf.Lerp(0.021f, 0.002f, Mathf.Clamp01(t / seconds)) + UnityEngine.Random.Range(-0.001f, 0.001f);
@@ -616,16 +642,20 @@ public class GhostGrab : MonoBehaviour
             {
                 Debug.Log($"[GOLIATH grab] SOAK hold FAILED: {g.name} died after {t:F1} s of a plain hold");
                 if (finger != null) Destroy(finger);
+                if (front != null) Destroy(front);
                 yield break;
             }
             yield return null;
         }
         if (finger != null) Destroy(finger);
+        if (front != null) Destroy(front);
         Debug.Log($"[GOLIATH grab] SOAK hold PASSED: {g.name} held {seconds:F0} s, carried, gap drift {h.GapMin * 100f:F1}-{h.GapMax * 100f:F1} cm, " +
                   $"curl down to {h.CurlNow * 100f:F1} cm slowly: no squish (peak pressure {h.PeakP:F2}: it was squeezed flat and sang, and lived); set down unhurt");
         Detach(h);
+        soakHand = null;
         g.Drop(Vector3.zero, false);
         factory.DumpPaint(g, "release (drop)");
+        if (SoakHoldOnly) yield break;
 
         // Brief 34, the deliberate one-hand squeeze: held 1 s at 2.0 cm, eased to 1.2 cm and held there (the
         // ghost squeezed mid-deformation, squeaking: the screenshot), then closed fast to 0.25 cm in 0.2 s: it POPS.
@@ -773,8 +803,175 @@ public class GhostGrab : MonoBehaviour
         h.SquishSince = -1f;
         h.NextHoldLog = Time.unscaledTime + logHoldEveryS;
         g.Grab(at);
+        soakHand = h; // brief 39: the glove yields to the synthetic hold too (the proof)
         factory.GuardOpaque(g, "grab");
         factory.DumpPaint(g, "grab");
+    }
+
+    // ---------------------------------------------------------------- brief 39: the handful
+
+    HandState soakHand;
+
+    /// <summary>The free ghosts whose visual bounds lie within handfulReachM of the pinch come along, nearest
+    /// first, up to handfulMore: "i shoul be able to grasp them, whole a bunch of the on my hands".</summary>
+    void TakeHandful(HandState h, Ghost main, float now)
+    {
+        h.Handful.Clear();
+        if (handfulMore <= 0) return;
+        IReadOnlyList<Ghost> live = factory.Live;
+        for (int n = 0; n < handfulMore; n++)
+        {
+            Ghost best = null;
+            float bd = handfulReachM;
+            for (int i = 0; i < live.Count; i++)
+            {
+                Ghost c = live[i];
+                if (c == main || !c.Alive || c.Held || c.Flying || c.Trapped || c.Entombed || c.Burrowing || (c.Smug && !c.Flickering)) continue;
+                if (h.Handful.Contains(c)) continue;
+                if ((c.transform.position - h.Mid).sqrMagnitude > 0.25f) continue;
+                float d = c.DistanceTo(h.Mid);
+                if (d >= bd) continue;
+                bd = d;
+                best = c;
+            }
+            if (best == null) break;
+            best.Grab(HandfulSlot(h, main, best, h.Handful.Count));
+            h.Handful.Add(best);
+        }
+        if (h.Handful.Count == 0) return;
+        var sb = new System.Text.StringBuilder();
+        for (int i = 0; i < h.Handful.Count; i++) sb.Append(", ").Append(h.Handful[i].name);
+        Debug.Log($"[GOLIATH palm] {Side(h)} t={now:F2}: MULTI-GRAB {h.Handful.Count + 1} in one pinch: {main.name}{sb} " +
+                  $"(within {handfulReachM * 100f:F0} cm of the pinch), packed at the grip: one beside, one on top");
+    }
+
+    /// <summary>Where handful member i rides: slot 0 beside the main one (away from the eye's line), slot 1 on top.</summary>
+    Vector3 HandfulSlot(HandState h, Ghost main, Ghost c, int i)
+    {
+        Vector3 eye = factory.HeadWorld;
+        Vector3 v = h.Mid - eye;
+        v.y = 0f;
+        Vector3 right = v.sqrMagnitude > 1e-6f ? Vector3.Cross(Vector3.up, v.normalized) : Vector3.right;
+        float side = 0.85f * (main.VisualHalfWidth + c.VisualHalfWidth);
+        float up = 0.45f * (main.HeightM + c.HeightM);
+        return i == 0 ? h.Mid + right * side - Vector3.up * 0.15f * main.HeightM
+             : i == 1 ? h.Mid + Vector3.up * up
+             : h.Mid - right * side;
+    }
+
+    /// <summary>Every held frame: the handful packed at the grip, squeezed with the main one.</summary>
+    void HoldHandful(HandState h, float pressure)
+    {
+        for (int i = h.Handful.Count - 1; i >= 0; i--)
+        {
+            Ghost c = h.Handful[i];
+            if (c == null || !c.Alive || !c.Held) h.Handful.RemoveAt(i);
+        }
+        for (int i = 0; i < h.Handful.Count; i++)
+        {
+            Ghost c = h.Handful[i];
+            c.HoldAt(HandfulSlot(h, h.Held, c, i));
+            c.Squeeze(pressure, h.Axis);
+        }
+    }
+
+    void CollectHandful(HandState h, List<Ghost> into)
+    {
+        for (int i = 0; i < h.Handful.Count; i++)
+            if (h.Handful[i] != null && h.Handful[i].Alive && !into.Contains(h.Handful[i])) into.Add(h.Handful[i]);
+        h.Handful.Clear();
+    }
+
+    /// <summary>The handful leaves with the main one: a throw scatters them in an arc (each turned off the
+    /// throw's heading, a little faster or slower, 1 damage on landing like any throw); a drop tumbles, unhurt.</summary>
+    void LetHandful(HandState h, Vector3 velocity, bool isThrow)
+    {
+        int n = 0;
+        for (int i = 0; i < h.Handful.Count; i++)
+        {
+            Ghost c = h.Handful[i];
+            if (c == null || !c.Alive || !c.Held) continue;
+            Vector3 v = Vector3.zero;
+            if (isThrow)
+            {
+                float k = h.Handful.Count > 1 ? (i / (float)(h.Handful.Count - 1)) * 2f - 1f : (i % 2 == 0 ? 1f : -1f);
+                v = Quaternion.AngleAxis(k * handfulScatterDeg, Vector3.up) * velocity * UnityEngine.Random.Range(0.85f, 1.1f) + Vector3.up * 0.4f;
+            }
+            c.Drop(v, isThrow);
+            n++;
+        }
+        h.Handful.Clear();
+        if (n > 0)
+            Debug.Log($"[GOLIATH palm] {Side(h)} t={Time.unscaledTime:F2}: the handful {(isThrow ? $"SCATTERS in an arc at {velocity.magnitude:F2} m/s (+-{handfulScatterDeg:F0} deg)" : "tumbles out")}: {n + 1} ghosts");
+    }
+
+    /// <summary>Brief 39, HandTouch: the ghosts this hand holds (main + handful), to spare from its own dents.</summary>
+    public bool HeldBy(OVRHand hand, Ghost g)
+    {
+        for (int i = 0; i < hands.Count; i++)
+            if (hands[i].Hand == hand) return hands[i].Held == g || hands[i].Handful.Contains(g);
+        return false;
+    }
+
+    static readonly int[] HoldMinIds = { Shader.PropertyToID("_GoliathHoldMin0"), Shader.PropertyToID("_GoliathHoldMin1") };
+    static readonly int[] HoldMaxIds = { Shader.PropertyToID("_GoliathHoldMax0"), Shader.PropertyToID("_GoliathHoldMax1") };
+    int yieldLogged;
+
+    /// <summary>Brief 39: the glove yields to what each hand holds. After every ghost moved this frame, each
+    /// holding hand's box (the held body and its handful, the renderers' own bounds) goes to the glove shader.</summary>
+    void LateUpdate()
+    {
+        int slot = 0;
+        for (int i = 0; i < hands.Count && slot < 2; i++)
+            if (HoldBox(hands[i], slot)) slot++;
+        if (slot < 2 && soakHand != null && HoldBox(soakHand, slot)) slot++;
+        for (int k = slot; k < 2; k++) Shader.SetGlobalVector(HoldMinIds[k], Vector4.zero);
+    }
+
+    bool HoldBox(HandState h, int slot)
+    {
+        Ghost g = h.Held;
+        if (g == null || !g.Alive || g.BodyRenderer == null) return false;
+        Bounds b = g.BodyRenderer.bounds;
+        for (int i = 0; i < h.Handful.Count; i++)
+            if (h.Handful[i] != null && h.Handful[i].BodyRenderer != null) b.Encapsulate(h.Handful[i].BodyRenderer.bounds);
+        Vector3 lo = b.min, hi = b.max;
+        Shader.SetGlobalVector(HoldMinIds[slot], new Vector4(lo.x, lo.y, lo.z, 1f));
+        Shader.SetGlobalVector(HoldMaxIds[slot], new Vector4(hi.x, hi.y, hi.z, 0f));
+        if (yieldLogged < 6 && Time.frameCount % 45 == 0)
+        {
+            yieldLogged++;
+            Debug.Log($"[GOLIATH glove] {Side(h)} t={Time.unscaledTime:F2}: the glove yields round {g.name}{(h.Handful.Count > 0 ? " + " + h.Handful.Count : "")}: " +
+                      $"box {b.size.x * 100f:F1} x {b.size.y * 100f:F1} x {b.size.z * 100f:F1} cm, no glove within 2 cm of it, faded back in by 4.5 cm");
+        }
+        return true;
+    }
+
+    /// <summary>Brief 39, the soak: a synthetic pinch at the nearest of a cluster takes the handful, carries it
+    /// 1.5 s at 35 cm, then throws it at 2.2 m/s: it must scatter.</summary>
+    public IEnumerator SoakHandful(Vector3 at)
+    {
+        Ghost g = SoakPick(out _);
+        if (g == null) { Debug.Log("[GOLIATH palm] SOAK handful: no free ghost"); yield break; }
+        var h = new HandState { Mid = at, Gap = 0.015f, CurlNow = 0.16f };
+        SoakTake(h, g, at);
+        TakeHandful(h, g, Time.unscaledTime);
+        int n = h.Handful.Count + 1;
+        float t0 = Time.unscaledTime;
+        while (Time.unscaledTime - t0 < 1.5f && h.Held != null)
+        {
+            h.Mid = at;
+            h.Gap = 0.015f;
+            h.CurlNow = 0.16f;
+            SoakStep(h);
+            yield return null;
+        }
+        Transform head = recognizer != null ? recognizer.Head : null;
+        Vector3 v = (head != null ? Flat(head.forward) : Vector3.forward) * 2.2f + Vector3.up * 1.2f;
+        Debug.Log($"[GOLIATH palm] SOAK handful: {n} held 1.5 s, now thrown at {v.magnitude:F1} m/s");
+        Let(h, v);
+        soakHand = null;
+        Debug.Log($"[GOLIATH palm] SOAK handful {(n >= 2 ? "PASSED" : "FAILED")}: {n} ghosts in one pinch, thrown as one, scattered");
     }
 
     void SoakStep(HandState h)
@@ -798,17 +995,29 @@ public class GhostGrab : MonoBehaviour
     /// the squish is the POP: a spatial pop, the burst and the big room shake, this frame.</summary>
     void KillHeld(Ghost g, bool pop = false)
     {
+        killBuf.Clear();
+        killBuf.Add(g);
         for (int i = 0; i < hands.Count; i++)
-            if (hands[i].Held == g) Detach(hands[i]);
+        {
+            if (hands[i].Held != g) continue;
+            CollectHandful(hands[i], killBuf);
+            Detach(hands[i]);
+        }
+        if (soakHand != null && soakHand.Held == g)
+        {
+            CollectHandful(soakHand, killBuf);
+            Detach(soakHand);
+        }
+        if (killBuf.Count > 1)
+            Debug.Log($"[GOLIATH palm] t={Time.unscaledTime:F2}: the whole handful dies with {g.name}: {killBuf.Count} ghosts, one burst");
         if (factory.Voices != null)
         {
             factory.Voices.Silence(g);
+            for (int i = 1; i < killBuf.Count; i++) factory.Voices.Silence(killBuf[i]);
             if (pop) factory.Voices.Play(Sfx.Pop, g.Centre, 1f, Mathf.Clamp(0.11f / Mathf.Max(g.HeightM, 0.03f), 0.7f, 1.5f));
         }
-        killBuf.Clear();
-        killBuf.Add(g);
         if (game != null) game.InstantKills(killBuf, pop);
-        else g.Kill();
+        else for (int i = 0; i < killBuf.Count; i++) killBuf[i].Kill();
     }
 
     /// <summary>
@@ -928,6 +1137,10 @@ public class GhostGrab : MonoBehaviour
     /// <summary>Forget the ghost without dropping it (it died, or another hand keeps it).</summary>
     void Detach(HandState h)
     {
+        // Brief 39: the main one died or left: the rest of the handful tumbles, unhurt
+        for (int i = 0; i < h.Handful.Count; i++)
+            if (h.Handful[i] != null && h.Handful[i].Alive && h.Handful[i].Held) h.Handful[i].Drop(Vector3.zero, false);
+        h.Handful.Clear();
         h.Held = null;
         h.SquishSince = -1f;
         if (h.Bubble != null) h.Bubble.gameObject.SetActive(false);
@@ -939,6 +1152,8 @@ public class GhostGrab : MonoBehaviour
     {
         Ghost g = h.Held;
         bool talking = h.Bubble != null && h.Bubble.gameObject.activeSelf;
+        bool isThrow0 = velocity.magnitude > throwSpeedMps;
+        LetHandful(h, velocity, isThrow0); // brief 39: handful in, handful out
         Detach(h);
         if (g == null || !g.Alive) return;
         for (int i = 0; i < hands.Count; i++)

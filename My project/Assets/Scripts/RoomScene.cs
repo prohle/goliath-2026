@@ -203,8 +203,34 @@ public class RoomScene : MonoBehaviour
     public int WallCount => wallList.Count;
     public bool HasCeiling => haveCeiling;
 
+    float orbLogAt = 8f;
+
+    /// <summary>Brief 39, the purple orb (a system marker in view, looking down): what we hold open with the
+    /// system. Logged 8 s after launch and 3 s after every Space Setup return: a pending setup request, the
+    /// boundary visuals (suppressed by OVRManager in this passthrough app), the scene permission.</summary>
+    void OrbLine(string when)
+    {
+        OVRManager m = OVRManager.instance;
+        bool supp = m != null && m.isBoundaryVisibilitySuppressed;
+        bool want = m != null && m.shouldBoundaryVisibilityBeSuppressed;
+        OVRPlugin.BoundaryVisibility vis = OVRPlugin.BoundaryVisibility.NotSuppressed;
+        OVRPlugin.Result res = OVRPlugin.Result.Failure;
+        try { res = OVRPlugin.GetBoundaryVisibility(out vis); } catch (Exception) { }
+        bool clear = !scanning && (supp || vis == OVRPlugin.BoundaryVisibility.Suppressed);
+        Debug.Log($"[GOLIATH orb] {when}: Space Setup request {(scanning ? "PENDING" : "none open")}" +
+                  $"{(setupAsked ? " (asked this launch)" : " (never asked this launch)")}, boundary visuals " +
+                  $"{(res == OVRPlugin.Result.Success ? vis.ToString() : "unreadable (" + res + ")")} (wanted suppressed {want}, OVRManager says {supp}), " +
+                  $"scene permission {(OVRPermissionsRequester.IsPermissionGranted(OVRPermissionsRequester.Permission.Scene) ? "granted" : "NOT granted")}: " +
+                  $"{(clear ? "no system marker held open by us" : "a system marker may be in view")}");
+    }
+
     void Update()
     {
+        if (orbLogAt > 0f && Time.realtimeSinceStartup > orbLogAt)
+        {
+            orbLogAt = -1f;
+            OrbLine($"t={Time.realtimeSinceStartup:F1} s");
+        }
         if (!roomLogged && Time.realtimeSinceStartup > 12f)
             RoomLine("ring", $"still {state} after 12 s (permission {(denied ? "denied" : asked ? "asked" : "not asked")}, " +
                              $"{anchors.Count} anchors fetched, {pendingLocates} locates pending): the ring until it resolves");
@@ -341,6 +367,7 @@ public class RoomScene : MonoBehaviour
                 Debug.Log($"[GOLIATH scan] Space Setup returned after {Time.realtimeSinceStartup - scanAsked:F0} s ({(ok ? "done or stopped early" : "failed to start")}): " +
                           "reading whatever anchors exist (partial scans are fine)");
                 scanning = false;
+                orbLogAt = Time.realtimeSinceStartup + 3f; // brief 39: confirm nothing stays open
                 anchors.Clear();
                 state = State.WaitingPermission;
                 nextPoll = 0f;
@@ -1148,13 +1175,16 @@ public class RoomScene : MonoBehaviour
 
     /// <summary>A point ON a wall (on its plane, feet against it) between minM and maxM from the player
     /// (horizontally), at a height from 0.45 m up to maxY, never on a frame. normal: into the room.</summary>
+    /// Brief 39: side -1 / +1 keeps it on the left / right of fwd (at least 20 deg off the gaze line).
     public bool TryPickWall(Vector3 player, Func<float> r, float minM, float maxM, float maxY,
-                            out Vector3 point, out Vector3 normal)
+                            out Vector3 point, out Vector3 normal, Vector3 fwd = default, float side = 0f)
     {
         point = default;
         normal = Vector3.forward;
         if (!Ready || wallList.Count == 0) return false;
-        for (int attempt = 0; attempt < 12; attempt++)
+        Vector3 right = Vector3.Cross(Vector3.up, new Vector3(fwd.x, 0f, fwd.z).normalized);
+        bool sided = side != 0f && right.sqrMagnitude > 0.5f;
+        for (int attempt = 0; attempt < (sided ? 32 : 12); attempt++)
         {
             Wall w = wallList[Mathf.Min((int)(r() * wallList.Count), wallList.Count - 1)];
             Vector3 seam = Vector3.Lerp(w.A, w.B, Mathf.Lerp(0.1f, 0.9f, r()));
@@ -1163,6 +1193,7 @@ public class RoomScene : MonoBehaviour
             float top = Mathf.Min(FloorY + w.Height - 0.15f, maxY);
             if (top < FloorY + 0.45f) continue;
             Vector3 p = new Vector3(seam.x, Mathf.Lerp(FloorY + 0.45f, top, r()), seam.z) + w.Normal * 0.005f;
+            if (sided && Vector3.Dot(new Vector3(p.x - player.x, 0f, p.z - player.z).normalized, right) * side < 0.34f) continue;
             if (ArtAhead(p, 0.04f, out _)) continue;
             point = p;
             normal = w.Normal;
