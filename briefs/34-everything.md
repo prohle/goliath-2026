@@ -40,11 +40,14 @@ Then ONE build, ONE install, ONE report covering all three.
 > 3. the current laser point is forcing the user to raise their hand because the beam is downward,
 >    ensure it go straight out instead.
 
-1. **Offer the scan before every session.** On launch, after passthrough is up, show an in-app
-   pinch prompt (the game's own UI, head-anchored): "Scan the room? — pinch the cog to scan ·
-   grab a ghost to play as-is." A scan exists → the offer stands anyway (rooms change; the
-   founder may have moved a table). Trigger the system Space Setup flow on the scan choice; on
-   return (or early exit), proceed with whatever anchors exist.
+1. **Offer the scan before every session — and detect changed play spots.** On launch, after
+   passthrough is up, show an in-app pinch prompt (the game's own UI, head-anchored): "Scan the
+   room? — pinch the cog to scan · grab a ghost to play as-is." Detect whether the play spot
+   moved (the tracking origin now sits far from the scene's anchor, or the guardian boundary
+   changed) and in that case the offer reads "You've moved — re-scan for this spot?" — the
+   founder asked for exactly this. A scan exists → the offer stands anyway (rooms change;
+   the founder may have moved a table). Trigger the system Space Setup flow on the scan
+   choice; on return (or early exit), proceed with whatever anchors exist.
 2. **Partial scans are first-class — and BRIEF scans are the advertised path.** Never require a
    full scan: after any scan (complete or early-exited), accept whatever anchors loaded, log the
    count, and play. The game only needs the floor, walls, ceiling, and a couple of furniture
@@ -73,6 +76,24 @@ Then ONE build, ONE install, ONE report covering all three.
      fallback is immediate), and reconcile the room data in the background.
    - The system scan flow only ever runs when the founder pinches to choose it.
    - Log the measured launch→first-lure time on device in your report.
+
+## Ghosts come out of walls; some fly like Casper (the founder, 24 Nov)
+
+> they can come out of wall too, if this ghost can fly like casper
+
+1. **Wall emergence.** Ghosts phase OUT of walls at any height: a dark seam or ripple blooms on
+   the wall face, the ghost pushes through (shoulders first, the classic), peels off and drops
+   or drifts away. Wall spawns become a first-class spawn mode alongside far-approach, edges,
+   cracks and risers — a room with four walls is four haunted surfaces. Log the surface and
+   height of each wall emergence.
+2. **Flyers (Casper locomotion).** A subset of the bestiary FLIES — the creatures whose
+   movement fields say float/drift/hover (Opus picks from `design/bestiary.md`: The
+   Dismembered's loose parts, the Banshee types, the Grand Dead drifters — ~15%). Flyers
+   materialize in mid-air or emerge from walls, hover with a slow bob and drift (no walk
+   cycle, no legs-on-ground), and approach the player by air — passing OVER furniture, level
+   with the player's face at bite height. They die to every verb: slap them out of the air,
+   catch them mid-drift, bubble them, throw things at them. The witch's broom flight (32) is
+   separate — she rides; these drift, Casper-style.
 
 ## Order of operations
 
