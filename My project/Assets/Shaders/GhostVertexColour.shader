@@ -11,6 +11,8 @@
 // depth prepass is gone (an opaque pass writes its own depth). Fades are a dither clip on _BaseColor.a.
 // Brief 26: _ClipY cuts everything below a world height (default -1000 = off), so a riser climbs out
 // of the floor line and a dismissed ghost sinks under it instead of popping.
+// Brief 35: _ClipPlane cuts everything behind a world plane (default normal 0 = off), so a crack riser
+// pulls itself out of the wall.
 Shader "GOLIATH/Ghost Vertex Colour"
 {
     Properties
@@ -19,6 +21,7 @@ Shader "GOLIATH/Ghost Vertex Colour"
         [HDR] _EmissionColor("Emission", Color) = (0, 0, 0, 1)
         _GlowColor("Grab Glow", Color) = (0, 0, 0, 1)
         _ClipY("Clip Below World Y", Float) = -1000
+        _ClipPlane("Clip Behind World Plane (xyz normal, w offset)", Vector) = (0, 0, 0, -1)
     }
     SubShader
     {
@@ -31,6 +34,7 @@ Shader "GOLIATH/Ghost Vertex Colour"
             half4 _EmissionColor;
             half4 _GlowColor;
             float _ClipY;
+            float4 _ClipPlane;
         CBUFFER_END
         ENDHLSL
 
@@ -82,6 +86,7 @@ Shader "GOLIATH/Ghost Vertex Colour"
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 clip(i.positionWS.y - _ClipY); // brief 26: a riser below the floor line is not drawn
+                clip(dot(i.positionWS, _ClipPlane.xyz) - _ClipPlane.w); // brief 35: a crack riser behind the wall is not drawn
                 // Brief 31: opaque flesh. The fade (death, mound) is a screen-door dither, never blending,
                 // so a living body writes alpha 1 and fully occludes the passthrough behind it.
                 float2 px = floor(i.positionCS.xy);

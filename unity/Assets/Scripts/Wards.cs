@@ -153,39 +153,80 @@ public class Wards : MonoBehaviour
         fwd.y = 0f;
         fwd = fwd.sqrMagnitude > 1e-6f ? fwd.normalized : Vector3.forward;
         float side = w.KindOf == Ward.Kind.Garlic ? -1f : 1f; // garlic on the left, the cross on the right
+        // Brief 35: the founder found no weapon. Brief 27 put them 25-73 deg aside and 0.45-0.75 m out, i.e.
+        // under the bottom of the view. Now: the spot nearest the centre of the gaze (the whole head
+        // direction, pitch included) on a top or the floor, 0.55-1.6 m out, 8-32 deg aside; a top wins ties.
+        Vector3 look = head != null ? head.forward : fwd;
         Vector3 best = default;
-        float bestY = float.NegativeInfinity;
+        float bestScore = float.NegativeInfinity, bestView = 0f;
         string on = "the floor";
         for (int a = 0; a < 5; a++)
         {
-            float deg = side * (25f + 12f * a);
-            for (int dI = 0; dI < 3; dI++)
+            float deg = side * (8f + 6f * a);
+            for (int dI = 0; dI < 6; dI++)
             {
-                float dist = 0.45f + 0.15f * dI;
+                float dist = 0.55f + 0.21f * dI;
                 Vector3 p = eye + Quaternion.Euler(0f, deg, 0f) * fwd * dist;
                 p.y = eye.y - 0.25f;
                 if (!Physics.Raycast(p, Vector3.down, out RaycastHit hit, 3f, RoomScene.Mask, QueryTriggerInteraction.Ignore)) continue;
                 if (hit.normal.y < 0.85f || hit.point.y > eye.y - 0.35f) continue;
-                // reachable without bending to the floor: a table or a counter beats the floor
-                float score = hit.point.y - 0.05f * dI;
-                if (score > bestY)
-                {
-                    bestY = score;
-                    best = hit.point;
-                    on = hit.point.y - factory.FloorY > 0.15f ? $"a top {hit.point.y - factory.FloorY:F2} m up" : "the floor";
-                }
+                float view = Vector3.Angle(look, hit.point - eye);
+                bool top = hit.point.y - factory.FloorY > 0.15f;
+                float score = -view + (top ? 6f : 0f) - 4f * dist;
+                if (score <= bestScore) continue;
+                bestScore = score;
+                bestView = view;
+                best = hit.point;
+                on = top ? $"a top {hit.point.y - factory.FloorY:F2} m up" : "the floor";
+                w.Where = top ? "on the " + SurfaceName(hit) : "on the floor";
             }
         }
-        if (float.IsNegativeInfinity(bestY))
+        if (float.IsNegativeInfinity(bestScore))
         {
-            best = eye + Quaternion.Euler(0f, side * 30f, 0f) * fwd * 0.5f;
+            // brief 35: no scan, no colliders: the floor ring's near edge, in view (1.1 m out, 18 deg aside)
+            best = eye + Quaternion.Euler(0f, side * 18f, 0f) * fwd * 1.1f;
             best.y = factory.FloorY;
+            bestView = Vector3.Angle(look, best - eye);
+            on = "the floor (no surface hit: the ring's edge)";
+            w.Where = "on the floor";
         }
+        w.Where += " " + Bearing(best - eye, fwd);
+        on += $", {bestView:F0} deg from the gaze";
         w.Rest(best, Mathf.Atan2(fwd.x, fwd.z) * Mathf.Rad2Deg);
         Debug.Log($"[GOLIATH ward] the {w.Name} lies on {on} at {best.ToString("F2")}, {Flat(best - eye):F2} m from the eye ({why})");
     }
 
     static float Flat(Vector3 v) => Mathf.Sqrt(v.x * v.x + v.z * v.z);
+
+    /// <summary>Brief 35: the HUD line: where the wards lie, once both are placed ("" before).</summary>
+    public string Summary
+    {
+        get
+        {
+            if (!placed || wards.Count < 2) return "";
+            return wards[0].Where == wards[1].Where ? $"garlic + cross {wards[0].Where}"
+                : $"garlic {wards[0].Where} · cross {wards[1].Where}";
+        }
+    }
+
+    string SurfaceName(RaycastHit hit)
+    {
+        RoomScene room = factory.Room;
+        if (room == null) return "table";
+        SurfaceLabel l = room.Classify(hit).Label;
+        return l == SurfaceLabel.Couch ? "couch" : l == SurfaceLabel.Bed ? "bed" : l == SurfaceLabel.Storage ? "shelf" : "table";
+    }
+
+    /// <summary>"ahead", "ahead-left", "to the left"... from the player's facing.</summary>
+    public static string Bearing(Vector3 to, Vector3 fwd)
+    {
+        to.y = 0f;
+        fwd.y = 0f;
+        float a = Vector3.SignedAngle(fwd, to, Vector3.up);
+        float m = Mathf.Abs(a);
+        string side = a < 0f ? "left" : "right";
+        return m < 12f ? "ahead" : m < 50f ? "ahead-" + side : m < 120f ? "to the " + side : "behind you";
+    }
 
     // ------------------------------------------------------------------ the off-head soak
 
@@ -284,6 +325,8 @@ public class Ward : MonoBehaviour
     public bool Falling { get; private set; }
     public int Fleeing { get; set; }
     public int Cowering { get; set; }
+    /// <summary>Brief 35: where it was put, for the HUD ("on the table ahead-left").</summary>
+    public string Where { get; set; } = "on the floor";
     public float NextLog { get; set; }
 
     /// <summary>Where the fingers close on it, in its own space: the garlic's neck, the cross's foot.</summary>
@@ -396,7 +439,16 @@ public class Ward : MonoBehaviour
         }
         heldK = Mathf.MoveTowards(heldK, IsHeld ? 1f : 0f, dt * 4f);
         float hover = hoverAt >= 0f && now - hoverAt < 0.1f ? 0.6f + 0.4f * Mathf.Sin(now * 12f) : 0f;
-        Paint(hover, heldK * (0.75f + 0.25f * Mathf.Sin(now * 5f)));
+        // Brief 35: at rest it glows softly and breathes motes, so it is found in one look.
+        bool resting = !IsHeld && !Falling && heldK < 0.01f;
+        float rest = resting ? 0.28f + 0.12f * Mathf.Sin(now * 2.2f + (KindOf == Kind.Garlic ? 0f : 1.7f)) : 0f;
+        Paint(Mathf.Max(hover, rest), Mathf.Max(heldK * (0.75f + 0.25f * Mathf.Sin(now * 5f)), rest * 0.8f));
+        if (resting && owner.Motes != null && Random.value < 0.12f)
+        {
+            Vector3 p = transform.position + Random.insideUnitSphere * 0.03f;
+            Color mc = KindOf == Kind.Garlic ? new Color(0.9f, 1f, 0.7f, 0.45f) : new Color(0.9f, 0.95f, 1f, 0.5f);
+            owner.Motes.Emit(p, Vector3.up * 0.06f, mc, 0.005f, 1.4f, -0.01f, 0.5f);
+        }
         Aura(now);
     }
 

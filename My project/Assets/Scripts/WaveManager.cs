@@ -84,6 +84,22 @@ public class WaveManager : MonoBehaviour
     [SerializeField] float ceilingLingerS = 10f;
     [SerializeField] float hangMaxS = 14f;
 
+    [Header("Felt difficulty (brief 35: 4% a wave was invisible)")]
+    [Tooltip("March speed multipliers for waves 1 and 2 (gentle); from wave 3 each wave adds speedStep, capped.")]
+    [SerializeField] float wave1Speed = 0.8f;
+    [SerializeField] float wave2Speed = 0.9f;
+    [SerializeField] float speedStep = 0.1f;
+    [SerializeField] float speedCap = 2f;
+    [Tooltip("Climbers (walls, ceiling, ropes) and furniture leapers: x this in waves 1-2, then +climbStep a wave from wave 3, capped.")]
+    [SerializeField] float earlyClimbK = 0.5f;
+    [SerializeField] float climbStep = 0.2f;
+    [SerializeField] float climbCap = 2f;
+    [Tooltip("Brief 35: at least this share of spawns rise out of the floor (or a crack) in waves 1-3, so the founder sees it early.")]
+    [SerializeField] float earlyRiserShare = 0.32f;
+    [SerializeField] int earlyRiserWaves = 3;
+    [Tooltip("Of the risers, this share pull themselves out of a crack in a floor-wall seam when the room has walls.")]
+    [SerializeField] float crackShare = 0.4f;
+
     GhostFactory factory;
     RoomScene room;
     bool loggedSource;
@@ -103,6 +119,19 @@ public class WaveManager : MonoBehaviour
     float lureClock;
     readonly Mulberry32 lureRnd = new Mulberry32(1000);
     int risers;
+    readonly System.Collections.Generic.Dictionary<string, int> mix = new System.Collections.Generic.Dictionary<string, int>();
+
+    /// <summary>Brief 35: the wave's march speed multiplier (gentle, gentle, then a step a wave).</summary>
+    public float SpeedFor(int w) => w <= 1 ? wave1Speed : w == 2 ? wave2Speed : Mathf.Min(1f + speedStep * (w - 2), speedCap);
+    /// <summary>Brief 35: the wave's multiplier on climbers and furniture perches.</summary>
+    public float ClimbFor(int w) => w <= 2 ? earlyClimbK : Mathf.Min(1f + climbStep * (w - 3), climbCap);
+    float RiserFor(int w) => w <= earlyRiserWaves ? Mathf.Max(riserShare, earlyRiserShare) : Mathf.Max(riserShare, 0.2f);
+
+    void Count(string kind)
+    {
+        mix.TryGetValue(kind, out int n);
+        mix[kind] = n + 1;
+    }
 
     public int Wave { get; private set; }
     public bool Running { get; private set; }
@@ -156,11 +185,21 @@ public class WaveManager : MonoBehaviour
 
     void NextWave()
     {
+        string last = "";
+        foreach (var kv in mix) last += $"{(last.Length > 0 ? ", " : "")}{kv.Key} {kv.Value}";
+        if (Wave > 0) Debug.Log($"[GOLIATH wave] wave {Wave} actual mix: {(last.Length > 0 ? last : "nothing spawned")}");
+        mix.Clear();
         Wave++;
         size = waveBase + wavePerN * Wave;
         spawned = 0;
         clock = 0f;
         rnd = new Mulberry32((uint)Wave);
+        bool walls = room != null && room.Ready && room.WallCount > 0;
+        Debug.Log($"[GOLIATH wave] wave {Wave} starts: {size} ghosts over {Wave * spawnSecondsPerWave:F0} s, march x{SpeedFor(Wave):F2}, " +
+                  $"climbers/perches x{ClimbFor(Wave):F2} (furniture {Mathf.Min(topShare * ClimbFor(Wave), 0.8f) * 100f:F0}%, crawlers on walls/ceiling " +
+                  $"{Mathf.Min((crawlerWallShare + crawlerCeilingShare) * ClimbFor(Wave), 0.95f) * 100f:F0}%), risers {RiserFor(Wave) * 100f:F0}%" +
+                  $"{(walls ? $" ({crackShare * 100f:F0}% of them from wall cracks)" : " (no walls: floor only)")}, room {(room != null ? room.Source : "none")}; " +
+                  "smug share: brief 29 not landed");
     }
 
     float SpawnTimeMs(int i) => i * Wave * spawnSecondsPerWave * 1000f / size;
@@ -189,7 +228,7 @@ public class WaveManager : MonoBehaviour
         {
             spawned++;
             alive++;
-            if (!SpawnOne(rnd.Next, Mathf.Pow(speedGrowth, Wave - 1))) Killed(); // over capacity: never existed
+            if (!SpawnOne(rnd.Next, SpeedFor(Wave))) Killed(); // over capacity: never existed (brief 35: the felt ramp, not 4%)
         }
         if (spawned == size && alive <= 0) pause = wavePauseMs;
     }
@@ -223,6 +262,23 @@ public class WaveManager : MonoBehaviour
             hasLast = true;
             return;
         }
+        // Brief 35: the third lure pulls itself out of a crack in a wall in view, when there is one.
+        if (i == 2 && room != null && room.WallCount > 0 && factory.CanRise(rec, false))
+        {
+            for (int k = 0; k < 6; k++)
+            {
+                if (!room.TryPickSeam(head, lureRnd.Next, 0.8f, 2.6f, out Vector3 seam, out Vector3 wallN)) break;
+                Vector3 to = seam - head;
+                to.y = 0f;
+                if (Vector3.Angle(to, fwd) > 40f) continue;
+                if (factory.Spawn(seam, 1f, rec, false, lureRnd.Next, Vector3.up, false, true, "gaze crack", wallN))
+                {
+                    lastSpawn = seam;
+                    hasLast = true;
+                    return;
+                }
+            }
+        }
         // Far end of the range, so all three are in view (0.7 m from a standing eye is under the view's bottom
         // edge); they walk in as the player looks down (GhostFactory.LureReachM).
         float d = Mathf.Lerp(Mathf.Lerp(lureMinM, lureMaxM, 0.8f), lureMaxM, lureRnd.Next());
@@ -232,7 +288,9 @@ public class WaveManager : MonoBehaviour
         if (g.Point.y < head.y - 0.3f) p.y = g.Point.y; // a table top in reach is fine; a ceiling hit is not
         lastSpawn = p;
         hasLast = true;
-        factory.Spawn(p, 1f, rec, false, lureRnd.Next, g.Normal, false, true, "gaze");
+        // Brief 35: the centre lure climbs out of the floor through its mound, in view, so the founder sees a riser first.
+        bool rise = i == 0 && Mathf.Abs(p.y - floor) < 0.03f && g.Normal.y > 0.9f && factory.CanRise(rec, false);
+        factory.Spawn(p, 1f, rec, false, lureRnd.Next, g.Normal, rise, true, rise ? "gaze riser" : "gaze");
     }
 
     /// <summary>
@@ -245,12 +303,15 @@ public class WaveManager : MonoBehaviour
         Vector3 head = factory.HeadLocal;
         float u = r();
         string kind = "";
-        if (crawlerBody) kind = u < crawlerWallShare ? "wall" : u < crawlerWallShare + crawlerCeilingShare ? "ceiling" : "";
-        else if (theme == "The Hanged") kind = u < hangedHangShare ? "hang" : u < hangedHangShare + topShare * 0.5f ? "top" : "";
-        else if (theme == "The Starved") kind = u < starvedWallShare ? "wall" : u < starvedWallShare + topShare ? "top" : "";
+        float c = ClimbFor(Wave); // brief 35: fewer climbers early, more every wave
+        float cw = Mathf.Min(crawlerWallShare * c, 0.6f), cc = Mathf.Min(crawlerCeilingShare * c, 0.35f);
+        float top = Mathf.Min(topShare * c, 0.6f);
+        if (crawlerBody) kind = u < cw ? "wall" : u < cw + cc ? "ceiling" : "";
+        else if (theme == "The Hanged") kind = u < Mathf.Min(hangedHangShare * c, 0.9f) ? "hang" : u < hangedHangShare + top * 0.5f ? "top" : "";
+        else if (theme == "The Starved") kind = u < Mathf.Min(starvedWallShare * c, 0.6f) ? "wall" : u < starvedWallShare + top ? "top" : "";
         else if (theme == "The Anatomised") kind = u < anatomisedTopShare ? "top" : "";
         else if (theme == "The Drowned" || theme == "The Buried Alive") kind = ""; // low and wet; out of the floor
-        else kind = u < topShare ? "top" : "";
+        else kind = u < top ? "top" : "";
         return kind.Length > 0 && SpawnIn(kind, rec, crawl, r, speedMul, head, Vector3.zero, 0f);
     }
 
@@ -297,6 +358,7 @@ public class WaveManager : MonoBehaviour
         lastSpawn = p;
         hasLast = true;
         lastAngle = Mathf.Atan2(p.z - head.z, p.x - head.x);
+        Count(kind == "top" ? "furniture" : kind == "hang" ? "rope" : kind);
         return true;
     }
 
@@ -370,9 +432,22 @@ public class WaveManager : MonoBehaviour
         Vector3 up = Vector3.up;
         string theme = rec != null ? rec.theme : "";
         if (Habitat(front, theme, rec, crawl, r, speedMul)) return true;
-        float riseShare = theme == "The Buried Alive" ? buriedRiserShare : riserShare;
+        float riseShare = theme == "The Buried Alive" ? Mathf.Max(buriedRiserShare, RiserFor(Wave)) : RiserFor(Wave);
         bool wantRise = r() < riseShare && factory.CanRise(rec, crawl);
+        // brief 35: some risers pull themselves out of a crack in a floor-wall seam instead
+        if (wantRise && room != null && room.WallCount > 0 && r() < crackShare &&
+            room.TryPickSeam(head, r, riserMinM, riserMaxM + 0.5f, out Vector3 seam, out Vector3 wallN) &&
+            factory.Spawn(seam, speedMul, rec, crawl, r, Vector3.up, false, false, "crack", wallN))
+        {
+            lastSpawn = seam;
+            hasLast = true;
+            lastAngle = Mathf.Atan2(seam.z - head.z, seam.x - head.x);
+            risers++;
+            Count("crack");
+            return true;
+        }
         bool rise = wantRise && factory.TryPickFloor(head, r, riserMinM, riserMaxM, lastSpawn, hasLast, out p);
+        if (wantRise && !rise) Count("riser refused (no open floor)");
         bool fromRoom = false;
         if (!rise)
         {
@@ -416,6 +491,7 @@ public class WaveManager : MonoBehaviour
                 ? (room.MeshMode ? "the room mesh's boundary edges (mode mesh)" : "the room's scene edges (mode boxes)")
                 : "the floor ring (mode ring)") + $"; risers so far {risers}.");
         }
+        Count(rise ? "riser" : fromRoom ? "floor edge" : "ring");
         return factory.Spawn(p, speedMul, rec, crawl, r, up, rise, false,
                              fromRoom ? (room.MeshMode ? "mesh edge" : "box edge") : "ring");
     }

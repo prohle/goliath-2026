@@ -245,9 +245,9 @@ public class GhostFactory : MonoBehaviour
     [SerializeField] float sinkS = 0.8f;
     [SerializeField] float riseWobbleDeg = 9f;
     [Tooltip("Mound radius in body heights.")]
-    [SerializeField] float moundRadiusK = 0.75f;
+    [SerializeField] float moundRadiusK = 1.0f; // brief 35: unmissable (0.75)
     [Tooltip("Mound lip height in body heights.")]
-    [SerializeField] float moundHeightK = 0.12f;
+    [SerializeField] float moundHeightK = 0.2f; // brief 35 (0.12)
     [SerializeField] int moundPool = 6;
 
     [Header("Lures (brief 30: the founder could not find the ghosts for 10 minutes)")]
@@ -292,6 +292,8 @@ public class GhostFactory : MonoBehaviour
     static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
     static readonly int GlowColorId = Shader.PropertyToID("_GlowColor");
     static readonly int ClipYId = Shader.PropertyToID("_ClipY");
+    static readonly int ClipPlaneId = Shader.PropertyToID("_ClipPlane");
+    static readonly Vector4 NoClipPlane = new Vector4(0f, 0f, 0f, -1f);
 
     readonly List<Ghost> live = new List<Ghost>();
     readonly Dictionary<string, GameObject> byName = new Dictionary<string, GameObject>();
@@ -650,6 +652,10 @@ public class GhostFactory : MonoBehaviour
         // side never blend through; Paint keeps its alpha at 1 while alive.
         litShared.SetFloat("_ZWrite", 1f);
         litShared.renderQueue = 2450;
+        // Brief 35: the eye buffer's alpha is the passthrough mask; whatever the asset says, a lit body adds
+        // its alpha (One) and keeps what is under it (OneMinusSrcAlpha): alpha 1 in, mask 1 out.
+        if (litShared.HasProperty("_SrcBlendAlpha")) litShared.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
+        if (litShared.HasProperty("_DstBlendAlpha")) litShared.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
         glowShared = new Material(unlitMaterial);
         voidShared = new Material(unlitMaterial);
         if (vertexColourMaterial != null) vertexShared = new Material(vertexColourMaterial);
@@ -816,13 +822,62 @@ public class GhostFactory : MonoBehaviour
         m.Play(at, moundRadiusK * bodyHeight, moundHeightK * bodyHeight, riseDelayS, riseS);
     }
 
+    readonly List<WallCrack> cracks = new List<WallCrack>();
+
+    /// <summary>Brief 35: a crack splits the wall at a crack riser's seam (pooled like the mounds), with
+    /// the same dirt burst and crumble as a mound.</summary>
+    void PlayCrack(Vector3 seam, Vector3 normal, float bodyHeight)
+    {
+        WallCrack c = null;
+        for (int i = 0; i < cracks.Count; i++)
+            if (!cracks[i].Playing) { c = cracks[i]; break; }
+        if (c == null)
+        {
+            if (cracks.Count >= moundPool || voidShared == null) return;
+            c = WallCrack.Create(horde, voidShared);
+            cracks.Add(c);
+        }
+        c.Play(seam, normal, bodyHeight, riseDelayS, riseS * CrackRiseK);
+    }
+
+    /// <summary>A crack riser takes this many rise times to drag itself out of the wall.</summary>
+    public const float CrackRiseK = 1.4f;
+
+    /// <summary>Brief 35: every material class a ghost can wear, with its queue and alpha blend, once per
+    /// launch (the founder still saw through them after brief 31: this line proves what each slot draws with).</summary>
+    public void LogMaterials()
+    {
+        var sb = new System.Text.StringBuilder("[GOLIATH quality] materials:");
+        void One(string role, Material m)
+        {
+            if (m == null) { sb.Append($" {role} MISSING;"); return; }
+            string F(string prop) => m.HasProperty(prop) ? m.GetFloat(prop).ToString("F0") : "-";
+            sb.Append($" {role} = {m.shader.name} queue {m.renderQueue}, surface {F("_Surface")}, zwrite {F("_ZWrite")}, " +
+                      $"blend rgb {F("_SrcBlend")}/{F("_DstBlend")} alpha {F("_SrcBlendAlpha")}/{F("_DstBlendAlpha")};");
+        }
+        One("creature body (vertex colour)", vertexShared);
+        One("base/soldier body (lit)", litShared);
+        One("eye", glowShared);
+        One("void", voidShared);
+        int vcN = 0, litN = 0, base_ = 0;
+        foreach (Model m in modelCache.Values)
+        {
+            if (m.Creature && m.VertexColours && vertexShared != null) vcN++;
+            else if (m.Creature) litN++;
+            else base_++;
+        }
+        sb.Append($" loaded models: {vcN} vertex-colour creatures (opaque), {litN} creatures on the lit body, {base_} base bodies/crawler; soldier {(soldier != null ? "lit" : "none")}");
+        Debug.Log(sb.ToString());
+    }
+
     /// <summary>
     /// Spawn one ghost at a Horde-local point (on the floor, or on a furniture top). rec = the bestiary creature (null = the crawler.glb
     /// when crawlerGlb, else the fallback soldier). rnd = the wave's seeded generator.
     /// False when over capacity (web: it never existed).
     /// </summary>
     public bool Spawn(Vector3 local, float waveSpeedMul, Bestiary.Record rec, bool crawlerGlb, Func<float> rnd,
-                      Vector3 spawnUp = default, bool rise = false, bool lure = false, string source = "edge")
+                      Vector3 spawnUp = default, bool rise = false, bool lure = false, string source = "edge",
+                      Vector3 crackNormal = default)
     {
         if (live.Count >= capacity) return false;
         Model model = ModelFor(rec, crawlerGlb);
@@ -892,7 +947,13 @@ public class GhostFactory : MonoBehaviour
                crawls, hp, size, meshK, heightK, legs, model.Roles, vc);
         g.Sprinter = !crawls && rec != null && rec.speed >= sprinterMinSpeed;
         g.Lure = lure;
-        if (rise && vc)
+        if (crackNormal != Vector3.zero && vc)
+        {
+            g.Crack(local, crackNormal, riseDelayS);
+            PlayCrack(local, crackNormal, g.HeightM);
+            source = "crack";
+        }
+        else if (rise && vc)
         {
             g.Rise(local.y, riseDelayS);
             PlayMound(local, g.HeightM);
@@ -949,8 +1010,9 @@ public class GhostFactory : MonoBehaviour
     /// Lit slots glow with their own colour.
     /// </summary>
     public void Paint(Renderer r, Color[] colours, SlotRole[] roles, float alphaK, float flashK, float glowK,
-                      float clipY, float eyeA, float voidA)
+                      float clipY, float eyeA, float voidA, Vector4 clipPlane = default)
     {
+        if (clipPlane == Vector4.zero) clipPlane = NoClipPlane;
         Color glow = grabGlowColor * glowK;
         glow.a = 1f;
         for (int i = 0; i < colours.Length; i++)
@@ -962,6 +1024,7 @@ public class GhostFactory : MonoBehaviour
             block.Clear();
             block.SetColor(BaseColorId, c);
             block.SetFloat(ClipYId, clipY);
+            block.SetVector(ClipPlaneId, clipPlane);
             Color e = (flashK > 0f ? Color.Lerp(colours[i], Color.white, flashK) : colours[i]) *
                       (emissiveIntensity + flashK);
             e += glow; // URP/Lit slots: the glow as emission; the vertex-colour shader adds it as a rim

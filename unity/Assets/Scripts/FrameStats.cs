@@ -75,6 +75,16 @@ public class FrameStats : MonoBehaviour
                     GhostGrab grab = GetComponent<GhostGrab>();
                     if (grab != null) grab.SoakHold(holdS);
                 }
+                // Brief 35: -e goliath_smash 1 (the off-head slap/pat/clap soak), -e goliath_near 0.15 (the synthetic hold this close to the eye)
+                string smash = intent.Call<string>("getStringExtra", "goliath_smash");
+                if (!string.IsNullOrEmpty(smash))
+                {
+                    HandSmash hs = GetComponent<HandSmash>();
+                    if (hs != null) hs.SoakSmash();
+                }
+                string near = intent.Call<string>("getStringExtra", "goliath_near");
+                if (!string.IsNullOrEmpty(near) && float.TryParse(near, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float nearM))
+                    GhostGrab.SoakNearM = nearM;
                 string show = intent.Call<string>("getStringExtra", "goliath_show");
                 if (!string.IsNullOrEmpty(show)) StartCoroutine(Show());
                 // Brief 27: -e goliath_horror 1 runs the off-head ward, trap and grave soaks in turn

@@ -205,6 +205,9 @@ public class RoomScene : MonoBehaviour
 
     void Update()
     {
+        if (!roomLogged && Time.realtimeSinceStartup > 12f)
+            RoomLine("ring", $"still {state} after 12 s (permission {(denied ? "denied" : asked ? "asked" : "not asked")}, " +
+                             $"{anchors.Count} anchors fetched, {pendingLocates} locates pending): the ring until it resolves");
         switch (state)
         {
             case State.WaitingPermission:
@@ -255,6 +258,7 @@ public class RoomScene : MonoBehaviour
         denied = true;
         NoScanWhy = why;
         Debug.Log("RoomScene: " + why + ". No room scan: floor only (the HUD says so). A later grant reads the room.");
+        RoomLine("ring", "spatial data permission: " + why);
     }
 
     void Fetch()
@@ -329,6 +333,7 @@ public class RoomScene : MonoBehaviour
         state = State.Failed;
         NoScanWhy = why;
         Debug.Log("RoomScene: " + why + ". Spawning from the floor ring around the player instead.");
+        RoomLine("ring", why);
     }
 
     // --- reading the room -------------------------------------------------------------------------
@@ -565,6 +570,19 @@ public class RoomScene : MonoBehaviour
             : $"RoomScene: MODE boxes ({meshWhy}). Colliders: floor + {walls.Count} walls + {obstacles.Count} " +
               $"furniture boxes on layer {Layer}; {edges.Count} spawn edges.");
         if (edges.Count == 0) Debug.Log("RoomScene: no walls or furniture in the scene model; spawning from the floor ring.");
+        RoomLine(meshMode ? "mesh" : edges.Count > 0 ? "boxes" : "ring",
+                 $"{planes.Count} planes, {volumes.Count} volumes, {meshes.Count} room meshes, ceiling {(haveCeiling ? ceilingY.ToString("F2") : "none")}");
+    }
+
+    bool roomLogged;
+
+    /// <summary>Brief 35: the loud room line, once per launch when the room is read or given up on (and
+    /// again if a later grant or Space Setup reads it after all).</summary>
+    void RoomLine(string source, string detail)
+    {
+        Debug.Log($"[GOLIATH room] anchors {anchors.Count}, floor {FloorY:F2}, walls {wallList.Count}, furniture {obstacles.Count}, " +
+                  $"source {source}{(roomLogged ? " (re-read)" : "")} - {detail}");
+        roomLogged = true;
     }
 
     /// <summary>Brief 24: the room as static box colliders: the floor at the scene floor, each wall a
@@ -1040,6 +1058,50 @@ public class RoomScene : MonoBehaviour
             Vector3 p = new Vector3(seam.x, Mathf.Lerp(FloorY + 0.45f, top, r()), seam.z) + w.Normal * 0.005f;
             if (ArtAhead(p, 0.04f, out _)) continue;
             point = p;
+            normal = w.Normal;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Brief 35, the HUD: the label of the nearest labelled furniture whose footprint is within
+    /// maxM of p ("couch", "table", "bed", "shelf"), "" when none.</summary>
+    public string NearestFurniture(Vector3 p, float maxM)
+    {
+        string best = "";
+        float bestD = maxM;
+        foreach (Obstacle o in obstacles)
+        {
+            if (o.Label == SurfaceLabel.None || o.Label == SurfaceLabel.Other || o.Label == SurfaceLabel.Floor || o.Label == SurfaceLabel.Wall) continue;
+            float d = Mathf.Max(0f, Vector2.Distance(new Vector2(p.x, p.z), o.C) - Mathf.Max(o.Hu, o.Hv));
+            if (d >= bestD) continue;
+            bestD = d;
+            best = o.Label == SurfaceLabel.Storage ? "shelf" : o.Label.ToString().ToLowerInvariant();
+        }
+        return best;
+    }
+
+    /// <summary>Brief 35, the cracks: a point on a floor-wall seam (on the wall plane, at floor height)
+    /// between minM and maxM from the player whose floor just in front of the wall is the bare floor (no
+    /// furniture against it), never under a frame. normal: into the room.</summary>
+    public bool TryPickSeam(Vector3 player, Func<float> r, float minM, float maxM, out Vector3 point, out Vector3 normal)
+    {
+        point = default;
+        normal = Vector3.forward;
+        if (!Ready || wallList.Count == 0) return false;
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            Wall w = wallList[Mathf.Min((int)(r() * wallList.Count), wallList.Count - 1)];
+            if (w.Height < 0.6f) continue;
+            Vector3 seam = Vector3.Lerp(w.A, w.B, Mathf.Lerp(0.15f, 0.85f, r()));
+            float d = FlatDist(seam, player);
+            if (d < minM || d > maxM) continue;
+            Vector3 front = seam + w.Normal * 0.12f;
+            if (!Physics.Raycast(new Vector3(front.x, FloorY + 0.6f, front.z), Vector3.down, out RaycastHit hit, 0.8f, Mask,
+                                 QueryTriggerInteraction.Ignore)) continue;
+            if (Mathf.Abs(hit.point.y - FloorY) > 0.04f || hit.normal.y < 0.9f) continue;
+            if (ArtAhead(new Vector3(seam.x, FloorY + 0.2f, seam.z), 0.04f, out _)) continue;
+            point = new Vector3(seam.x, FloorY, seam.z) + w.Normal * 0.005f;
             normal = w.Normal;
             return true;
         }

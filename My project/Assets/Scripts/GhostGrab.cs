@@ -228,6 +228,14 @@ public class GhostGrab : MonoBehaviour
         return n >= 2 ? sum / n : 1f;
     }
 
+    /// <summary>Brief 35, HandSmash: this hand is holding a ghost or a ward (a carry never slaps).</summary>
+    public bool Holding(OVRHand hand)
+    {
+        for (int i = 0; i < hands.Count; i++)
+            if (hands[i].Hand == hand) return hands[i].Held != null || hands[i].Prop != null || hands[i].Pinching;
+        return false;
+    }
+
     /// <summary>The other hand holding the same ghost, if any.</summary>
     HandState Partner(HandState h)
     {
@@ -463,6 +471,9 @@ public class GhostGrab : MonoBehaviour
     /// 3 mm jitter. It must live. Then a second ghost is held 2 s and crushed fast (16 to 7 cm in 0.15 s):
     /// that one must SQUISH. Both outcomes are logged as "[GOLIATH grab] SOAK ...".
     /// </summary>
+    /// <summary>Brief 35: when set, the synthetic hold keeps the ghost this far straight ahead of the eye (the close-up check).</summary>
+    public static float SoakNearM;
+
     public void SoakHold(float seconds)
     {
         StartCoroutine(SyntheticHold(seconds));
@@ -488,6 +499,7 @@ public class GhostGrab : MonoBehaviour
             Transform head = recognizer != null ? recognizer.Head : null;
             Vector3 c = head != null ? head.position + Flat(head.forward) * 0.45f - Vector3.up * 0.15f : at;
             h.Mid = c + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * 0.2f;
+            if (SoakNearM > 0f && head != null) h.Mid = head.position + head.forward * SoakNearM + head.right * 0.01f * Mathf.Sin(a * 3f);
             h.Gap = Mathf.Lerp(0.02f, 0.003f, Mathf.Clamp01(t / 5f)) + UnityEngine.Random.Range(-0.001f, 0.001f);
             h.CurlNow = Mathf.Lerp(0.16f, 0.085f, Mathf.Clamp01(t / 40f)) + UnityEngine.Random.Range(-0.003f, 0.003f);
             SoakStep(h);

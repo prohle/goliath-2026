@@ -1011,6 +1011,18 @@ public static class GoliathAssembly
             var m = AssetDatabase.LoadAssetAtPath<Material>(HandMaterialPath);
             return m != null && m.shader.name == HandShader && m.renderQueue > (int)RenderQueue.Transparent;
         });
+        // Brief 35 ("they should never be transparent"): the creature body draws opaque (geometry queue, the
+        // shader's own), and every alpha-blended slot ADDS its alpha to the passthrough mask (One/OneMinusSrcAlpha),
+        // so nothing drawn over a body can thin it.
+        Check("M_GhostVC: opaque, geometry queue (not forced transparent)", () =>
+        {
+            var m = AssetDatabase.LoadAssetAtPath<Material>(VertexColourMaterialPath);
+            return m != null && m.renderQueue <= (int)RenderQueue.GeometryLast;
+        });
+        Check("M_Ghost / M_Unlit: alpha channel blends One/OneMinusSrcAlpha", () =>
+            ghost != null && unlit != null &&
+            ghost.GetFloat("_SrcBlendAlpha") == (float)UnityEngine.Rendering.BlendMode.One && ghost.GetFloat("_DstBlendAlpha") == (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha &&
+            unlit.GetFloat("_SrcBlendAlpha") == (float)UnityEngine.Rendering.BlendMode.One && unlit.GetFloat("_DstBlendAlpha") == (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
 
         // Scene [recipe 6]
         Check(ScenePath + " is the only scene in the build", () =>

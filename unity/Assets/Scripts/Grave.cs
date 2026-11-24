@@ -68,6 +68,9 @@ public class Grave : MonoBehaviour
 
     void Start() => bootAt = Time.unscaledTime;
 
+    /// <summary>Brief 35: where it opened, for the HUD ("by the couch ahead-left"); "" before.</summary>
+    public string Where { get; private set; } = "";
+
     void Update()
     {
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -302,8 +305,12 @@ public class Grave : MonoBehaviour
         Vector3 at = default;
         Quaternion rot = Quaternion.identity;
         bool found = false;
-        float[] degs = { 0f, 20f, -20f, 40f, -40f, 60f, -60f };
-        float[] dists = { 0.85f, 1.05f, 0.7f, 1.25f };
+        // Brief 35: the founder never found it. 0.7-1.25 m out on the floor is 55-65 deg under a standing
+        // eye: below the view. Now the bare patch nearest the centre of the gaze, 1.1-2.2 m out.
+        Vector3 look = head.forward;
+        float bestView = float.MaxValue;
+        float[] degs = { 0f, 15f, -15f, 30f, -30f, 45f, -45f };
+        float[] dists = { 1.1f, 1.4f, 1.7f, 2.0f, 2.3f };
         foreach (float dist in dists)
         {
             foreach (float deg in degs)
@@ -311,20 +318,22 @@ public class Grave : MonoBehaviour
                 Vector3 dir = Quaternion.Euler(0f, deg, 0f) * fwd;
                 Vector3 c = eye + dir * dist;
                 Quaternion q = Quaternion.LookRotation(dir, Vector3.up); // the long axis away from the player
-                if (!Bare(c, q, floor)) continue;
+                float view = Vector3.Angle(look, new Vector3(c.x, floor, c.z) - eye) + 3f * dist; // a nearer one wins a tie
+                if (view >= bestView || !Bare(c, q, floor)) continue;
+                bestView = view;
                 at = new Vector3(c.x, floor, c.z);
                 rot = q;
                 found = true;
-                break;
             }
-            if (found) break;
         }
         if (!found)
         {
-            at = eye + fwd * 0.85f;
+            at = eye + fwd * 1.4f; // no clear patch (or no scan): open floor straight ahead, in view
             at.y = floor;
             rot = Quaternion.LookRotation(fwd, Vector3.up);
         }
+        string by = factory.Room != null ? factory.Room.NearestFurniture(at, 1.2f) : "";
+        Where = (by.Length > 0 ? "by the " + by : "on the floor") + " " + Wards.Bearing(at - eye, fwd);
         root = new GameObject("Grave").transform;
         root.SetPositionAndRotation(at, rot);
         Material m = factory.VertexMaterial != null ? factory.VertexMaterial : factory.UnlitMaterial;
@@ -336,7 +345,8 @@ public class Grave : MonoBehaviour
         state = State.Open;
         Debug.Log($"[GOLIATH grave] the grave opens {(found ? "on bare floor" : "on the floor (no clear patch found: in front)")} " +
                   $"at {at.ToString("F2")}, {Vector3.Distance(new Vector3(eye.x, at.y, eye.z), at):F2} m from the eye: " +
-                  $"pit {L * 100f:F0} x {W * 100f:F0} cm, {D * 100f:F0} cm deep, headstone at the far end, the heap on its right");
+                  $"pit {L * 100f:F0} x {W * 100f:F0} cm, {D * 100f:F0} cm deep, headstone at the far end, the heap on its right; " +
+                  $"{Vector3.Angle(look, at - eye):F0} deg from the gaze, {Where}");
     }
 
     /// <summary>Open floor: the centre, the four corners and the heap all hit the bare floor (no furniture).</summary>

@@ -73,7 +73,11 @@ Shader "GOLIATH/Ghost Hand"
         {
             Name "Glove"
             Tags { "LightMode" = "UniversalForward" }
-            Blend SrcAlpha OneMinusSrcAlpha
+            // Brief 35: the eye buffer's alpha is the passthrough mask. Plain SrcAlpha/OneMinusSrcAlpha on alpha
+            // multiplied a held ghost's alpha 1 down to 0.76 under the glove (the room showed through the
+            // ghost in the hand). Alpha SrcAlpha/One: over the room the glove keeps exactly its old mask
+            // (a^2, as before), over an opaque body the mask stays 1 (clamped), so a held ghost never thins.
+            Blend SrcAlpha OneMinusSrcAlpha, SrcAlpha One
             ZWrite Off
             ZTest LEqual
             Cull Back

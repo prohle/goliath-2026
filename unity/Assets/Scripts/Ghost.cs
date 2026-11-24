@@ -67,6 +67,11 @@ public class Ghost : MonoBehaviour
     float burrowDelayS;
     float burrowY;
     float riseFrom;
+    // brief 35: a crack riser pulling itself out of the wall (crackT >= 0): the seam, the wall's normal (Horde-local)
+    float crackT = -1f;
+    Vector3 crackSeam;
+    Vector3 crackN;
+    Vector3 crackOut;
     // brief 26: the gaze, degrees; yaw/pitch of the head bone (pitch up positive)
     float gazeYaw;
     float gazePitch;
@@ -82,6 +87,7 @@ public class Ghost : MonoBehaviour
     float hesEvery;
     float hesDur;
     float lastAlpha = -1f, lastFlash = -1f, lastGlow = -1f, lastClip = float.NaN, lastEyeA = -1f, lastVoidA = -1f;
+    Vector4 lastPlane = new Vector4(float.NaN, 0f, 0f, 0f);
     bool crawler;
     float crawlT;
     float spawnMs;
@@ -184,7 +190,7 @@ public class Ghost : MonoBehaviour
 
     public bool Alive => !dead;
     /// <summary>Brief 26: climbing out of the floor or sinking back under it.</summary>
-    public bool Burrowing => riseT >= 0f || sinkT >= 0f;
+    public bool Burrowing => riseT >= 0f || sinkT >= 0f || crackT >= 0f;
     /// <summary>Brief 26: the shader can cut this ghost at the floor line (vertex-colour creature slots).</summary>
     public bool ClipCapable => clipCapable;
     public bool Crawler => crawler;
@@ -285,18 +291,19 @@ public class Ghost : MonoBehaviour
 
     /// <summary>Paint only when the fade, the hit flash, the glow, the floor clip or the eye/void
     /// visibility changed. clipY: the floor line while burrowing, else off.</summary>
-    void Repaint(float alphaK, float clipY = -1000f, float eyeA = 1f, float voidA = 1f)
+    void Repaint(float alphaK, float clipY = -1000f, float eyeA = 1f, float voidA = 1f, Vector4 plane = default)
     {
         float glow = GlowK();
         if (alphaK == lastAlpha && flashK == lastFlash && glow == lastGlow && clipY == lastClip &&
-            eyeA == lastEyeA && voidA == lastVoidA) return;
+            eyeA == lastEyeA && voidA == lastVoidA && plane == lastPlane) return;
+        lastPlane = plane;
         lastAlpha = alphaK;
         lastFlash = flashK;
         lastGlow = glow;
         lastClip = clipY;
         lastEyeA = eyeA;
         lastVoidA = voidA;
-        f.Paint(rend, colours, roles, alphaK, flashK, glow, clipY, eyeA, voidA);
+        f.Paint(rend, colours, roles, alphaK, flashK, glow, clipY, eyeA, voidA, plane);
     }
 
     /// <summary>Brief 30: 3 s after it appears, the first dozen ghosts log what the renderer holds, once
@@ -403,6 +410,67 @@ public class Ghost : MonoBehaviour
         Repaint(1f, floorY, 0f, 0f);
     }
 
+    /// <summary>Brief 35, a crack riser: it starts inside the wall behind seam (Horde-local, on the wall plane
+    /// at floor height) and drags itself out along the wall's normal n once delayS has passed (the crack
+    /// splits first); the shader cuts whatever is still behind the wall plane.</summary>
+    public void Crack(Vector3 seam, Vector3 n, float delayS)
+    {
+        if (!clipCapable) return;
+        n.y = 0f;
+        n = n.sqrMagnitude > 1e-6f ? n.normalized : Vector3.forward;
+        spawnMs = f.MaterialiseMs;
+        crackT = 0f;
+        burrowDelayS = delayS;
+        crackSeam = seam;
+        crackN = n;
+        crackOut = seam + n * (f.BodyRadiusK * HeightM * 1.6f + 0.01f);
+        bx = crackOut.x;
+        bz = crackOut.z;
+        by = seam.y;
+        groundTarget = by;
+        transform.localPosition = crackOut - n * (HeightM * 0.75f + f.BodyRadiusK * HeightM * 1.6f);
+        transform.localRotation = Quaternion.LookRotation(n, Vector3.up) * Quaternion.Euler(35f, 0f, 0f);
+        Pose(Vector3.one);
+        Repaint(1f, -1000f, 0f, 0f, CrackPlane());
+    }
+
+    Vector4 CrackPlane()
+    {
+        Transform parent = transform.parent;
+        Vector3 nw = parent != null ? parent.TransformDirection(crackN) : crackN;
+        Vector3 pw = parent != null ? parent.TransformPoint(crackSeam) : crackSeam;
+        return new Vector4(nw.x, nw.y, nw.z, Vector3.Dot(nw, pw));
+    }
+
+    /// <summary>Brief 35: out of the crack: a lunge, a catch, a lunge, the body pitched forward over the
+    /// floor as if hauling itself by the arms, upright once its feet are clear of the wall.</summary>
+    void CrackOut(float dt)
+    {
+        crackT += dt;
+        float dur = f.RiseS * GhostFactory.CrackRiseK;
+        float k = Mathf.Clamp01((crackT - burrowDelayS) / dur);
+        float e = k - 0.07f * Mathf.Sin(k * Mathf.PI * 4f);
+        Vector3 from = crackOut - crackN * (HeightM * 0.75f + f.BodyRadiusK * HeightM * 1.6f);
+        transform.localPosition = Vector3.LerpUnclamped(from, crackOut, e);
+        float pitch = 35f * (1f - Mathf.SmoothStep(0.55f, 1f, k));
+        float wob = (1f - k) * k * 4f * f.RiseWobbleDeg * Mathf.Sin(crackT * 13f);
+        transform.localRotation = Quaternion.LookRotation(crackN, Vector3.up) * Quaternion.Euler(pitch, 0f, wob);
+        bobT += dt * 0.5f;
+        Pose(Vector3.one);
+        Gaze(dt);
+        if (k < 1f)
+        {
+            Repaint(1f, -1000f, k > 0.25f ? 1f : 0f, k > 0.97f ? 1f : 0f, CrackPlane());
+            return;
+        }
+        crackT = -1f;
+        by = crackSeam.y;
+        groundTarget = by;
+        groundT = 0f;
+        probeT = 0f;
+        Repaint(1f);
+    }
+
     /// <summary>GhostGrab: the pinch closed on this ghost.</summary>
     public void Grab(Vector3 worldCentre)
     {
@@ -419,6 +487,7 @@ public class Ghost : MonoBehaviour
             riseT = -1f; // plucked out of its hole
             by = burrowY;
         }
+        crackT = -1f; // brief 35: plucked out of its crack
         holdPoint = worldCentre;
         tension = 0f;
         screamAt = Time.unscaledTime + 0.05f; // brief 27: it screams the moment it leaves the ground
@@ -470,6 +539,7 @@ public class Ghost : MonoBehaviour
             riseT = -1f;
             by = burrowY;
         }
+        crackT = -1f;
         spawnMs = f.MaterialiseMs;
         trapped = true;
         Held = false;
@@ -614,6 +684,11 @@ public class Ghost : MonoBehaviour
         if (riseT >= 0f)
         {
             Burrow(dt, true);
+            return;
+        }
+        if (crackT >= 0f)
+        {
+            CrackOut(dt);
             return;
         }
         if (flying)

@@ -71,6 +71,14 @@ public class GameManager : MonoBehaviour
     TextMeshPro messageText;
     TextMeshPro centreText;
     TextMeshPro roomText;
+    // brief 35: where the weapons are and every way to kill, for the first guideS after they are placed
+    TextMeshPro guideText;
+    Wards wards;
+    Grave grave;
+    float guideAt = -1f;
+    bool guideDone;
+    const float GuideS = 20f;
+    public const string KillMenu = "kill: throw · slap down · clap between palms · fist crush · fist pound · pull apart · grave · bubble";
     RoomScene room;
     bool shownNoScan;
     int attacksUnlogged;
@@ -104,12 +112,33 @@ public class GameManager : MonoBehaviour
         waves = GetComponent<WaveManager>();
         juice = GetComponent<KillJuice>();
         room = GetComponent<RoomScene>();
+        wards = GetComponent<Wards>();
+        grave = GetComponent<Grave>();
         QuestDisplaySetup();
     }
 
     void Start()
     {
         waves.Lure(); // something to grab before the first game
+        StartCoroutine(QualityLine());
+    }
+
+    /// <summary>Brief 35: every launch, once the eye buffers exist, what the headset actually renders at.</summary>
+    System.Collections.IEnumerator QualityLine()
+    {
+        yield return new WaitForSecondsRealtime(4f);
+        float urpScale = GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp ? urp.renderScale : -1f;
+        string fov = "n/a (editor)";
+#if UNITY_ANDROID && !UNITY_EDITOR
+        var displays = new List<XRDisplaySubsystem>();
+        SubsystemManager.GetSubsystems(displays);
+        string xr = displays.Count > 0 ? displays[0].foveatedRenderingLevel.ToString("F2") : "no display";
+        fov = $"{OVRManager.foveatedRenderingLevel}, dynamic {OVRManager.useDynamicFoveatedRendering}, XR display level {xr}";
+#endif
+        Debug.Log($"[GOLIATH quality] eye buffer {XRSettings.eyeTextureWidth}x{XRSettings.eyeTextureHeight} " +
+                  $"(XR scale {XRSettings.eyeTextureResolutionScale:F2}, URP render scale {urpScale:F2}, wanted {eyeTextureScale:F2}), " +
+                  $"foveation {fov}, MSAA {QualitySettings.antiAliasing}x, near clip {(Camera.main != null ? Camera.main.nearClipPlane : -1f):F3} m");
+        factory.LogMaterials();
     }
 
     void QuestDisplaySetup()
@@ -120,9 +149,14 @@ public class GameManager : MonoBehaviour
 #if UNITY_ANDROID && !UNITY_EDITOR
         // Brief 23, "not crisp": High + dynamic foveation rendered everything off the lens centre at a
         // fraction of the resolution, and the ghosts are mostly off-centre (on the floor, in the hand).
-        // Low keeps a mild periphery saving; dynamic off stops it climbing back to High under load.
-        OVRManager.foveatedRenderingLevel = OVRManager.FoveatedRenderingLevel.Low;
+        // Brief 35: foveation OFF entirely. A held ghost sits low in the view, in the periphery that even
+        // Low foveation renders coarser; the GPU uses 1-3 ms of the 11 ms budget, so spend it on sharpness.
+        OVRManager.foveatedRenderingLevel = OVRManager.FoveatedRenderingLevel.Off;
         OVRManager.useDynamicFoveatedRendering = false;
+        // ...and through Unity's own XR display (the OpenXR foveation features read this one).
+        var displays = new List<XRDisplaySubsystem>();
+        SubsystemManager.GetSubsystems(displays);
+        foreach (XRDisplaySubsystem d in displays) d.foveatedRenderingLevel = 0f;
         // Brief 30: XRSettings.eyeTextureResolutionScale never stuck: URP writes the XR display's scale from
         // the pipeline asset's renderScale every frame (UniversalRenderPipeline: XRSystem.SetRenderScale(
         // cameraData.renderScale)). The asset's renderScale is the knob; in XR it sizes the eye buffers
@@ -299,11 +333,35 @@ public class GameManager : MonoBehaviour
             Debug.Log(noScan ? $"[GOLIATH game] HUD: {noScanText} ({room.NoScanWhy})" : "[GOLIATH game] HUD: room scan read");
         }
 
+        Guide();
+
         float v = now - vignetteAt;
         Color c = vignetteColor;
         c.a = v >= 0f && v < vignetteMs ? 1f - v / vignetteMs : 0f;
         vignetteMat.SetColor("_BaseColor", c);
         vignetteRenderer.enabled = c.a > 0f; // no full-screen overdraw while idle
+    }
+
+    /// <summary>Brief 35: once the wards and the grave are down, say where they are and the kill menu, GuideS seconds.</summary>
+    void Guide()
+    {
+        if (guideDone) return;
+        float t = Time.unscaledTime;
+        if (guideAt < 0f)
+        {
+            string w = wards != null ? wards.Summary : "";
+            string g = grave != null ? grave.Where : "";
+            bool ready = (wards == null || w.Length > 0) && (grave == null || g.Length > 0);
+            if (!ready) return;
+            guideAt = t;
+            string where = w + (w.Length > 0 && g.Length > 0 ? " · " : "") + (g.Length > 0 ? "the grave is open " + g : "");
+            guideText.text = where + "\n" + KillMenu;
+            Debug.Log($"[GOLIATH game] HUD guide for {GuideS:F0} s: {where} | {KillMenu}");
+            return;
+        }
+        if (t - guideAt < GuideS) return;
+        guideDone = true;
+        guideText.text = "";
     }
 
     // --- head-locked HUD: score and wave top-right, the prompt bottom-centre, the vignette ---
@@ -337,6 +395,12 @@ public class GameManager : MonoBehaviour
         roomText = juice.MakeText("HUD Room", head, hudColor, TextAlignmentOptions.Top, new Vector2(0.5f, 1f));
         roomText.fontSize = juice.FontSizeFor(hudFontPx, d);
         roomText.transform.localPosition = new Vector3(0f, (halfH - hudTopPx) * m, d);
+
+        guideText = juice.MakeText("HUD Guide", head, hudColor, TextAlignmentOptions.Bottom, new Vector2(0.5f, 0f));
+        guideText.fontSize = juice.FontSizeFor(hudFontPx, d);
+        guideText.transform.localPosition = new Vector3(0f, -(halfH - messageBottomPx - messageFontPx * 1.8f) * m, d);
+        guideText.rectTransform.sizeDelta = new Vector2(1.1f * d, 0.3f * d);
+        guideText.text = "";
 
         // Lives: three hearts right-aligned under the wave counter.
         float hy = (halfH - hudTopPx - hudFontPx * 2.8f - heartPx * 0.5f) * m;
