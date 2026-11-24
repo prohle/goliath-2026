@@ -649,15 +649,13 @@ public class GhostFactory : MonoBehaviour
         }
         litShared = new Material(ghostMaterial);
         litShared.EnableKeyword("_EMISSION");
-        // Brief 31: opaque flesh on the URP/Lit fallback too. It stays a transparent-surface material
-        // (the opaque variant may be stripped from the build) but writes depth, so its own limbs and far
-        // side never blend through; Paint keeps its alpha at 1 while alive.
-        litShared.SetFloat("_ZWrite", 1f);
+        // Brief 31: opaque flesh on the URP/Lit fallback too (the crawler and the base bodies). It keeps the
+        // transparent-surface variant (the opaque one may be stripped from the build), drawn in the opaque range.
+        // Brief 38: and it no longer BLENDS at all: One/Zero on colour and alpha, so whatever alpha the
+        // variant computes, the body replaces what is behind it and the passthrough mask is 1.
+        RestoreOpaque(litShared);
         litShared.renderQueue = 2450;
-        // Brief 35: the eye buffer's alpha is the passthrough mask; whatever the asset says, a lit body adds
-        // its alpha (One) and keeps what is under it (OneMinusSrcAlpha): alpha 1 in, mask 1 out.
-        if (litShared.HasProperty("_SrcBlendAlpha")) litShared.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
-        if (litShared.HasProperty("_DstBlendAlpha")) litShared.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        if (litShared.HasProperty("_Smoothness")) litShared.SetFloat("_Smoothness", 0.22f); // matte flesh, no glassy highlight
         glowShared = new Material(unlitMaterial);
         voidShared = new Material(unlitMaterial);
         if (vertexColourMaterial != null) vertexShared = new Material(vertexColourMaterial);
@@ -676,6 +674,7 @@ public class GhostFactory : MonoBehaviour
         for (int i = 0; i < live.Count; i++)
             if (live[i].Alive && live[i].Latched) climbers++;
         ClimberCount = climbers;
+        OpaqueTick();
         if (Mathf.Abs(ghostHeightM - targetHeightM) > 1e-5f)
             ghostHeightM = Mathf.SmoothDamp(ghostHeightM, targetHeightM, ref heightVel, resizeSmoothS, Mathf.Infinity, Time.unscaledDeltaTime);
         else heightVel = 0f;
@@ -953,6 +952,7 @@ public class GhostFactory : MonoBehaviour
         float lift = Hovers(rec) && fromGlb ? 0f : model.FeetLift;
         float heightK = (model.CentreY + lift) * meshK / soldier.CentreY;
         g.FeetLift = lift;
+        g.Skin = vc ? SkinFor(rec) : DefaultSkin;
         g.Init(this, bodyGo.transform, mr, colours, local, speed, rnd() * Mathf.PI * 2f, rnd() * 10f,
                crawls, hp, size, meshK, heightK, legs, model.Roles, vc);
         g.Sprinter = !crawls && rec != null && rec.speed >= sprinterMinSpeed;
@@ -988,6 +988,7 @@ public class GhostFactory : MonoBehaviour
         if (Voices != null) Voices.Assign(g, rec); // brief 27: its theme's throat, its size's pitch
         live.Add(g);
         LastSpawned = g;
+        GuardOpaque(g, "spawn");
         return true;
     }
 
@@ -1040,9 +1041,10 @@ public class GhostFactory : MonoBehaviour
     /// Lit slots glow with their own colour.
     /// </summary>
     public void Paint(Renderer r, Color[] colours, SlotRole[] roles, float alphaK, float flashK, float glowK,
-                      float clipY, float eyeA, float voidA, Vector4 clipPlane = default)
+                      float clipY, float eyeA, float voidA, Vector4 clipPlane = default, Vector4 skin = default)
     {
         if (clipPlane == Vector4.zero) clipPlane = NoClipPlane;
+        if (skin == Vector4.zero) skin = DefaultSkin;
         Color glow = grabGlowColor * glowK;
         glow.a = 1f;
         for (int i = 0; i < colours.Length; i++)
@@ -1055,14 +1057,159 @@ public class GhostFactory : MonoBehaviour
             block.SetColor(BaseColorId, c);
             block.SetFloat(ClipYId, clipY);
             block.SetVector(ClipPlaneId, clipPlane);
-            Color e = (flashK > 0f ? Color.Lerp(colours[i], Color.white, flashK) : colours[i]) *
-                      (emissiveIntensity + flashK);
+            block.SetVector(SkinId, skin);
+            // Brief 38: living flesh carries no emission (a self-lit body read as glass): only the hit flash
+            // and the grab glow light a lit slot; the eyes and the glow slots keep their own light.
+            Color e = role == SlotRole.Lit
+                ? Color.Lerp(colours[i], Color.white, flashK) * flashK
+                : (flashK > 0f ? Color.Lerp(colours[i], Color.white, flashK) : colours[i]) * (emissiveIntensity + flashK);
             e += glow; // URP/Lit slots: the glow as emission; the vertex-colour shader adds it as a rim
             e.a = 1f;
             block.SetColor(EmissionColorId, e);
             block.SetColor(GlowColorId, glow);
             r.SetPropertyBlock(block, i);
         }
+    }
+
+    // ---------------------------------------------------------------- brief 38: the opaque invariant
+
+    static readonly int SkinId = Shader.PropertyToID("_Skin");
+    /// <summary>Sheen strength, sheen power, light wrap, rim darkening (the shader's _Skin).</summary>
+    public static readonly Vector4 DefaultSkin = new Vector4(0.03f, 8f, 0.35f, 0.45f);
+
+    /// <summary>Brief 38: the theme's skin through the shader's one knob, never a per-creature material.
+    /// Drowned skin glistens, burned is charred matte, frozen has a faint sheen.</summary>
+    public static Vector4 SkinFor(Bestiary.Record rec)
+    {
+        string t = rec != null ? rec.theme : null;
+        switch (t)
+        {
+            case "The Drowned": return new Vector4(0.2f, 28f, 0.4f, 0.35f);
+            case "The Burned": return new Vector4(0f, 4f, 0.15f, 0.6f);
+            case "The Frozen": return new Vector4(0.1f, 12f, 0.5f, 0.3f);
+            case "The Plague-Dead": return new Vector4(0.06f, 18f, 0.35f, 0.45f);
+            case "The Anatomised": return new Vector4(0.07f, 22f, 0.3f, 0.4f);
+            default: return DefaultSkin;
+        }
+    }
+
+    [Header("Brief 38: the opaque invariant")]
+    [Tooltip("Every live ghost's paint state is checked this often (and at spawn, grab and release).")]
+    [SerializeField] float opaqueCheckEveryS = 2f;
+    [SerializeField] float opaqueSummaryEveryS = 20f;
+    MaterialPropertyBlock probe;
+    float nextOpaqueCheck, nextOpaqueSummary;
+    int opaqueGhosts, opaqueSlots, opaqueBad, opaqueBadTotal;
+
+    /// <summary>
+    /// Brief 38: a live ghost renders 100% opaque; the only transparency in its life is death's dither.
+    /// Every body (lit) slot must draw in the opaque range (queue under 2500; alpha-clip is fine), with no
+    /// blending and depth written; every slot of a settled ghost (not rising, cracking out or entombed)
+    /// must hold alpha 1 in its property block, and an eye or wound slot may only add to the passthrough
+    /// mask (alpha source One). A violation is logged and corrected on the spot. Returns the violations.
+    /// </summary>
+    public int GuardOpaque(Ghost g, string why)
+    {
+        if (g == null || !g.Alive || g.BodyRenderer == null) return 0;
+        if (probe == null) probe = new MaterialPropertyBlock();
+        Renderer r = g.BodyRenderer;
+        Material[] mats = r.sharedMaterials;
+        SlotRole[] roles = g.SlotRoles;
+        bool settled = g.PaintSettled;
+        int bad = 0;
+        bool repaint = false;
+        opaqueGhosts++;
+        for (int i = 0; i < mats.Length; i++)
+        {
+            Material m = mats[i];
+            if (m == null) continue;
+            opaqueSlots++;
+            SlotRole role = roles != null && i < roles.Length ? roles[i] : SlotRole.Lit;
+            r.GetPropertyBlock(probe, i);
+            float a = probe.isEmpty ? 1f : probe.GetColor(BaseColorId).a;
+            string fault = null;
+            if (role == SlotRole.Lit)
+            {
+                if (m.renderQueue >= 2500) fault = "transparent queue";
+                else if (Blends(m)) fault = "alpha blend";
+                else if (m.HasProperty("_ZWrite") && m.GetFloat("_ZWrite") < 0.5f) fault = "no depth write";
+            }
+            else if (m.HasProperty("_SrcBlendAlpha") && m.GetFloat("_SrcBlendAlpha") != (float)UnityEngine.Rendering.BlendMode.One)
+                fault = "eye/wound slot thins the passthrough mask";
+            if (fault == null && settled && a < 0.999f) fault = "alpha below 1";
+            if (fault == null) continue;
+            bad++;
+            Debug.LogWarning($"[GOLIATH opaque] VIOLATION {g.name} slot {i} ({role}, {m.shader.name}) queue={m.renderQueue} alpha={a:F3}: " +
+                             $"{fault} (at {why}); restored opaque");
+            if (role == SlotRole.Lit) RestoreOpaque(m);
+            else if (m.HasProperty("_SrcBlendAlpha")) m.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
+            repaint |= a < 0.999f;
+        }
+        if (repaint) g.ForceRepaint();
+        opaqueBad += bad;
+        opaqueBadTotal += bad;
+        return bad;
+    }
+
+    static bool Blends(Material m) =>
+        m.HasProperty("_DstBlend") && m.GetFloat("_DstBlend") != (float)UnityEngine.Rendering.BlendMode.Zero ||
+        m.HasProperty("_DstBlendAlpha") && m.GetFloat("_DstBlendAlpha") != (float)UnityEngine.Rendering.BlendMode.Zero;
+
+    /// <summary>A body material back to opaque: no blending, depth on, the opaque range.</summary>
+    static void RestoreOpaque(Material m)
+    {
+        if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
+        if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.Zero);
+        if (m.HasProperty("_SrcBlendAlpha")) m.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
+        if (m.HasProperty("_DstBlendAlpha")) m.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.Zero);
+        if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 1f);
+        if (m.renderQueue >= 2500) m.renderQueue = m.HasProperty("_DstBlend") ? 2450 : 2000;
+    }
+
+    /// <summary>Brief 38: every live ghost every opaqueCheckEveryS, and the invariant's clean (or not) log.</summary>
+    void OpaqueTick()
+    {
+        float now = Time.unscaledTime;
+        if (now >= nextOpaqueCheck)
+        {
+            nextOpaqueCheck = now + opaqueCheckEveryS;
+            for (int i = 0; i < live.Count; i++) GuardOpaque(live[i], "periodic check");
+        }
+        if (now < nextOpaqueSummary) return;
+        nextOpaqueSummary = now + opaqueSummaryEveryS;
+        if (opaqueGhosts > 0)
+            Debug.Log($"[GOLIATH opaque] invariant t={now:F1}: {opaqueGhosts} ghost checks, {opaqueSlots} slots over the last {opaqueSummaryEveryS:F0} s: " +
+                      $"{(opaqueBad == 0 ? "clean" : opaqueBad + " VIOLATIONS (corrected)")}, {opaqueBadTotal} since launch");
+        opaqueGhosts = opaqueSlots = opaqueBad = 0;
+    }
+
+    /// <summary>Brief 38: one ghost's full paint state per slot (queue, blend, depth, the block's alpha, the
+    /// shader keywords = the variant drawn), at grab, every hold log, and release.</summary>
+    public void DumpPaint(Ghost g, string phase)
+    {
+        if (g == null || g.BodyRenderer == null) return;
+        if (probe == null) probe = new MaterialPropertyBlock();
+        Renderer r = g.BodyRenderer;
+        Material[] mats = r.sharedMaterials;
+        SlotRole[] roles = g.SlotRoles;
+        var sb = new System.Text.StringBuilder(256);
+        sb.Append("[GOLIATH opaque] ").Append(phase).Append(' ').Append(g.name).Append(": enabled ").Append(r.enabled)
+          .Append(", settled ").Append(g.PaintSettled);
+        for (int i = 0; i < mats.Length; i++)
+        {
+            Material m = mats[i];
+            if (m == null) { sb.Append("; s").Append(i).Append(" null"); continue; }
+            r.GetPropertyBlock(probe, i);
+            float a = probe.isEmpty ? -1f : probe.GetColor(BaseColorId).a;
+            string F(string p) => m.HasProperty(p) ? m.GetFloat(p).ToString("F0") : "-";
+            sb.Append("; s").Append(i).Append(' ').Append(roles != null && i < roles.Length ? roles[i].ToString() : "?")
+              .Append(' ').Append(m.shader.name).Append(" queue=").Append(m.renderQueue)
+              .Append(" surface=").Append(F("_Surface")).Append(" blend=").Append(F("_SrcBlend")).Append('/').Append(F("_DstBlend"))
+              .Append(" a-blend=").Append(F("_SrcBlendAlpha")).Append('/').Append(F("_DstBlendAlpha"))
+              .Append(" zw=").Append(F("_ZWrite")).Append(" alpha=").Append(a.ToString("F3"))
+              .Append(" kw=[").Append(string.Join(",", m.shaderKeywords)).Append(']');
+        }
+        Debug.Log(sb.ToString());
     }
 
     /// <summary>Brief 26: a ghost arrived at the player. True when that was an attack (a life lost):

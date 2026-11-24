@@ -160,6 +160,11 @@ public class Ghost : MonoBehaviour
     public int VoiceTheme { get; set; }
     public float VoicePitch { get; set; } = 1f;
     public float VoiceAt { get; set; } = -1e9f;
+    /// <summary>Brief 38: this ghost's own voice (GhostVoices.Signature index), and per state when it may
+    /// cry that state again (6-10 s apart) and which phrase it used last (never the same twice in a row).</summary>
+    public int VoiceSig { get; set; }
+    public readonly float[] VoiceRestUntil = new float[9];
+    public readonly sbyte[] VoiceLastPhrase = { -1, -1, -1, -1, -1, -1, -1, -1, -1 };
     /// <summary>Brief 27: standing still (a hesitation, a perch, a lure that arrived, the frozen horde): it mutters.</summary>
     public bool Standing => standingNow || f.Frozen;
     /// <summary>Brief 27: inside a trap bubble (TrapBubble moves it).</summary>
@@ -209,6 +214,19 @@ public class Ghost : MonoBehaviour
     public float Size => size;
     public int Hp => hp;
     public bool Held { get; private set; }
+    /// <summary>Brief 38, the opaque invariant (GhostFactory.GuardOpaque) reads what this ghost wears.</summary>
+    public Renderer BodyRenderer => rend;
+    public SlotRole[] SlotRoles => roles;
+    /// <summary>Brief 38: alive, whole, out of the ground, the wall and the tomb: every slot must be at alpha 1.</summary>
+    public bool PaintSettled => !dead && !Burrowing && !entombed;
+    /// <summary>Brief 38: the theme's skin response (x sheen, y sheen power, z light wrap, w rim darkening).</summary>
+    public Vector4 Skin { get; set; } = new Vector4(0.03f, 8f, 0.35f, 0.45f);
+    /// <summary>Brief 38: the invariant found a slot off alpha 1 on a live ghost: paint it whole again now.</summary>
+    public void ForceRepaint()
+    {
+        lastAlpha = -1f;
+        Repaint(1f);
+    }
     /// <summary>In the air after a drop or a throw.</summary>
     public bool Flying => flying;
     /// <summary>Grumble corpus body (hood, blob, ...): Bestiary.BaseBody of the record's archetype.</summary>
@@ -400,7 +418,7 @@ public class Ghost : MonoBehaviour
         lastClip = clipY;
         lastEyeA = eyeA;
         lastVoidA = voidA;
-        f.Paint(rend, colours, roles, alphaK, flashK, glow, clipY, eyeA, voidA, plane);
+        f.Paint(rend, colours, roles, alphaK, flashK, glow, clipY, eyeA, voidA, plane, Skin);
     }
 
     /// <summary>Brief 30: 3 s after it appears, the first dozen ghosts log what the renderer holds, once
@@ -775,9 +793,10 @@ public class Ghost : MonoBehaviour
         {
             if (Time.unscaledTime >= screamAt && f.Voices != null)
             {
-                // brief 27: it argues while dangling: a scream, again every couple of seconds
-                f.Voices.Say(this, VoiceKind.Scream);
-                screamAt = Time.unscaledTime + Random.Range(1.7f, 2.8f);
+                // brief 27: it argues while dangling. Brief 38: in turns (a scream, a plea), each cry at most
+                // every 6-10 s per ghost (GhostVoices.Say refuses sooner), so quiet seconds sit between them
+                if (!f.Voices.Say(this, VoiceKind.Scream)) f.Voices.Say(this, VoiceKind.Plea);
+                screamAt = Time.unscaledTime + Random.Range(2.5f, 4f);
             }
             Struggle();
             Gaze(dt);

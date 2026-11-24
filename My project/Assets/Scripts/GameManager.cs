@@ -141,11 +141,39 @@ public class GameManager : MonoBehaviour
         factory.LogMaterials();
     }
 
+    [Header("Brief 38: the head-lamp (one soft light that moves with your head, no shadows)")]
+    [SerializeField] float headLampIntensity = 1.1f;
+    [SerializeField] Color headLampColor = new Color(1f, 0.95f, 0.88f, 1f);
+    [Tooltip("Degrees the lamp points below the gaze, and to the right of it (light from above-left of the eye).")]
+    [SerializeField] Vector2 headLampTiltDeg = new Vector2(28f, -12f);
+
+    /// <summary>Brief 38, "look like real": the creatures carry real light response as you move. A directional
+    /// lamp on the eye becomes the main light (RenderSettings.sun); the scene's fixed directional is switched
+    /// off so it stays one light.</summary>
+    void HeadLamp(Camera eye)
+    {
+        if (eye == null) return;
+        var lamp = new GameObject("Head Lamp").AddComponent<Light>();
+        lamp.type = LightType.Directional;
+        lamp.transform.SetParent(eye.transform, false);
+        lamp.transform.localRotation = Quaternion.Euler(headLampTiltDeg.x, headLampTiltDeg.y, 0f);
+        lamp.intensity = headLampIntensity;
+        lamp.color = headLampColor;
+        lamp.shadows = LightShadows.None;
+        int off = 0;
+        foreach (Light l in FindObjectsByType<Light>(FindObjectsSortMode.None))
+            if (l != lamp && l.type == LightType.Directional && l.enabled) { l.enabled = false; off++; }
+        RenderSettings.sun = lamp;
+        Debug.Log($"[GOLIATH quality] head-lamp on the eye: directional {headLampIntensity:F2}, tilt {headLampTiltDeg.x:F0}/{headLampTiltDeg.y:F0} deg, " +
+                  $"no shadows, the main light; {off} fixed directional light(s) switched off");
+    }
+
     void QuestDisplaySetup()
     {
         // 5 cm ghosts in the hand sit 0.2-0.4 m from the eye: a 0.1 m near plane would cut them.
         Camera eye = Camera.main;
         if (eye != null && eye.nearClipPlane > nearClipM) eye.nearClipPlane = nearClipM;
+        HeadLamp(eye);
 #if UNITY_ANDROID && !UNITY_EDITOR
         // Brief 23, "not crisp": High + dynamic foveation rendered everything off the lens centre at a
         // fraction of the resolution, and the ghosts are mostly off-centre (on the floor, in the hand).

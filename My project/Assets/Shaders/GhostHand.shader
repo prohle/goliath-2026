@@ -2,7 +2,8 @@
 // ghost hand with boundary"): a cold pale glove at about half opacity, so the real hand shows through
 // passthrough, with a brighter Fresnel edge on the silhouette (the boundary) so the hand shape reads at a
 // glance. Unlit, low emission. A depth-only pass first so overlapping fingers do not stack.
-// Drawn after the ghosts (Transparent+100): a ghost behind the hand still shows through it.
+// Drawn after the ghosts (Transparent+100). Brief 38: a ghost behind the hand is hidden by it (the real
+// hand shows through the glove exactly as it does over the empty room); a ghost in front stays whole.
 Shader "GOLIATH/Ghost Hand"
 {
     Properties
@@ -73,11 +74,16 @@ Shader "GOLIATH/Ghost Hand"
         {
             Name "Glove"
             Tags { "LightMode" = "UniversalForward" }
-            // Brief 35: the eye buffer's alpha is the passthrough mask. Plain SrcAlpha/OneMinusSrcAlpha on alpha
-            // multiplied a held ghost's alpha 1 down to 0.76 under the glove (the room showed through the
-            // ghost in the hand). Alpha SrcAlpha/One: over the room the glove keeps exactly its old mask
-            // (a^2, as before), over an opaque body the mask stays 1 (clamped), so a held ghost never thins.
-            Blend SrcAlpha OneMinusSrcAlpha, SrcAlpha One
+            // Brief 35: the eye buffer's alpha is the passthrough mask.
+            // Brief 38 (root cause of "transparent when I lift it"): with SrcAlpha/OneMinusSrcAlpha the glove
+            // only TINTED what was under it. A held ghost hangs behind the fingers; the eye buffer there held
+            // the ghost at alpha 1 (the passthrough of the real hand hidden) with the glove's pale film and
+            // bright outline drawn across it: your hand's outline seen through the body = a body of glass.
+            // Now the glove REPLACES what is behind it (One Zero, colour and alpha) with exactly what it
+            // writes over the empty room (colour x a, mask a x a, the old look): where the hand is in front
+            // of a ghost the real hand occludes it, solid; where the ghost is in front, the depth test drops
+            // the glove and the ghost stays whole.
+            Blend One Zero, One Zero
             ZWrite Off
             ZTest LEqual
             Cull Back
@@ -120,7 +126,8 @@ Shader "GOLIATH/Ghost Hand"
                 half3 view = GetWorldSpaceNormalizeViewDir(i.positionWS);
                 half rim = pow(1.0h - saturate(abs(dot(n, view))), _RimPower);
                 half3 c = lerp(_Color.rgb, _RimColor.rgb, rim);
-                return half4(c, lerp(_CentreAlpha, _RimAlpha, rim));
+                half a = lerp(_CentreAlpha, _RimAlpha, rim);
+                return half4(c * a, a * a);
             }
             ENDHLSL
         }

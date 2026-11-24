@@ -24,23 +24,25 @@ public enum Sfx : byte { Chime, Pop, Bang, Dirt, Thump }
 [RequireComponent(typeof(GhostFactory))]
 public class GhostVoices : MonoBehaviour
 {
-    [Header("Budget")]
-    [SerializeField] int maxVoices = 8;
-    [SerializeField] int maxMoans = 3;
-    [SerializeField] int maxPleas = 3;
+    [Header("Budget (brief 38: the conductor caps the room at 2-3 voices, nearest first)")]
+    [SerializeField] int maxVoices = 3;
+    [SerializeField] int maxMoans = 2;
+    [SerializeField] int maxPleas = 2;
     [SerializeField] int sfxSources = 4;
     [Header("Mix (brief 36: the founder heard nothing. Voices are the game's soul: loud, and carried across the room)")]
     [SerializeField] float master = 0.7f; // brief 36 measured: at 1.0 the ear's mix hit 0 dBFS (+1.6 dB peaks) with two voices
     [SerializeField] float maxDistanceM = 8f;
     [Header("The director (brief 36: one ambient voice at a time, nearest first, never 10 s of silence)")]
     [Tooltip("Seconds between the end of one ambient line and the next (random in the range).")]
-    [SerializeField] Vector2 ambientGapS = new Vector2(0.7f, 2.6f);
+    [SerializeField] Vector2 ambientGapS = new Vector2(1.2f, 3.5f); // brief 38: quiet seconds between lines
     [Tooltip("No voice for this long with ghosts alive: the nearest one says something, rest or no rest.")]
-    [SerializeField] float silenceMaxS = 4f;
+    [SerializeField] float silenceMaxS = 6f;
     [Tooltip("Share of ambient lines that are pleas from farther / out-of-view ghosts (the cry that makes you turn).")]
     [SerializeField] float pleaShare = 0.35f;
     [Tooltip("A ghost speaks again only this long after its last line (events like screams excepted).")]
-    [SerializeField] float ambientRestS = 5f;
+    [SerializeField] float ambientRestS = 6f;
+    [Tooltip("Brief 38: a ghost repeats the same state's cry at most once in this many seconds (random in the range, per cry).")]
+    [SerializeField] Vector2 stateRestS = new Vector2(6f, 10f);
     [Header("Synthesis")]
     [SerializeField] int sampleRate = 24000;
     [SerializeField] float buildBudgetMs = 3f;
@@ -98,6 +100,10 @@ public class GhostVoices : MonoBehaviour
     {
         public AudioSource Src;
         public AudioLowPassFilter Lp;
+        public AudioHighPassFilter Hp;       // brief 38: the ghost's body (thin child, full giant)
+        public AudioDistortionFilter Rasp;   // brief 38: its rattle / vocal fry
+        public AudioChorusFilter Wobble;     // brief 38: its wobble and breath
+        public float SigLowpassHz = 22000f;
         public Ghost G;
         public VoiceKind Kind;
         public int Variant;
@@ -111,7 +117,7 @@ public class GhostVoices : MonoBehaviour
     FlickRecognizer recognizer;
     readonly List<Slot> slots = new List<Slot>();
     readonly List<AudioSource> sfx = new List<AudioSource>();
-    AudioClip[,] clips;      // [theme, kind] (kind Plea unused)
+    AudioClip[,,] clips;     // [theme, kind, phrase] (kind Plea unused); brief 38: a bank of phrase shapes per state
     AudioClip[,] pleas;      // [theme, variant]
     AudioClip[] sfxClips;
     bool built;
@@ -132,7 +138,7 @@ public class GhostVoices : MonoBehaviour
     {
         factory = GetComponent<GhostFactory>();
         recognizer = GetComponent<FlickRecognizer>();
-        clips = new AudioClip[Timbres.Length, 9];
+        clips = new AudioClip[Timbres.Length, 9, MaxPhrases];
         pleas = new AudioClip[Timbres.Length, PleaVariants];
         sfxClips = new AudioClip[5];
         Transform root = new GameObject("Voices").transform;
@@ -145,7 +151,15 @@ public class GhostVoices : MonoBehaviour
             var lp = go.AddComponent<AudioLowPassFilter>();
             lp.cutoffFrequency = 22000f;
             lp.enabled = false;
-            slots.Add(new Slot { Src = s, Lp = lp, EndAt = -1f });
+            var hp = go.AddComponent<AudioHighPassFilter>();
+            hp.cutoffFrequency = 10f;
+            hp.enabled = false;
+            var rasp = go.AddComponent<AudioDistortionFilter>();
+            rasp.distortionLevel = 0f;
+            rasp.enabled = false;
+            var wob = go.AddComponent<AudioChorusFilter>();
+            wob.enabled = false;
+            slots.Add(new Slot { Src = s, Lp = lp, Hp = hp, Rasp = rasp, Wobble = wob, EndAt = -1f });
         }
         for (int i = 0; i < sfxSources; i++)
         {
@@ -204,21 +218,136 @@ public class GhostVoices : MonoBehaviour
 
     // ---------------------------------------------------------------- per-creature voice
 
-    /// <summary>At spawn: the creature's theme row and its pitch (small = higher, the id nudges it).</summary>
+    /// <summary>At spawn: the creature's own voice signature (brief 38), seeded by its bestiary id.</summary>
     public void Assign(Ghost g, Bestiary.Record rec)
     {
-        int theme = 0;
-        if (rec != null)
-            for (int i = 0; i < Timbres.Length; i++)
-                if (Timbres[i].Theme == rec.theme) theme = i;
-        g.VoiceTheme = theme;
-        float size = rec != null && rec.size > 0f ? rec.size : 1f;
-        float id = rec != null ? rec.id : 0;
-        float jitter = 0.93f + 0.14f * Frac(id * 0.618034f);
-        g.VoicePitch = Mathf.Clamp(Mathf.Pow(size, -0.42f) * jitter, 0.62f, 1.5f);
+        if (sigs == null) BuildSignatures();
+        int id = rec != null && rec.id > 0 && rec.id < sigs.Length ? rec.id : 0;
+        Signature sig = sigs[id];
+        g.VoiceSig = id;
+        g.VoiceTheme = sig.Theme;
+        g.VoicePitch = sig.Pitch;
+        if (sigLogged.Add(id))
+            Debug.Log($"[GOLIATH voice] signature {(id > 0 ? id.ToString("000") : "crawler")} {(rec != null ? rec.name : g.name)} " +
+                      $"({Timbres[sig.Theme].Theme}, {(rec != null ? rec.archetype : "crawler")}, size {(rec != null ? rec.size : 1f):F2}): " +
+                      $"pitch {sig.Pitch:F2}, throat lowpass {sig.LowpassHz:F0} Hz, body highpass {sig.HighpassHz:F0} Hz, " +
+                      $"rattle {sig.Rattle:F2}, wobble {sig.Wobble:F2} at {sig.WobbleHz:F1} Hz, breath {sig.Breath:F2} [key {sig.Key}]");
     }
 
     static float Frac(float x) => x - Mathf.Floor(x);
+
+    // ---------------------------------------------------------------- brief 38: every ghost its own voice
+
+    /// <summary>One creature's voice: its theme's throat (the bank row) at its own pitch, through its own
+    /// body (highpass), throat (lowpass), rattle/fry (distortion) and wobble/breath (chorus).</summary>
+    struct Signature
+    {
+        public int Theme;
+        public float Pitch, LowpassHz, HighpassHz, Rattle, Wobble, WobbleHz, Breath;
+        public string Key;
+    }
+
+    Signature[] sigs;
+    readonly HashSet<int> sigLogged = new HashSet<int>();
+
+    static readonly string[] RattleWords = { "rattl", "bone", "skelet", "noose", "rope", "char", "burn", "dry", "teeth", "jaw", "crack", "splint" };
+    static readonly string[] WobbleWords = { "shiver", "tremb", "shak", "wobbl", "slosh", "float", "drift", "sway", "twitch", "jitter", "convuls" };
+    static readonly string[] BreathWords = { "whisper", "breath", "gasp", "starv", "thin", "hollow", "wheez", "lung", "sigh", "mist" };
+    static readonly string[] ThinBodies = { "child", "crone", "frozen_maiden", "starveling", "banshee", "performer" };
+    static readonly string[] BigBodies = { "giant", "beast_mummy", "soldier", "bone_organ", "tree", "grave_mound", "assemblage" };
+
+    /// <summary>All 100 at once, so no two share a signature: a quantised key per creature; a collision
+    /// re-seeds that creature's draws until its key is free.</summary>
+    void BuildSignatures()
+    {
+        Bestiary.Record[] recs = Bestiary.Records;
+        int max = 0;
+        if (recs != null) foreach (Bestiary.Record r in recs) max = Mathf.Max(max, r.id);
+        sigs = new Signature[max + 1];
+        var keys = new HashSet<string>();
+        int reseeds = 0;
+        sigs[0] = Make(null, 0, 0);
+        keys.Add(sigs[0].Key);
+        if (recs != null)
+            foreach (Bestiary.Record r in recs)
+            {
+                if (r.id <= 0) continue;
+                for (int salt = 0; salt < 64; salt++)
+                {
+                    Signature s = Make(r, r.id, salt);
+                    if (keys.Add(s.Key) || salt == 63)
+                    {
+                        sigs[r.id] = s;
+                        break;
+                    }
+                    reseeds++;
+                }
+            }
+        Debug.Log($"[GOLIATH voice] signatures: {keys.Count} distinct voices for {(recs != null ? recs.Length : 0)} creatures + the crawler, " +
+                  $"{reseeds} hash collision(s) re-seeded");
+    }
+
+    static float H(int id, int salt, int channel)
+    {
+        unchecked
+        {
+            uint h = 2166136261u;
+            h = (h ^ (uint)id) * 16777619u;
+            h = (h ^ (uint)(salt * 7919 + 13)) * 16777619u;
+            h = (h ^ (uint)(channel * 104729 + 7)) * 16777619u;
+            h ^= h >> 13;
+            h *= 0x5bd1e995u;
+            h ^= h >> 15;
+            return (h & 0xFFFFFF) / 16777216f;
+        }
+    }
+
+    static int Hits(Bestiary.Record r, string[] words)
+    {
+        if (r == null) return 0;
+        string all = (string.Join(" ", r.features ?? new string[0]) + " " + (r.movement != null ? r.movement.gait + " " + r.movement.tell : "") +
+                      " " + r.death).ToLowerInvariant();
+        int n = 0;
+        foreach (string w in words) if (all.Contains(w)) n++;
+        return n;
+    }
+
+    Signature Make(Bestiary.Record r, int id, int salt)
+    {
+        int theme = 0;
+        if (r != null)
+            for (int i = 0; i < Timbres.Length; i++)
+                if (Timbres[i].Theme == r.theme) theme = i;
+        float size = r != null && r.size > 0f ? r.size : 0.8f;
+        string arch = r != null ? r.archetype : "crawler";
+        bool thin = System.Array.IndexOf(ThinBodies, arch) >= 0, big = System.Array.IndexOf(BigBodies, arch) >= 0;
+        var s = new Signature { Theme = theme };
+        s.Pitch = Mathf.Clamp(Mathf.Pow(size, -0.42f) * (0.88f + 0.26f * H(id, salt, 0)) * (thin ? 1.12f : big ? 0.86f : 1f), 0.55f, 1.6f);
+        s.HighpassHz = thin ? Mathf.Lerp(260f, 520f, H(id, salt, 1)) : big ? Mathf.Lerp(50f, 140f, H(id, salt, 1)) : Mathf.Lerp(110f, 320f, H(id, salt, 1));
+        s.Breath = Mathf.Clamp01(0.12f * Hits(r, BreathWords) + 0.45f * H(id, salt, 2));
+        s.LowpassHz = Mathf.Lerp(1700f, 8000f, H(id, salt, 3)) * (1f + 0.35f * s.Breath);
+        s.Rattle = Mathf.Clamp(0.04f + 0.14f * Hits(r, RattleWords) + 0.3f * H(id, salt, 4), 0f, 0.62f);
+        int shivers = Hits(r, WobbleWords);
+        s.Wobble = Mathf.Clamp(0.05f + 0.16f * shivers + 0.35f * H(id, salt, 5), 0f, 0.75f);
+        s.WobbleHz = Mathf.Lerp(0.5f, 3f, H(id, salt, 6)) + (shivers > 0 ? 2.5f : 0f);
+        s.Key = $"{theme}:{Mathf.RoundToInt(s.Pitch / 0.03f)}:{Mathf.RoundToInt(s.HighpassHz / 50f)}:{Mathf.RoundToInt(s.LowpassHz / 600f)}:" +
+                $"{Mathf.RoundToInt(s.Rattle / 0.1f)}:{Mathf.RoundToInt(s.Wobble / 0.1f)}";
+        return s;
+    }
+
+    /// <summary>Phrase shapes in the bank per state (pleas: their PleaVariants). Brief 38: never a loop.</summary>
+    const int MaxPhrases = 3;
+    static readonly int[] PhrasesPerKind = { 3, 3, 3, 3, 3, 2, 2, 2, 1 };
+
+    /// <summary>A phrase for this ghost and state: never the one it used last.</summary>
+    static int PickPhrase(Ghost g, VoiceKind kind, int n)
+    {
+        int last = g.VoiceLastPhrase[(int)kind];
+        if (n <= 1) return 0;
+        int v = Random.Range(0, n - (last >= 0 ? 1 : 0));
+        if (last >= 0 && v >= last) v++;
+        return v;
+    }
 
     /// <summary>Is this one of the broken ones? Brief 29's smug ghosts will answer false here and never plead.</summary>
     static bool Pleads(Ghost g) => true;
@@ -230,13 +359,18 @@ public class GhostVoices : MonoBehaviour
     public bool Say(Ghost g, VoiceKind kind, int variant = -1)
     {
         if (g == null) return false;
+        float now = Time.unscaledTime;
+        // Brief 38: a ghost cries the same state at most once per stateRestS (its last words excepted),
+        // and never the same phrase twice in a row.
+        bool lastWords = kind == VoiceKind.Burst || kind == VoiceKind.Death;
+        if (!lastWords && now < g.VoiceRestUntil[(int)kind]) return Refuse(kind);
+        if (variant < 0) variant = PickPhrase(g, kind, kind == VoiceKind.Plea ? PleaVariants : PhrasesPerKind[(int)kind]);
         AudioClip clip = Clip(g.VoiceTheme, kind, ref variant);
         if (clip == null)
         {
             refused[(int)kind]++;
             return false;
         }
-        float now = Time.unscaledTime;
         Vector3 eye = factory.HeadWorld;
         float dist = Vector3.Distance(g.Centre, eye);
         float score = KindPrio[(int)kind] - 0.6f * dist;
@@ -272,6 +406,8 @@ public class GhostVoices : MonoBehaviour
         }
         Play(pick, g, kind, variant, clip, now);
         g.VoiceAt = now;
+        g.VoiceRestUntil[(int)kind] = now + Random.Range(stateRestS.x, stateRestS.y);
+        g.VoiceLastPhrase[(int)kind] = (sbyte)variant;
         lastVoiceAt = now;
         played[(int)kind]++;
         int busy = Count(null, now);
@@ -287,7 +423,7 @@ public class GhostVoices : MonoBehaviour
             {
                 From = from,
                 To = from + (long)(len * ear.Rate),
-                Line = $"{Name(kind, variant)} from {g.name} ({Timbres[g.VoiceTheme].Theme}, pitch {g.VoicePitch:F2}) {dist:F1} m {Bearing(g.Centre)}, " +
+                Line = $"{Name(kind, variant)} from {g.name} ({Timbres[g.VoiceTheme].Theme}, signature {g.VoiceSig:000}, pitch {pick.Src.pitch:F2}) {dist:F1} m {Bearing(g.Centre)}, " +
                        $"{busy}/{maxVoices} voices, source volume {pick.Src.volume:F2} x rolloff {roll:F2} ({EarProbe.Db(pick.Src.volume * roll)})",
             });
         }
@@ -391,7 +527,21 @@ public class GhostVoices : MonoBehaviour
         s.Prio = KindPrio[(int)kind];
         s.HasNext = false;
         s.Src.clip = clip;
-        float pitch = g.VoicePitch * (0.97f + 0.06f * Random.value);
+        float pitch = g.VoicePitch * (0.94f + 0.12f * Random.value); // brief 38: every cry its own pitch
+        Signature sig = sigs != null && g.VoiceSig >= 0 && g.VoiceSig < sigs.Length ? sigs[g.VoiceSig] : default;
+        s.SigLowpassHz = sig.LowpassHz > 0f ? sig.LowpassHz : 22000f;
+        s.Hp.enabled = sig.HighpassHz > 20f;
+        s.Hp.cutoffFrequency = Mathf.Max(10f, sig.HighpassHz);
+        s.Rasp.enabled = sig.Rattle > 0.02f;
+        s.Rasp.distortionLevel = sig.Rattle;
+        s.Wobble.enabled = sig.Wobble > 0.02f;
+        s.Wobble.dryMix = 0.75f;
+        s.Wobble.wetMix1 = 0.2f + 0.45f * sig.Wobble;
+        s.Wobble.wetMix2 = 0.25f * sig.Breath;
+        s.Wobble.wetMix3 = 0f;
+        s.Wobble.delay = 6f + 22f * sig.Breath;
+        s.Wobble.rate = sig.WobbleHz * (0.9f + 0.2f * Random.value);
+        s.Wobble.depth = sig.Wobble;
         s.Src.pitch = pitch;
         s.Src.volume = Mathf.Clamp01(KindGain[(int)kind] * master);
         s.Src.minDistance = KindNearM[(int)kind] * Mathf.Max(1f, roomK); // brief 36: a big room carries farther, a small one never quieter
@@ -404,7 +554,7 @@ public class GhostVoices : MonoBehaviour
 
     void Muffle(Slot s)
     {
-        float cut = s.G == null ? 22000f : s.G.Entombed ? 650f : s.G.Trapped ? 1600f : 22000f;
+        float cut = s.G == null ? s.SigLowpassHz : s.G.Entombed ? 650f : s.G.Trapped ? 1600f : s.SigLowpassHz;
         s.Lp.enabled = cut < 20000f;
         s.Lp.cutoffFrequency = cut;
     }
@@ -417,7 +567,15 @@ public class GhostVoices : MonoBehaviour
             if (variant < 0) variant = Random.Range(0, PleaVariants);
             return pleas[theme, variant % PleaVariants];
         }
-        return clips[theme, (int)kind];
+        if (variant < 0) variant = 0;
+        variant %= PhrasesPerKind[(int)kind];
+        AudioClip c = clips[theme, (int)kind, variant];
+        if (c == null && variant > 0) // its bank not built yet: the first phrase
+        {
+            variant = 0;
+            c = clips[theme, (int)kind, 0];
+        }
+        return c;
     }
 
     int Count(VoiceKind? kind, float now)
@@ -753,6 +911,32 @@ public class GhostVoices : MonoBehaviour
         return s;
     }
 
+    /// <summary>Brief 38: another take of the same cry - each segment longer or shorter, its pitch walked
+    /// and its contour sometimes turned, its vowel sometimes a neighbour - so a state never sounds like a loop.</summary>
+    static void Vary(Script s, System.Random r)
+    {
+        float walk = 0.9f + 0.2f * (float)r.NextDouble();
+        for (int i = 0; i < s.Segs.Count; i++)
+        {
+            Seg g = s.Segs[i];
+            g.Dur *= 0.75f + 0.55f * (float)r.NextDouble();
+            walk = Mathf.Clamp(walk * (0.93f + 0.14f * (float)r.NextDouble()), 0.82f, 1.2f);
+            g.P0 *= walk;
+            g.P1 *= walk;
+            if (g.Voice > 0f && r.NextDouble() < 0.35)
+            {
+                float t = g.P0;
+                g.P0 = g.P1;
+                g.P1 = t;
+            }
+            if (g.Voice > 0f && r.NextDouble() < 0.4)
+                g.F = g.F == A ? O : g.F == O ? A : g.F == E ? I : g.F == I ? E : g.F == U ? O : g.F;
+            g.Amp *= 0.85f + 0.3f * (float)r.NextDouble();
+            s.Segs[i] = g;
+        }
+        s.Tail *= 0.8f + 0.5f * (float)r.NextDouble();
+    }
+
     IEnumerator Build()
     {
         yield return null; // after the first frame: the scene is up
@@ -768,6 +952,11 @@ public class GhostVoices : MonoBehaviour
         VoiceKind[] rest = { VoiceKind.Spotted, VoiceKind.Scream, VoiceKind.Burst, VoiceKind.Death, VoiceKind.Shriek, VoiceKind.Trapped, VoiceKind.Mutter };
         for (int t = 0; t < Timbres.Length; t++)
             foreach (VoiceKind k in rest) jobs.Add((t, (int)k, 0));
+        // Brief 38: then the other phrase shapes per state (each is a different take, not a pitch copy)
+        for (int v = 1; v < MaxPhrases; v++)
+            for (int t = 0; t < Timbres.Length; t++)
+                for (int k = 0; k < (int)VoiceKind.Plea; k++)
+                    if (v < PhrasesPerKind[k]) jobs.Add((t, k, v));
         for (int j = 0; j < 5; j++) jobs.Add((-1, j, 0));
         built = false;
         for (int j = 0; j < jobs.Count; j++)
@@ -785,14 +974,15 @@ public class GhostVoices : MonoBehaviour
             {
                 Timbre tb = Timbres[job.theme];
                 Script sc = job.kind == (int)VoiceKind.Plea ? PleaScript(job.variant, job.theme, rnd) : ScriptFor((VoiceKind)job.kind, job.theme, rnd);
+                if (job.kind != (int)VoiceKind.Plea && job.variant > 0) Vary(sc, rnd);
                 data = Render(sc, tb, rnd);
-                nm = $"{tb.Theme} {(VoiceKind)job.kind}{(job.kind == (int)VoiceKind.Plea ? " " + PleaNames[job.variant] : "")}";
+                nm = $"{tb.Theme} {(VoiceKind)job.kind}{(job.kind == (int)VoiceKind.Plea ? " " + PleaNames[job.variant] : job.variant > 0 ? " take " + job.variant : "")}";
             }
             AudioClip clip = AudioClip.Create(nm, data.Length, 1, sampleRate, false);
             clip.SetData(data, 0);
             if (job.theme < 0) sfxClips[job.kind] = clip;
             else if (job.kind == (int)VoiceKind.Plea) pleas[job.theme, job.variant] = clip;
-            else clips[job.theme, job.kind] = clip;
+            else clips[job.theme, job.kind, job.variant] = clip;
             clipCount++;
             samples += data.Length;
             if (j == Timbres.Length * (PleaVariants + 1) - 1) built = true; // pleas and moans: the director can start
@@ -804,7 +994,7 @@ public class GhostVoices : MonoBehaviour
             }
         }
         built = true;
-        Debug.Log($"[GOLIATH voice] bank built: {clipCount} clips ({Timbres.Length} themes x {7 + 1 + PleaVariants} + 5 sfx), " +
+        Debug.Log($"[GOLIATH voice] bank built: {clipCount} clips ({Timbres.Length} themes x (8 states in 1-{MaxPhrases} phrase takes + {PleaVariants} pleas) + 5 sfx), " +
                   $"{samples / (float)sampleRate:F0} s of audio at {sampleRate} Hz ({samples * 4 / 1048576f:F1} MB), " +
                   $"{watch.ElapsedMilliseconds} ms wall over {frames} frames (budget {buildBudgetMs:F0} ms/frame), {maxVoices} voice sources; " +
                   $"voice clips levelled to rms {EarProbe.Db(rmsMin)} .. {EarProbe.Db(rmsMax)} (mean {EarProbe.Db(rmsN > 0 ? (float)(rmsSum / rmsN) : 0f)}) over the sounding part");

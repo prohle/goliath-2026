@@ -387,6 +387,8 @@ public class GhostGrab : MonoBehaviour
                                   $"runner-up {(float.IsInfinity(runnerUp) ? "none" : (runnerUp * 100f).ToString("F1") + " cm")}, " +
                                   $"{g.Where}, by {by}, strength {strength:F2}, gap {h.Gap * 100f:F1} cm, curl {h.CurlNow * 100f:F1} cm");
         g.Grab(h.Mid);
+        factory.GuardOpaque(g, "grab"); // brief 38: the founder sees it ON LIFT: the paint state at the grab
+        factory.DumpPaint(g, "grab");
         h.Lines = Grumbles.For(g.GrumbleBody, "held");
         h.Line = h.Lines.Count > 0 ? UnityEngine.Random.Range(0, h.Lines.Count) : 0;
         h.NextLineAt = now + lineEveryS;
@@ -419,6 +421,8 @@ public class GhostGrab : MonoBehaviour
                       $"curl {h.CurlNow * 100f:F1} cm (at grab {h.CurlAtGrab * 100f:F1}, closed {closing * 100f:F1} cm in {squishRateS:F2} s; " +
                       $"squish needs <{squishCurlM * 100f:F0}, -{squishCurlDropM * 100f:F1} and {squishRateM * 100f:F0} cm fast), " +
                       $"strength {strength:F2}, tension {g.Tension:F2}");
+            factory.GuardOpaque(g, "hold");
+            factory.DumpPaint(g, $"hold {heldFor:F1} s"); // brief 38: alongside the hold telemetry
         }
 
         HandState o = Partner(h);
@@ -493,6 +497,18 @@ public class GhostGrab : MonoBehaviour
         var h = new HandState();
         SoakTake(h, g, at);
         Debug.Log($"[GOLIATH grab] SOAK hold: synthetic hand takes {g.name} for {seconds:F0} s (gap drifts 2.0 -> 0.3 cm, curl 16 -> 8.5 cm slowly)");
+        // Brief 38: off-head there is no real hand, so the glove never crossed a held ghost in the proof.
+        // A glove-material finger lies across the held ghost's left half, nearer the eye, so the capture
+        // shows what the founder sees: the real (here: the room) behind the finger, the ghost solid around it.
+        GameObject finger = null;
+        if (SoakNearM > 0f && GhostHands.Glove != null)
+        {
+            finger = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            finger.name = "Soak finger";
+            Destroy(finger.GetComponent<Collider>());
+            finger.GetComponent<Renderer>().sharedMaterial = GhostHands.Glove;
+            finger.transform.localScale = new Vector3(0.018f, 0.035f, 0.018f);
+        }
         float t0 = Time.unscaledTime;
         while (Time.unscaledTime - t0 < seconds)
         {
@@ -502,20 +518,26 @@ public class GhostGrab : MonoBehaviour
             Vector3 c = head != null ? head.position + Flat(head.forward) * 0.45f - Vector3.up * 0.15f : at;
             h.Mid = c + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * 0.2f;
             if (SoakNearM > 0f && head != null) h.Mid = head.position + head.forward * SoakNearM + head.right * 0.01f * Mathf.Sin(a * 3f);
+            if (finger != null && head != null)
+                finger.transform.SetPositionAndRotation(g.Centre - head.forward * 0.03f - head.right * 0.02f,
+                                                        head.rotation * Quaternion.Euler(0f, 0f, 35f));
             h.Gap = Mathf.Lerp(0.02f, 0.003f, Mathf.Clamp01(t / 5f)) + UnityEngine.Random.Range(-0.001f, 0.001f);
             h.CurlNow = Mathf.Lerp(0.16f, 0.085f, Mathf.Clamp01(t / 40f)) + UnityEngine.Random.Range(-0.003f, 0.003f);
             SoakStep(h);
             if (!g.Alive || h.Held == null)
             {
                 Debug.Log($"[GOLIATH grab] SOAK hold FAILED: {g.name} died after {t:F1} s of a plain hold");
+                if (finger != null) Destroy(finger);
                 yield break;
             }
             yield return null;
         }
+        if (finger != null) Destroy(finger);
         Debug.Log($"[GOLIATH grab] SOAK hold PASSED: {g.name} held {seconds:F0} s, carried, gap drift {h.GapMin * 100f:F1}-{h.GapMax * 100f:F1} cm, " +
                   $"curl down to {h.CurlNow * 100f:F1} cm slowly: no squish; set down unhurt");
         Detach(h);
         g.Drop(Vector3.zero, false);
+        factory.DumpPaint(g, "release (drop)");
 
         yield return new WaitForSeconds(2f);
         Ghost k = SoakPick(out at);
@@ -580,6 +602,8 @@ public class GhostGrab : MonoBehaviour
         h.SquishSince = -1f;
         h.NextHoldLog = Time.unscaledTime + logHoldEveryS;
         g.Grab(at);
+        factory.GuardOpaque(g, "grab");
+        factory.DumpPaint(g, "grab");
     }
 
     void SoakStep(HandState h)
@@ -743,6 +767,8 @@ public class GhostGrab : MonoBehaviour
         if (logPinches) Debug.Log($"[GOLIATH grab] {Side(h)} t={Time.unscaledTime:F2}: {(isThrow ? "THROW" : "drop")} {g.name} " +
                                   $"at {velocity.magnitude:F2} m/s (throw over {throwSpeedMps:F2}){(isThrow ? ", 1 damage on landing" : ", unhurt")}");
         g.Drop(velocity, isThrow);
+        factory.GuardOpaque(g, "release");
+        factory.DumpPaint(g, isThrow ? "release (throw)" : "release (drop)");
     }
 
     void ShowBubble(HandState h, string line)

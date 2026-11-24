@@ -13,6 +13,8 @@
 // of the floor line and a dismissed ghost sinks under it instead of popping.
 // Brief 35: _ClipPlane cuts everything behind a world plane (default normal 0 = off), so a crack riser
 // pulls itself out of the wall.
+// Brief 38: both faces drawn (inside-out glb parts no longer vanish), matte lit flesh under the camera's
+// head-lamp (wrapped lambert, rim darkening, a theme sheen through _Skin), no emission on living flesh.
 Shader "GOLIATH/Ghost Vertex Colour"
 {
     Properties
@@ -22,6 +24,7 @@ Shader "GOLIATH/Ghost Vertex Colour"
         _GlowColor("Grab Glow", Color) = (0, 0, 0, 1)
         _ClipY("Clip Below World Y", Float) = -1000
         _ClipPlane("Clip Behind World Plane (xyz normal, w offset)", Vector) = (0, 0, 0, -1)
+        _Skin("Skin (x sheen, y sheen power, z light wrap, w rim darkening)", Vector) = (0.03, 8, 0.35, 0.45)
     }
     SubShader
     {
@@ -35,6 +38,7 @@ Shader "GOLIATH/Ghost Vertex Colour"
             half4 _GlowColor;
             float _ClipY;
             float4 _ClipPlane;
+            half4 _Skin;
         CBUFFER_END
         ENDHLSL
 
@@ -45,7 +49,11 @@ Shader "GOLIATH/Ghost Vertex Colour"
             Blend Off
             ZWrite On
             ZTest LEqual
-            Cull Back
+            // Brief 38: both faces. 94 of the 100 glbs carry inside-out parts (up to 12% of a body's area on
+            // 037) and a few open edges; with back faces culled those parts vanished and the room showed
+            // through the creature from the angles a lifted ghost is seen at. The back face shades with its
+            // normal flipped, so an inside-out part reads as flesh too.
+            Cull Off
 
             HLSLPROGRAM
             #pragma vertex vert
@@ -82,7 +90,7 @@ Shader "GOLIATH/Ghost Vertex Colour"
                 return o;
             }
 
-            half4 frag(Varyings i) : SV_Target
+            half4 frag(Varyings i, bool front : SV_IsFrontFace) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 clip(i.positionWS.y - _ClipY); // brief 26: a riser below the floor line is not drawn
@@ -93,13 +101,29 @@ Shader "GOLIATH/Ghost Vertex Colour"
                 half dither = frac(52.9829189 * frac(dot(px, float2(0.06711056, 0.00583715))));
                 clip(_BaseColor.a - 0.999h * dither - 0.0005h);
                 half3 n = normalize(i.normalWS);
+                n = front ? n : -n;
+                half3 view = GetWorldSpaceNormalizeViewDir(i.positionWS);
                 Light light = GetMainLight();
                 half3 albedo = _BaseColor.rgb * i.color.rgb;
-                half3 c = albedo * (SampleSH(n) + light.color * saturate(dot(n, light.direction)));
-                c += _EmissionColor.rgb * i.color.rgb;
-                half3 view = GetWorldSpaceNormalizeViewDir(i.positionWS);
-                half rim = pow(1.0h - saturate(dot(n, view)), 2.0h);
-                c += _GlowColor.rgb * (0.35h + 1.2h * rim);
+                // Brief 38, "look like real": matte, lit flesh. A wrapped lambert from the main light (the
+                // head-lamp on the eye, so the body answers as you move) over the room's ambient, floored so
+                // the shadow side is dark flesh, not a hole; the silhouette darkens as the surface curves
+                // away (flesh rolls into shadow; a bright rim is what read as glass); a small, tight sheen
+                // only where the theme asks (drowned wet, frozen rime), none on charred skin.
+                half wrap = _Skin.z;
+                half ndl = dot(n, light.direction);
+                half diff = saturate((ndl + wrap) / (1.0h + wrap));
+                half3 amb = max(SampleSH(n), half3(0.16h, 0.16h, 0.17h));
+                half ndv = saturate(dot(n, view));
+                half edge = 1.0h - ndv;
+                half rimDark = 1.0h - _Skin.w * edge * edge;
+                half3 c = albedo * (amb + light.color * diff) * rimDark;
+                half3 h = normalize(light.direction + view);
+                half spec = _Skin.x * pow(saturate(dot(n, h)), max(_Skin.y, 1.0h)) * saturate(ndl * 4.0h);
+                c += spec * light.color;
+                c += _EmissionColor.rgb * i.color.rgb; // brief 38: only the hit flash on living flesh
+                half rim = pow(edge, 2.0h);
+                c += _GlowColor.rgb * (0.35h + 1.2h * rim); // the grab indicator (off while held)
                 return half4(c, 1.0h); // brief 31: the eye buffer alpha is the passthrough mask: always 1
             }
             ENDHLSL

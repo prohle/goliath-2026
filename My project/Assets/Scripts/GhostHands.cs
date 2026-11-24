@@ -40,7 +40,11 @@ public class GhostHands : MonoBehaviour
             if (s != null) handMaterial = new Material(s) { renderQueue = 3100 };
             Debug.LogError("GhostHands: M_GhostHand is not assigned" + (s != null ? "; using the shader directly." : " and the shader is missing: no hand."));
         }
+        Glove = handMaterial;
     }
+
+    /// <summary>Brief 38: the glove material, for the off-head soak's finger proxy.</summary>
+    public static Material Glove { get; private set; }
 
     void Update()
     {
