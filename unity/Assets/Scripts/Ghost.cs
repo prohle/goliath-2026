@@ -147,6 +147,15 @@ public class Ghost : MonoBehaviour
     float tombFloorY;
     Vector3 tombFrom, tombTo;
     float tombVoiceAt;
+    // brief 36: the visual truth. The mesh's own bounds (mesh space, un-inflated: the skinned renderer's
+    // culling box is padded by half its diagonal and would make every hit test twice too generous).
+    Bounds meshBounds;
+    float ankleH;          // mesh units, ankle pivot to sole (legged rigs)
+    int vbFrame = -1;
+    Bounds vb;
+    /// <summary>Brief 36 (the 33 anchor audit): mesh units the body is lifted so its soles (mesh bounds
+    /// min y) stand on the root, the surface point. -min.y; 0 for a creature designed to hover.</summary>
+    public float FeetLift { get; set; }
     /// <summary>Brief 27: the voice row (GhostVoices' theme table), the pitch, the last line's time.</summary>
     public int VoiceTheme { get; set; }
     public float VoicePitch { get; set; } = 1f;
@@ -223,6 +232,10 @@ public class Ghost : MonoBehaviour
         hesDur = 0.6f + 1.2f * Frac(driftPhase * 3.17f + 0.4f);
         nextSaccade = Time.unscaledTime + Frac(bobOffset) * 1.5f;
         rend = bodyRenderer;
+        Mesh vm = bodyRenderer is SkinnedMeshRenderer smr ? smr.sharedMesh
+            : bodyTransform.GetComponent<MeshFilter>() is MeshFilter mf ? mf.sharedMesh : null;
+        meshBounds = vm != null ? vm.bounds : new Bounds(Vector3.up, Vector3.one * 2f);
+        ankleH = walkLegs != null ? Mathf.Max(0f, walkLegs.Rig.Pivot[WalkRig.FootA].y - meshBounds.min.y) : 0f;
         colours = slotColours;
         hp = hitPoints;
         size = sizeK;
@@ -260,17 +273,101 @@ public class Ghost : MonoBehaviour
         grabbableAt = Time.unscaledTime;
     }
 
-    /// <summary>Distance from p to the body's axis (ankle to crown), metres: a pinch on the head, the
-    /// torso or the legs all count, not only one near the centre.</summary>
-    public float DistanceTo(Vector3 p)
+    /// <summary>Brief 36: distance from p to the ghost's visual bounds (VisualBounds), metres; 0 inside.
+    /// A pinch on whatever the eye sees counts: head, torso, legs, a hanging arm.</summary>
+    public float DistanceTo(Vector3 p) => BoxDistance(VisualBounds, p);
+
+    /// <summary>Brief 36: the one shared hit volume. The world-space box of what the player actually sees
+    /// this frame: the mesh's own bounds through the body's pose (bob, lean, roll, squash, the feet lift),
+    /// the legs' soles from the planted foot bones, and a held ghost grown by its struggle wiggle (a clap
+    /// round a writhing ghost must not whiff). Computed at most once per frame per ghost; every system
+    /// (slap, clap, grab, fist, throw-sweep, latch, ward, trap) reads this, none does its own body math.</summary>
+    public Bounds VisualBounds
     {
-        Vector3 up = transform.up; // brief 31: a ghost on a wall, the ceiling or a leg lies along its own up
-        Vector3 a = transform.position + up * (0.1f * HeightM);
-        Vector3 b = transform.position + up * (0.9f * HeightM);
-        Vector3 d = b - a;
-        float t = Mathf.Clamp01(Vector3.Dot(p - a, d) / Mathf.Max(d.sqrMagnitude, 1e-8f));
-        return Vector3.Distance(p, a + t * d);
+        get
+        {
+            int fc = Time.frameCount;
+            if (vbFrame != fc)
+            {
+                vbFrame = fc;
+                vb = ComputeVisualBounds();
+            }
+            return vb;
+        }
     }
+
+    /// <summary>Half the visual width (the larger horizontal half-extent), metres.</summary>
+    public float VisualHalfWidth
+    {
+        get
+        {
+            Vector3 e = VisualBounds.extents;
+            return Mathf.Max(e.x, e.z);
+        }
+    }
+
+    Bounds ComputeVisualBounds()
+    {
+        // root-local first (exact for an upright ghost), then the 8 corners to world
+        Matrix4x4 bm = Matrix4x4.TRS(body.localPosition, body.localRotation, body.localScale);
+        Vector3 c = meshBounds.center, e = meshBounds.extents;
+        Vector3 lo = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue), hi = -lo;
+        for (int i = 0; i < 8; i++)
+        {
+            Vector3 q = bm.MultiplyPoint3x4(c + new Vector3((i & 1) == 0 ? -e.x : e.x, (i & 2) == 0 ? -e.y : e.y, (i & 4) == 0 ? -e.z : e.z));
+            lo = Vector3.Min(lo, q);
+            hi = Vector3.Max(hi, q);
+        }
+        if (legs != null && Alive)
+        {
+            // The hips crouch while the IK keeps the feet planted: the soles, not the dropped bind box, are the bottom.
+            float sole = float.MaxValue;
+            for (int s = 0; s < 2; s++)
+            {
+                Vector3 a = transform.InverseTransformPoint(legs.Bones[s == 0 ? WalkRig.FootA : WalkRig.FootB].position);
+                sole = Mathf.Min(sole, a.y - ankleH * body.localScale.y);
+                lo.x = Mathf.Min(lo.x, a.x);
+                lo.z = Mathf.Min(lo.z, a.z);
+                hi.x = Mathf.Max(hi.x, a.x);
+                hi.z = Mathf.Max(hi.z, a.z);
+            }
+            lo.y = sole;
+            if (hi.y < lo.y) hi.y = lo.y;
+        }
+        Matrix4x4 rm = transform.localToWorldMatrix;
+        Vector3 wlo = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue), whi = -wlo;
+        for (int i = 0; i < 8; i++)
+        {
+            Vector3 q = rm.MultiplyPoint3x4(new Vector3((i & 1) == 0 ? lo.x : hi.x, (i & 2) == 0 ? lo.y : hi.y, (i & 4) == 0 ? lo.z : hi.z));
+            wlo = Vector3.Min(wlo, q);
+            whi = Vector3.Max(whi, q);
+        }
+        var b = new Bounds((wlo + whi) * 0.5f, whi - wlo);
+        if (Held) b.Expand(2f * f.StruggleAmpM * (1f + 2f * tension));
+        return b;
+    }
+
+    /// <summary>Distance from p to box b (0 inside).</summary>
+    public static float BoxDistance(in Bounds b, Vector3 p)
+    {
+        Vector3 mn = b.min, mx = b.max;
+        float dx = Mathf.Max(Mathf.Max(mn.x - p.x, 0f), p.x - mx.x);
+        float dy = Mathf.Max(Mathf.Max(mn.y - p.y, 0f), p.y - mx.y);
+        float dz = Mathf.Max(Mathf.Max(mn.z - p.z, 0f), p.z - mx.z);
+        return Mathf.Sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    /// <summary>Horizontal distance from p to the visual bounds' footprint (0 over it).</summary>
+    public float FlatDistanceTo(Vector3 p)
+    {
+        Bounds b = VisualBounds;
+        float dx = Mathf.Max(Mathf.Max(b.min.x - p.x, 0f), p.x - b.max.x);
+        float dz = Mathf.Max(Mathf.Max(b.min.z - p.z, 0f), p.z - b.max.z);
+        return Mathf.Sqrt(dx * dx + dz * dz);
+    }
+
+    /// <summary>Brief 36: in flight, world m/s (the throw-sweep grows its box by a frame of travel).</summary>
+    public Vector3 FlightVelocity => vel;
 
     /// <summary>The grab glow: pulses while marked, fades out grabGlowFadeS after the last mark.</summary>
     float GlowK()
@@ -323,6 +420,12 @@ public class Ghost : MonoBehaviour
               .Append(" a ").Append(i < colours.Length ? (colours[i].a * lastAlpha).ToString("F2") : "?");
         }
         Bounds b = rend.bounds;
+        Bounds v = VisualBounds;
+        Vector3 surf = transform.parent != null ? transform.parent.TransformPoint(new Vector3(bx, by, bz)) : new Vector3(bx, by, bz);
+        if (Upright && !Burrowing && !Held)
+            Debug.Log($"[GOLIATH anchor] {name} seen {Where}: soles {v.min.y:F3} on surface {surf.y:F3} " +
+                      $"(gap {(v.min.y - surf.y) * 1000f:F1} mm), crown {v.max.y:F3}, visual {v.size.x * 100f:F1} x {v.size.y * 100f:F1} x {v.size.z * 100f:F1} cm, " +
+                      $"feet offset {FeetLift:F4} mesh units, clip {(lastClip > -999f ? lastClip.ToString("F2") + " STUCK" : "off")}");
         Debug.Log($"[GOLIATH see] {name}: at {transform.position.ToString("F2")}, {HeightM * 100f:F0} cm, enabled {rend.enabled}, " +
                   $"drawn {rend.isVisible}, bounds {b.center.ToString("F2")} size {b.size.ToString("F3")}, clip {lastClip:F2}, " +
                   $"eye {f.HeadWorld.ToString("F2")}, slots: {sb}");
@@ -1044,7 +1147,7 @@ public class Ghost : MonoBehaviour
         Vector3 c = transform.localPosition + Vector3.up * CentreOffset;
         float dx = c.x - head.x, dz = c.z - head.z;
         float r = Mathf.Sqrt(dx * dx + dz * dz);
-        if (r > f.PlayerRadiusM + f.BodyRadiusK * HeightM + 0.03f) return;
+        if (r > f.PlayerRadiusM + VisualHalfWidth + 0.03f) return; // brief 36: its visual half-width, not a radius constant
         float h = c.y - f.FloorY;
         if (h < 0.05f || c.y > head.y - 0.08f) return;
         Vector3 outward = r > 1e-4f ? new Vector3(dx / r, 0f, dz / r) : -f.HeadForwardLocal;
@@ -1418,6 +1521,16 @@ public class Ghost : MonoBehaviour
 
     void PoseBody(Vector3 squash)
     {
+        PoseShape(squash);
+        if (legs == null || Alive && (Held || flying || Burrowing || habitat == Habitat.Hanging || trapped || entombed))
+            body.localPosition += Lift(squash); // the legged walk adds it itself, before the IK plants the feet; a dying one keeps its last pose
+    }
+
+    /// <summary>Brief 36 (33's anchor audit): the soles onto the root, scaled with the body.</summary>
+    Vector3 Lift(Vector3 squash) => new Vector3(0f, FeetLift * f.WorldScale * meshK * squash.y, 0f);
+
+    void PoseShape(Vector3 squash)
+    {
         if (crawler)
         {
             CrawlPose(squash); // brief 25: crawlers crawl up a face too (the root is turned onto it)
@@ -1469,12 +1582,12 @@ public class Ghost : MonoBehaviour
         float u = Mathf.Repeat(gaitU, 1f);
         float leg = legs.Rig.LegLength * k;
         float drop = leg * (f.CrouchLegs + f.BobLegs * 0.5f * (1f + Mathf.Cos(4f * Mathf.PI * (u - 0.05f))));
-        body.localPosition = new Vector3(0f, -drop * squash.y, 0f);
+        body.localPosition = new Vector3(0f, -drop * squash.y, 0f) + Lift(squash);
         float lean = (f.LeanRad + Mathf.Sin(4f * Mathf.PI * u) * f.LeanSwingRad) * Mathf.Rad2Deg;
         float roll = Mathf.Sin(2f * Mathf.PI * u) * f.RollSwingRad * Mathf.Rad2Deg;
         body.localRotation = Quaternion.Euler(lean, 0f, roll);
         body.localScale = squash * k;
-        if (squash.y > 1e-3f) legs.Stride(u, f.Gait); // not while materialising from zero
+        if (squash.y > 1e-3f) legs.Stride(u, f.Gait, Lift(squash).y); // not while materialising from zero
         if (Repelled) legs.ArmsUp(bobT, cowering ? 160f : 125f); // brief 27: fleeing the ward, arms thrown up
     }
 

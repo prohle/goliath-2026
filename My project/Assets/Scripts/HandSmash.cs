@@ -9,15 +9,18 @@ using UnityEngine;
 ///   ground within the fist radius dies, the big shake plays, then fistCooldownS (3 s).
 /// - Slap (brief 35, replacing brief 31's strike arc, which made the founder's deliberate slaps bounce
 ///   off): either hand, open (not a fist, not pinching, carrying nothing), moving down faster than
-///   slapDownMps (1.5 m/s, the peak descent over the last slapWindowS) while the palm is INSIDE an upright
-///   ghost's body (its radius plus slapSlackM, between its feet and slapAboveM over its crown): dead,
+///   slapDownMps (1.5 m/s, the peak descent over the last slapWindowS) while the hand is INSIDE an upright
+///   ghost's visual bounds (brief 36: Ghost.VisualBounds + contactSlackM, the hand's heel, palm, knuckle and
+///   fingers each with handSkinM of skin; a slap on the head counts as much as one on the belly): dead,
 ///   whatever its hp. No pre-arc over the crown. Speed + contact = kill; the reach, the hover, the grab,
 ///   the carry and the slow pat stay safe (slow, or shaped as a pinch, or holding).
-/// - Clap (brief 35, the founder: "squash them in my palms"): both palms within clapZoneK x the ghost's
-///   body radius (plus clapSlackM for the palm's thickness) of its centre, on opposite sides of it, both
+/// - Clap (brief 35, the founder: "squash them in my palms"): both hands touching the ghost's visual bounds
+///   (a held one's grown by its struggle wiggle), on opposite sides of its centre, both
 ///   having closed on it (each at least clapApproachM nearer than clapWindowS ago, the gap between the
 ///   palms clapCloseM smaller): squashed between the hands. A two-hand hold (both hands pinching) never
 ///   claps; the pull-apart is the palms moving apart, never together.
+/// Brief 36: every miss-with-contact (a hand within missLogM of a ghost's bounds that does not kill it) is
+/// logged as "[GOLIATH miss]" with the geometry, so the founder's own hands tune what is left.
 /// Refusals of a fast open hand near a ghost, and of palms closing near one, are logged with the measured
 /// speed and geometry (once a second per hand) so the founder's next session tunes misses from data.
 /// Scored through GameManager.InstantKills. Logged as "[GOLIATH smash]".
@@ -29,25 +32,23 @@ public class HandSmash : MonoBehaviour
     [SerializeField] float downSpeedMps = 2f;
     [SerializeField] float velocityWindowS = 0.06f;
 
-    [Header("Slap (brief 35)")]
+    [Header("Slap (brief 35; brief 36: contact = the hand inside the ghost's visual bounds)")]
     [Tooltip("Peak downward palm speed over slapWindowS, m/s.")]
     [SerializeField] float slapDownMps = 1.5f;
     [SerializeField] float slapWindowS = 0.12f;
-    [Tooltip("Added to the ghost's body radius (GhostFactory.bodyRadiusK x its height): about half a palm.")]
-    [SerializeField] float slapSlackM = 0.05f;
-    [SerializeField] float slapAboveM = 0.05f;
+    [Tooltip("Brief 36: the ghost's visual bounds (Ghost.VisualBounds) grow by this much for every hand contact.")]
+    [SerializeField] float contactSlackM = 0.01f;
+    [Tooltip("Brief 36: the hand's own half-thickness: its sample points (palm centre, knuckle, fingers) count as touching this far out.")]
+    [SerializeField] float handSkinM = 0.012f;
+    [Tooltip("Brief 36: a hand within this of contact is logged as a [GOLIATH miss] when it does not kill.")]
+    [SerializeField] float missLogM = 0.02f;
     [Tooltip("Open hand: index/middle/ring/little tips at least this far from the wrist on average (a fist is under 11 cm, open ~17 cm).")]
     [SerializeField] float slapOpenM = 0.12f;
     [Tooltip("...and the index pinch strength under this (not shaping a pinch).")]
     [SerializeField] float slapMaxPinch = 0.5f;
     [SerializeField] float slapCooldownS = 0.25f;
-    [Tooltip("Refusals are logged for hands moving down at least this fast near a ghost.")]
-    [SerializeField] float refuseLogMps = 0.9f;
 
-    [Header("Clap (brief 35)")]
-    [SerializeField] float clapZoneK = 1.5f;
-    [Tooltip("Palm centre to palm surface, metres: added to the clap zone.")]
-    [SerializeField] float clapSlackM = 0.035f;
+    [Header("Clap (brief 35; brief 36: both hands touching the visual bounds)")]
     [SerializeField] float clapWindowS = 0.2f;
     [SerializeField] float clapApproachM = 0.02f;
     [SerializeField] float clapCloseM = 0.05f;
@@ -59,9 +60,8 @@ public class HandSmash : MonoBehaviour
     [Header("Fist smash")]
     [Tooltip("Mean fingertip-to-wrist distance under which the hand is a fist (an open hand is ~17 cm).")]
     [SerializeField] float fistCurlM = 0.11f;
-    [Tooltip("Brief 26: the fist's kill radius = fistBaseM + fistPerHeight x the live ghost height.")]
-    [SerializeField] float fistBaseM = 0.15f;
-    [SerializeField] float fistPerHeight = 1f;
+    [Tooltip("Brief 36: a ghost dies when the fist lands within this horizontal distance of its visual bounds.")]
+    [SerializeField] float fistReachM = 0.2f;
     [Tooltip("The palm must come this close to the ground under it: a pound, not a punch in the air.")]
     [SerializeField] float fistGroundM = 0.2f;
     [Tooltip("A ghost counts as on the pounded ground when its feet are within this of it.")]
@@ -83,6 +83,10 @@ public class HandSmash : MonoBehaviour
         public Transform[] Tips = new Transform[4];
         public float SquashReadyAt;
         public float RefuseLogAt;
+        public float MissLogAt;
+        public string PendingMiss;
+        public float PendingAt;
+        public bool WasNear;
         public float Down;
         public bool Tracked;
         public bool Synthetic; // brief 35: the off-head soak's hand
@@ -107,9 +111,10 @@ public class HandSmash : MonoBehaviour
         game = GetComponent<GameManager>();
         recognizer = GetComponent<FlickRecognizer>();
         grab = GetComponent<GhostGrab>();
-        Debug.Log($"[GOLIATH smash] gates: slap = open hand down over {slapDownMps:F1} m/s (peak over {slapWindowS * 1000f:F0} ms) inside the body " +
-                  $"(+{slapSlackM * 100f:F0} cm), no pre-arc; clap = both palms within {clapZoneK:F1}x body radius +{clapSlackM * 100f:F1} cm, " +
-                  $"opposite sides, closing {clapCloseM * 100f:F0} cm in {clapWindowS * 1000f:F0} ms; fist = fist down over {downSpeedMps:F1} m/s onto the ground");
+        Debug.Log($"[GOLIATH smash] gates: slap = open hand down over {slapDownMps:F1} m/s (peak over {slapWindowS * 1000f:F0} ms) with the hand " +
+                  $"(palm, knuckle, fingers +{handSkinM * 100f:F1} cm skin) inside the ghost's visual bounds +{contactSlackM * 100f:F0} cm, head to soles; " +
+                  $"clap = both hands touching those bounds from opposite sides, closing {clapCloseM * 100f:F0} cm in {clapWindowS * 1000f:F0} ms; " +
+                  $"fist = fist down over {downSpeedMps:F1} m/s onto the ground within {fistReachM * 100f:F0} cm of a ghost's bounds; misses within {missLogM * 100f:F0} cm log [GOLIATH miss]");
     }
 
     void Update()
@@ -164,6 +169,12 @@ public class HandSmash : MonoBehaviour
         while (h.Arc.Count > 2 && now - h.Arc[0].T > arcHistoryS) h.Arc.RemoveAt(0);
 
         h.Down = PeakDown(h, now);
+        if (h.PendingMiss != null && now - h.PendingAt > 0.15f)
+        {
+            Debug.Log(h.PendingMiss);
+            h.PendingMiss = null;
+            h.MissLogAt = now + 0.5f;
+        }
         bool fist = IsFist(h);
         if (fist && recognizer != null) recognizer.Pause(h.Hand, now + fistFlickPauseS);
         if (game == null || !game.IsPlaying) return;
@@ -184,28 +195,32 @@ public class HandSmash : MonoBehaviour
         Slap(h, palm, now, fist);
     }
 
-    /// <summary>Brief 35: speed + contact = kill.</summary>
+    /// <summary>Brief 35: speed + contact = kill. Brief 36: contact = the hand (palm, knuckle, fingers) inside the
+    /// ghost's visual bounds, head to soles, not near a radius constant round its axis.</summary>
     void Slap(HandState h, Vector3 palm, float now, bool fist)
     {
         float down = h.Down;
-        if (down < refuseLogMps || now < h.SquashReadyAt) return;
         hits.Clear();
         Ghost near = null;
-        float nearD = 0f, nearR = 0f;
+        float nearD = float.MaxValue;
+        float contact = handSkinM + contactSlackM;
         IReadOnlyList<Ghost> live = factory.Live;
         for (int i = 0; i < live.Count; i++)
         {
             Ghost g = live[i];
             if (!g.Alive || g.Held || !g.Upright) continue;
-            Vector3 feet = g.transform.position;
-            if (palm.y < feet.y - 0.03f || palm.y > feet.y + g.HeightM + slapAboveM) continue;
-            float r = factory.BodyRadiusK * g.HeightM + slapSlackM;
-            float d = Flat(palm - feet);
-            if (d > r * 2f) continue;
-            if (d <= r) hits.Add(g);
-            else if (near == null || d - r < nearD - nearR) { near = g; nearD = d; nearR = r; }
+            float reach = 0.3f + g.HeightM;
+            if ((g.transform.position - palm).sqrMagnitude > reach * reach) continue;
+            float d = HandDistance(h, g.VisualBounds);
+            if (d <= contact) hits.Add(g);
+            if (d < nearD) { nearD = d; near = g; }
         }
-        if (hits.Count == 0 && near == null) return;
+        bool isNear = near != null && nearD <= contact + missLogM;
+        bool entered = isNear && !h.WasNear;
+        h.WasNear = isNear;
+        if (!isNear || now < h.SquashReadyAt) return;
+        bool fast = down >= slapDownMps;
+        if (!fast && !entered) return; // a hand resting on or hovering by a ghost logs once, on the way in
         float open = Spread(h);
         float pinch = h.Hand != null ? h.Hand.GetFingerPinchStrength(OVRHand.HandFinger.Index) : 0f;
         bool holding = h.Hand != null && grab != null && grab.Holding(h.Hand);
@@ -213,28 +228,54 @@ public class HandSmash : MonoBehaviour
             : holding ? "the hand is holding or pinching"
             : pinch > slapMaxPinch ? $"shaping a pinch ({pinch:F2} > {slapMaxPinch:F2})"
             : open < slapOpenM ? $"fingers curled ({open * 100f:F1} cm < {slapOpenM * 100f:F0} cm)"
-            : down < slapDownMps ? $"too slow ({down:F2} < {slapDownMps:F1} m/s): a pat"
-            : hits.Count == 0 ? $"missed {near.name} by {(nearD - nearR) * 100f:F1} cm (palm {nearD * 100f:F1} cm from its axis, reach {nearR * 100f:F1} cm)"
+            : !fast ? $"too slow ({down:F2} < {slapDownMps:F1} m/s): a touch, not a slap"
+            : hits.Count == 0 ? $"slap-speed but the hand stopped {(nearD - contact) * 100f:F1} cm short of its visual bounds"
             : "";
         if (why.Length > 0)
         {
-            if (now >= h.RefuseLogAt)
+            if (now >= h.MissLogAt && h.PendingMiss == null)
             {
-                h.RefuseLogAt = now + 1f;
                 Ghost g = hits.Count > 0 ? hits[0] : near;
-                Debug.Log($"[GOLIATH smash] t={now:F2}: no slap on {g.name}: {why}; palm {down:F2} m/s down, " +
-                          $"{(palm.y - g.transform.position.y) * 100f:F1} cm over its feet ({g.HeightM * 100f:F0} cm tall), open {open * 100f:F1} cm, pinch {pinch:F2}");
+                Bounds b = g.VisualBounds;
+                // held 150 ms: a fast hand 2 cm over the crown is usually one frame from landing (then it is no miss)
+                h.PendingMiss = $"[GOLIATH miss] t={now:F2} {HandName(h)}: no slap on {g.name} ({g.Where}): {why}; hand {nearD * 100f:F1} cm from its visual bounds " +
+                          $"(contact at {contact * 100f:F1}), palm {palm.ToString("F3")} {down:F2} m/s down, {(palm.y - b.min.y) * 100f:F1} cm over its soles " +
+                          $"(visual {b.size.x * 100f:F1} x {b.size.y * 100f:F1} x {b.size.z * 100f:F1} cm, centre {b.center.ToString("F3")}), open {open * 100f:F1} cm, pinch {pinch:F2}";
+                h.PendingAt = now;
             }
             hits.Clear();
             return;
         }
+        h.PendingMiss = null;
         h.SquashReadyAt = now + slapCooldownS;
-        Debug.Log($"[GOLIATH smash] t={now:F2}: SLAP {hits.Count} ({hits[0].name}{(hits.Count > 1 ? " +" + (hits.Count - 1) : "")}) " +
-                  $"at {down:F2} m/s down (needs {slapDownMps:F1}), palm {(palm.y - hits[0].transform.position.y) * 100f:F1} cm over its feet, open {open * 100f:F1} cm");
+        Bounds hb = hits[0].VisualBounds;
+        Debug.Log($"[GOLIATH smash] t={now:F2} frame {Time.frameCount}: SLAP {hits.Count} ({hits[0].name}{(hits.Count > 1 ? " +" + (hits.Count - 1) : "")}) " +
+                  $"at {down:F2} m/s down (needs {slapDownMps:F1}), hand {HandDistance(h, hb) * 100f:F1} cm from its visual bounds (inside at <= {contact * 100f:F1}), " +
+                  $"palm {(palm.y - hb.min.y) * 100f:F1} cm over its soles of {hb.size.y * 100f:F1} cm, open {open * 100f:F1} cm");
         game.InstantKills(hits, false);
     }
 
-    /// <summary>Brief 35: "squash them in my palms": both palms close on one ghost from opposite sides.</summary>
+    /// <summary>Brief 36: the hand's distance to box b, metres: the nearest of its sample points (heel, palm
+    /// centre, knuckle, mid-finger, middle tip). Whatever part of the open hand lands, lands.</summary>
+    float HandDistance(HandState h, in Bounds b)
+    {
+        Vector3 w = h.Wrist.position, k = h.Knuckle.position;
+        Vector3 palm = Vector3.Lerp(w, k, 0.5f);
+        float d = Mathf.Min(Ghost.BoxDistance(b, palm), Ghost.BoxDistance(b, k));
+        d = Mathf.Min(d, Ghost.BoxDistance(b, Vector3.Lerp(w, palm, 0.5f)));
+        Transform tip = h.Tips[1];
+        if (tip != null)
+        {
+            d = Mathf.Min(d, Ghost.BoxDistance(b, Vector3.Lerp(k, tip.position, 0.5f)));
+            d = Mathf.Min(d, Ghost.BoxDistance(b, tip.position));
+        }
+        return d;
+    }
+
+    static string HandName(HandState h) => h.Synthetic ? "soak hand" : h.Skeleton != null ? h.Skeleton.GetSkeletonType().ToString() : "hand";
+
+    /// <summary>Brief 35: "squash them in my palms": both palms close on one ghost from opposite sides.
+    /// Brief 36: both hands touch its visual bounds (a held one's grown by its struggle wiggle).</summary>
     void Clap(HandState a, HandState b)
     {
         float now = Time.unscaledTime;
@@ -247,37 +288,46 @@ public class HandSmash : MonoBehaviour
         hits.Clear();
         Ghost near = null;
         string nearWhy = "";
+        float contact = handSkinM + contactSlackM;
+        Vector3 mid = 0.5f * (pa + pb);
+        float span = Vector3.Distance(pa, pb);
         IReadOnlyList<Ghost> live = factory.Live;
         for (int i = 0; i < live.Count; i++)
         {
             Ghost g = live[i];
             if (!g.Alive || g.Trapped || g.Entombed) continue;
-            Vector3 c = g.Centre;
-            float zone = clapZoneK * factory.BodyRadiusK * g.HeightM + clapSlackM;
-            float da = Vector3.Distance(pa, c), db = Vector3.Distance(pb, c);
-            if (da > zone * 2f || db > zone * 2f) continue;
+            float reach = 0.3f + g.HeightM + span;
+            if ((g.transform.position - mid).sqrMagnitude > reach * reach) continue;
+            Bounds bb = g.VisualBounds;
+            float da = HandDistance(a, bb), db = HandDistance(b, bb);
+            if (da > contact + missLogM || db > contact + missLogM) continue;
+            Vector3 c = bb.center;
             float dot = Vector3.Dot((pa - c).normalized, (pb - c).normalized);
-            float inA = Vector3.Distance(pa0, c) - da, inB = Vector3.Distance(pb0, c) - db;
-            string why = da > zone || db > zone ? $"palms {da * 100f:F1} / {db * 100f:F1} cm from its centre (zone {zone * 100f:F1} cm)"
+            float inA = Vector3.Distance(pa0, c) - Vector3.Distance(pa, c), inB = Vector3.Distance(pb0, c) - Vector3.Distance(pb, c);
+            string why = da > contact || db > contact ? $"a hand short of its visual bounds ({da * 100f:F1} / {db * 100f:F1} cm, contact at {contact * 100f:F1})"
                 : dot > clapOppositeDot ? $"palms on the same side (dot {dot:F2} > {clapOppositeDot:F1})"
                 : closed < clapCloseM ? $"the palms closed only {closed * 100f:F1} cm in {clapWindowS * 1000f:F0} ms (needs {clapCloseM * 100f:F0})"
                 : inA < clapApproachM || inB < clapApproachM ? $"one hand still ({inA * 100f:F1} / {inB * 100f:F1} cm in, needs {clapApproachM * 100f:F0} each)"
                 : "";
             if (why.Length == 0) hits.Add(g);
-            else if (near == null) { near = g; nearWhy = why; }
+            else if (near == null)
+            {
+                near = g;
+                nearWhy = $"{why}; visual {bb.size.x * 100f:F1} x {bb.size.y * 100f:F1} x {bb.size.z * 100f:F1} cm{(g.Held ? " (held, grown by its wiggle)" : "")}";
+            }
         }
         if (hits.Count == 0)
         {
             if (near != null && now >= clapRefuseLogAt)
             {
                 clapRefuseLogAt = now + 1f;
-                Debug.Log($"[GOLIATH smash] t={now:F2}: no clap on {near.name}: {nearWhy}; palms {Vector3.Distance(pa, pb) * 100f:F1} cm apart, closed {closed * 100f:F1} cm");
+                Debug.Log($"[GOLIATH miss] t={now:F2}: no clap on {near.name}: {nearWhy}; palms {span * 100f:F1} cm apart, closed {closed * 100f:F1} cm");
             }
             return;
         }
         clapReadyAt = now + clapCooldownS;
-        Debug.Log($"[GOLIATH smash] t={now:F2}: CLAP {hits.Count} ({hits[0].name}{(hits[0].Held ? ", held" : "")}): palms {Vector3.Distance(pa, pb) * 100f:F1} cm apart, " +
-                  $"closed {closed * 100f:F1} cm in {clapWindowS * 1000f:F0} ms");
+        Debug.Log($"[GOLIATH smash] t={now:F2} frame {Time.frameCount}: CLAP {hits.Count} ({hits[0].name}{(hits[0].Held ? ", held" : "")}): palms {span * 100f:F1} cm apart, " +
+                  $"closed {closed * 100f:F1} cm in {clapWindowS * 1000f:F0} ms, both on its visual bounds");
         game.InstantKills(hits, false, 1.4f);
     }
 
@@ -401,6 +451,88 @@ public class HandSmash : MonoBehaviour
         DropHand(r);
     }
 
+    // ------------------------------------------------------------------ brief 36: the exactness soak
+
+    /// <summary>`-e goliath_sweep 20`: n scripted open-hand slaps, each through a fresh walking ghost's visual
+    /// bounds, entering at a cycled height share (head 0.9, chest 0.65, belly 0.45, legs 0.25), 2.2 m/s down and
+    /// 1.2 m/s across, the fingers pointing sideways so the palm (not a fingertip) crosses in. A visible palm
+    /// (a flat disc) rides the hand and stays where the kill happened for the photo. Pass mark: 95%.</summary>
+    public void SoakSweep(int n) => StartCoroutine(SweepSoak(n));
+
+    System.Collections.IEnumerator SweepSoak(int n)
+    {
+        yield return new WaitForSeconds(10f);
+        float[] share = { 0.9f, 0.65f, 0.45f, 0.25f };
+        string[] label = { "head", "chest", "belly", "legs" };
+        var disc = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        Destroy(disc.GetComponent<Collider>());
+        disc.name = "Soak palm";
+        Shader sh = Shader.Find("Universal Render Pipeline/Unlit");
+        if (sh != null) disc.GetComponent<Renderer>().sharedMaterial = new Material(sh) { color = new Color(1f, 0.85f, 0.7f, 1f) };
+        disc.transform.localScale = new Vector3(0.085f, 0.02f, 0.1f);
+        disc.SetActive(false);
+        int kills = 0, runs = 0;
+        float contact = handSkinM + contactSlackM;
+        for (int k = 0; k < n; k++)
+        {
+            Ghost g = null;
+            for (int w = 0; w < 60 && g == null; w++)
+            {
+                g = SoakTarget(null);
+                if (g != null && g.Lure) g = null;
+                if (g == null) yield return new WaitForSeconds(0.25f);
+            }
+            if (g == null)
+            {
+                Debug.Log($"[GOLIATH sweep] {k + 1}/{n} SKIPPED: no free upright ghost");
+                continue;
+            }
+            runs++;
+            int si = k % share.Length;
+            Bounds b0 = g.VisualBounds;
+            Vector3 toEye = Flat3(factory.HeadWorld - b0.center);
+            Vector3 side = Vector3.Cross(Vector3.up, toEye).normalized;
+            float hw = Mathf.Max(b0.extents.x, b0.extents.z);
+            const float vh = 1.2f, vd = 2.2f, outM = 0.10f;
+            float tFace = Mathf.Max(outM - hw, 0.01f) / vh;
+            float targetY = b0.min.y + share[si] * b0.size.y;
+            // start relative to the ghost's feet (the hand follows it as it walks, as an eye-hand would)
+            Vector3 rel = new Vector3(b0.center.x, targetY + vd * tFace, b0.center.z) + toEye * outM - g.transform.position;
+            HandState h = MakeHand("sweep");
+            disc.SetActive(true);
+            int contactFrame = -1;
+            float entryOver = 0f;
+            float t = 0f;
+            while (t < 0.3f && g.Alive)
+            {
+                Vector3 palm = g.transform.position + rel - toEye * (vh * t) - Vector3.up * (vd * t);
+                PlaceHand(h, palm, side);
+                disc.transform.SetPositionAndRotation(palm, Quaternion.LookRotation(side, Vector3.up));
+                if (contactFrame < 0 && HandDistance(h, g.VisualBounds) <= contact)
+                {
+                    contactFrame = Time.frameCount;
+                    entryOver = palm.y - g.VisualBounds.min.y;
+                }
+                t += Time.deltaTime;
+                yield return null;
+            }
+            yield return null;
+            bool dead = !g.Alive;
+            if (dead) kills++;
+            Debug.Log($"[GOLIATH sweep] {k + 1}/{n} {(dead ? "PASSED" : "FAILED")}: {g.name} ({g.Where}), aimed at its {label[si]} " +
+                      $"({share[si] * 100f:F0}% of {b0.size.y * 100f:F1} cm), visual {b0.size.x * 100f:F1} x {b0.size.z * 100f:F1} cm wide; " +
+                      (contactFrame >= 0 ? $"the hand entered its bounds at frame {contactFrame}, {entryOver * 100f:F1} cm over its soles" : "the hand never entered its bounds") +
+                      $"{(dead ? "" : $", lived (hand ended {HandDistance(h, g.VisualBounds) * 100f:F1} cm from it)")}");
+            DropHand(h);
+            yield return new WaitForSeconds(dead ? 1.5f : 0.6f); // the disc stays at the kill for the photo
+            disc.SetActive(false);
+            yield return new WaitForSeconds(0.3f);
+        }
+        float pct = runs > 0 ? 100f * kills / runs : 0f;
+        Debug.Log($"[GOLIATH sweep] SOAK {(pct >= 95f ? "PASSED" : "FAILED")}: {kills}/{runs} sweeps killed ({pct:F0}%, needs 95%)");
+        Destroy(disc);
+    }
+
     static Vector3 Flat3(Vector3 v)
     {
         v.y = 0f;
@@ -440,7 +572,8 @@ public class HandSmash : MonoBehaviour
         return best;
     }
 
-    /// <summary>The fist smash's victims: free live ghosts within the fist radius whose feet are on the pounded ground.</summary>
+    /// <summary>The fist smash's victims: free live ghosts whose visual bounds are within fistReachM (horizontally)
+    /// of the fist and whose soles are on the pounded ground (brief 36: the body's edge, not a radius round its feet).</summary>
     void Collect(Vector3 palm, float ground)
     {
         hits.Clear();
@@ -449,8 +582,9 @@ public class HandSmash : MonoBehaviour
         {
             Ghost g = live[i];
             if (!g.Alive || g.Held || !g.Upright) continue;
-            Vector3 feet = g.transform.position;
-            if (Flat(palm - feet) > fistBaseM + fistPerHeight * factory.GhostHeightM || Mathf.Abs(feet.y - ground) > fistGroundSlackM) continue;
+            float reach = fistReachM + 0.3f + g.HeightM;
+            if ((g.transform.position - palm).sqrMagnitude > reach * reach) continue;
+            if (g.FlatDistanceTo(palm) > fistReachM || Mathf.Abs(g.VisualBounds.min.y - ground) > fistGroundSlackM) continue;
             hits.Add(g);
         }
     }

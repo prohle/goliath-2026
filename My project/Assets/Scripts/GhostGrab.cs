@@ -12,10 +12,10 @@ using UnityEngine;
 ///   range and odd angles). Open again: strength under releaseStrength AND the tips over
 ///   proximityReleaseM apart AND the hand is not closing into a fist round the ghost. Both signals are
 ///   logged on every edge;
-/// - grab: a pinch closed with a live ghost's body axis within the grab radius (grabBaseM + grabPerHeight
-///   x the live ghost height: brief 31, 7.75 cm at 11 cm) -> the nearest TO THE PINCH POINT is held.
-///   Brief 31, the magnetic assist: for assistWindowS after the pinch closes, a free ghost within
-///   assistK x the grab radius snaps to the pinch point (the grab always lands under tracking jitter).
+/// - grab: a pinch closed within grabReachM of a live ghost's visual bounds (brief 36: Ghost.VisualBounds,
+///   what the eye sees, not a radius round its axis) -> the nearest TO THE PINCH POINT is held.
+///   Brief 31, the magnetic assist: for assistWindowS after the pinch closes, a free ghost whose bounds are
+///   within its visual width + assistPadM snaps to the pinch point (the grab always lands under tracking jitter).
 ///   The winner and the runner-up distance are logged. The first grab starts the game, a grab after
 ///   game over restarts it (GameManager.OnGrab);
 /// - a grab never kills (brief 26). Holding, carrying and a plain release (under throwSpeedMps) are all
@@ -47,11 +47,11 @@ public class GhostGrab : MonoBehaviour
     [SerializeField] float proximityPinchM = 0.02f;
     [Tooltip("Brief 26: the tips must also be this far apart before a pinch opens.")]
     [SerializeField] float proximityReleaseM = 0.035f;
-    [Tooltip("Brief 31: grab radius = grabBaseM + grabPerHeight x the live ghost height (7.75 cm at 11 cm, 16 cm at 45 cm; brief 26's 3 cm base was too tight under tracking jitter).")]
-    [SerializeField] float grabBaseM = 0.05f;
-    [SerializeField] float grabPerHeight = 0.25f;
-    [Tooltip("Brief 31, the magnetic assist: a pinch that closes within this many grab radii of a free ghost snaps it to the pinch point.")]
-    [SerializeField] float assistK = 2f;
+    [Tooltip("Brief 36: a pinch takes a ghost when the pinch point is within this of its visual bounds (Ghost.VisualBounds), not of its axis.")]
+    [SerializeField] float grabReachM = 0.03f;
+    [Tooltip("Brief 36, the magnetic assist: a fresh pinch snaps a free ghost whose visual bounds are within its visual width + assistPadM " +
+             "(at least half the visual width + 2 cm, per the brief; an 11 cm ghost ~6 cm wide snaps from 8 cm off its surface).")]
+    [SerializeField] float assistPadM = 0.02f;
     [Tooltip("Brief 31: the assist only works this long after the pinch closes (a held-shut pinch drifting past a ghost uses the plain radius).")]
     [SerializeField] float assistWindowS = 0.25f;
 
@@ -153,7 +153,9 @@ public class GhostGrab : MonoBehaviour
     Wards wards;
     float nextDiscovery;
 
-    float GrabRadiusM => grabBaseM + grabPerHeight * factory.GhostHeightM;
+    float GrabRadiusM => grabReachM;
+    /// <summary>Brief 36: the assist reach from this ghost's visual bounds: its visual width + assistPadM.</summary>
+    float AssistM(Ghost g) => 2f * g.VisualHalfWidth + assistPadM;
 
     void Awake()
     {
@@ -281,7 +283,7 @@ public class GhostGrab : MonoBehaviour
         bool gearHot = gear != null && h.Held == null && gear.Hot(mid);
         float gd = float.PositiveInfinity, runnerUp = float.PositiveInfinity;
         // Brief 31: offer anything within the assist radius; whether it may be taken depends on the pinch age.
-        Ghost g = gearHot ? null : Nearest(h, mid, GrabRadiusM * assistK, out gd, out runnerUp);
+        Ghost g = gearHot ? null : Nearest(h, mid, out gd, out runnerUp);
         // Brief 27: a ward (garlic, the cross) under the pinch, when no ghost is nearer.
         float wd = float.PositiveInfinity;
         Ward w = h.Held == null && h.Prop == null && !gearHot && wards != null ? wards.Nearest(mid, out wd) : null;
@@ -380,8 +382,8 @@ public class GhostGrab : MonoBehaviour
                                       $"tears at {PopSep(g, h.PullSep0) * 100f:F1} cm");
             return;
         }
-        if (logPinches) Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: GRAB {g.name} at {gd * 100f:F1} cm " +
-                                  $"(radius {GrabRadiusM * 100f:F1} cm, assist {GrabRadiusM * assistK * 100f:F1} cm, {(assisted ? "SNAPPED by the assist" : "in reach")}), " +
+        if (logPinches) Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: GRAB {g.name} at {gd * 100f:F1} cm from its visual bounds " +
+                                  $"(reach {GrabRadiusM * 100f:F1} cm, assist {AssistM(g) * 100f:F1} cm, {(assisted ? "SNAPPED by the assist" : "in reach")}), " +
                                   $"runner-up {(float.IsInfinity(runnerUp) ? "none" : (runnerUp * 100f).ToString("F1") + " cm")}, " +
                                   $"{g.Where}, by {by}, strength {strength:F2}, gap {h.Gap * 100f:F1} cm, curl {h.CurlNow * 100f:F1} cm");
         g.Grab(h.Mid);
@@ -609,11 +611,11 @@ public class GhostGrab : MonoBehaviour
     }
 
     /// <summary>
-    /// The nearest live ghost to the pinch point p whose body axis is within radius: a free one, or the one
-    /// the other hand holds (the second hand of a pull-apart). Never one in flight. runnerUp: the second
-    /// nearest candidate's distance (brief 31: logged with every grab).
+    /// Brief 36: the live ghost whose visual bounds are nearest the pinch point p, among those within their own
+    /// assist reach (AssistM): a free one, or the one the other hand holds (the second hand of a pull-apart).
+    /// Never one in flight. runnerUp: the second nearest candidate's distance (brief 31: logged with every grab).
     /// </summary>
-    Ghost Nearest(HandState h, Vector3 p, float radius, out float dist, out float runnerUp)
+    Ghost Nearest(HandState h, Vector3 p, out float dist, out float runnerUp)
     {
         Ghost best = null;
         dist = float.PositiveInfinity;
@@ -624,7 +626,10 @@ public class GhostGrab : MonoBehaviour
             Ghost g = live[i];
             if (!g.Alive || g.Flying || g.Trapped || g.Entombed || g == h.Held) continue;
             if (g.Held && !HeldByOther(h, g)) continue;
+            float reach = 0.35f + g.HeightM;
+            if ((g.transform.position - p).sqrMagnitude > reach * reach) continue;
             float d = g.DistanceTo(p);
+            if (d > AssistM(g)) continue;
             if (d >= dist)
             {
                 if (d < runnerUp) runnerUp = d;
@@ -634,7 +639,7 @@ public class GhostGrab : MonoBehaviour
             dist = d;
             best = g;
         }
-        return dist <= radius ? best : null;
+        return best;
     }
 
     bool HeldByOther(HandState h, Ghost g)

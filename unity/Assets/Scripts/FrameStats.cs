@@ -82,6 +82,15 @@ public class FrameStats : MonoBehaviour
                     HandSmash hs = GetComponent<HandSmash>();
                     if (hs != null) hs.SoakSmash();
                 }
+                string sweep = intent.Call<string>("getStringExtra", "goliath_sweep");
+                if (!string.IsNullOrEmpty(sweep) && int.TryParse(sweep, out int sweeps) && sweeps > 0)
+                {
+                    HandSmash hs = GetComponent<HandSmash>();
+                    if (hs != null) hs.SoakSweep(sweeps); // brief 36: n palm sweeps through walking ghosts' visual bounds
+                }
+                // Brief 36: -e goliath_rec 40 records the app's own audio mix (the listener) to a WAV for 40 s
+                string rec = intent.Call<string>("getStringExtra", "goliath_rec");
+                if (!string.IsNullOrEmpty(rec) && float.TryParse(rec, out float recS) && recS > 0f) EarProbe.RecordFor(recS);
                 string near = intent.Call<string>("getStringExtra", "goliath_near");
                 if (!string.IsNullOrEmpty(near) && float.TryParse(near, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float nearM))
                     GhostGrab.SoakNearM = nearM;

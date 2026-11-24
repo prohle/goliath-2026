@@ -33,6 +33,7 @@ public class GhostFactory : MonoBehaviour
         public Color[] Imported; // per slot; alpha 0 = unreadable, use the palette
         public string[] SlotNames;
         public float CentreY;    // mesh metres, the hit and particle centre
+        public float FeetLift;   // brief 36: -bounds.min.y, mesh units (the soles onto the root)
         public bool Creature;    // a bestiary NNN.glb: keep its own painted colours
         public bool VertexColours; // the glb's COLOR_0 carries the palette (brief 22)
         public WalkRig Rig;        // brief 23: creature glbs only; null = the old bob and lean
@@ -160,10 +161,9 @@ public class GhostFactory : MonoBehaviour
     [SerializeField] float struggleAmpAtRef = 0.009f;
     [SerializeField] float struggleDeg = 20f;
     [SerializeField] float gravity = 9.8f;
-    [Tooltip("A thrown ghost damages every other ghost whose centre passes within throwHitBaseM + throwHitPerHeight x " +
-             "the live height (0.085 m at 11 cm, 0.255 m at 45 cm; brief 24 0.27).")]
-    [SerializeField] float throwHitBaseM = 0.03f;
-    [SerializeField] float throwHitPerHeight = 0.5f;
+    [Tooltip("Brief 36: a thrown ghost damages every other ghost whose visual bounds its own visual bounds touch, " +
+             "both grown by this slack (and the throw's frame of travel).")]
+    [SerializeField] float throwSlackM = 0.01f;
     [Tooltip("Brief 26, pull-apart: at full tension the body is this much longer along the hands' axis (1 = twice).")]
     [SerializeField] float stretchMax = 0.9f;
     [SerializeField] float throwTumbleDegPerS = 900f;
@@ -475,7 +475,7 @@ public class GhostFactory : MonoBehaviour
         if (allowed <= 1f) return 3f;
         return Mathf.Max(lureStandM, drop / Mathf.Tan(allowed * Mathf.Deg2Rad));
     }
-    public float ThrowHitRadiusM => throwHitBaseM + throwHitPerHeight * ghostHeightM;
+    public float ThrowSlackM => throwSlackM;
 
     /// <summary>Brief 26, GhostGear: ease every ghost to this size-1 height (clamped 5-45 cm).</summary>
     public void SetTargetHeight(float metres)
@@ -633,7 +633,9 @@ public class GhostFactory : MonoBehaviour
             Imported = new[] { Color.clear, Color.clear },
             SlotNames = new[] { "Body", "Void" },
             CentreY = 1.1f, // web main.ts rebuildHash: y = 1.1 * size
+            FeetLift = -mesh.bounds.min.y,
         };
+        Debug.Log($"[GOLIATH anchor] model soldier: soles at {mesh.bounds.min.y:F4}, crown {mesh.bounds.max.y:F3} (web units), feet offset {-mesh.bounds.min.y:F4}");
 
         if (ghostMaterial == null)
         {
@@ -712,6 +714,7 @@ public class GhostFactory : MonoBehaviour
                 Imported = new Color[n],
                 SlotNames = new string[n],
                 CentreY = mesh.bounds.center.y,
+                FeetLift = -mesh.bounds.min.y,
                 Creature = char.IsDigit(asset.name[0]),
                 VertexColours = mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color),
             };
@@ -730,6 +733,10 @@ public class GhostFactory : MonoBehaviour
             }
         }
         else Debug.LogError($"GhostFactory: {asset.name} has no mesh; is glTFast installed? Using the fallback.");
+        if (m != null)
+            Debug.Log($"[GOLIATH anchor] model {asset.name}: soles at {m.Mesh.bounds.min.y:F4}, crown {m.Mesh.bounds.max.y:F3} mesh units, " +
+                      $"feet offset {m.FeetLift:F4} ({(Mathf.Abs(m.FeetLift) < 0.002f ? "anchored" : m.FeetLift > 0f ? "was SUNK" : "was FLOATING")}: " +
+                      $"{m.FeetLift / Mathf.Max(m.Mesh.bounds.size.y, 1e-4f) * ghostHeightM * 1000f:F1} mm at {ghostHeightM * 100f:F0} cm)");
         modelCache[asset] = m;
         return m;
     }
@@ -942,7 +949,10 @@ public class GhostFactory : MonoBehaviour
         float recSpeed = rec != null && rec.speed > 0f ? rec.speed : 1f;
         float speed = marchSpeedMps * waveSpeedMul * recSpeed * (1f - speedJitter * 0.5f + rnd() * speedJitter);
         if (crawlerGlb) speed *= crawlerSpeedMul;
-        float heightK = model.CentreY * meshK / soldier.CentreY;
+        // Brief 36 (33's anchor audit): soles on the surface. A creature designed to hover (its gait floats) keeps its air.
+        float lift = Hovers(rec) && fromGlb ? 0f : model.FeetLift;
+        float heightK = (model.CentreY + lift) * meshK / soldier.CentreY;
+        g.FeetLift = lift;
         g.Init(this, bodyGo.transform, mr, colours, local, speed, rnd() * Mathf.PI * 2f, rnd() * 10f,
                crawls, hp, size, meshK, heightK, legs, model.Roles, vc);
         g.Sprinter = !crawls && rec != null && rec.speed >= sprinterMinSpeed;
@@ -965,6 +975,15 @@ public class GhostFactory : MonoBehaviour
         Debug.Log($"[GOLIATH spawn] {root.name} ({source}{(lure ? ", lure" : "")}) at {local.ToString("F2")}, " +
                   $"{Flat(local - HeadLocal):F2} m from the eye, floor {FloorY:F2} ({(room != null ? room.Source : "none")}), " +
                   $"eye {eye.ToString("F2")}, {g.HeightM * 100f:F0} cm, {(legs != null ? "legs" : "rig-less")}");
+        if (anchorLogged < 3 || lure)
+        {
+            anchorLogged++;
+            float track = room != null ? room.TrackingFloorY : 0f;
+            Debug.Log($"[GOLIATH anchor] spawn {root.name}: model {(fromGlb ? model.Mesh.name : "soldier")}, feet offset {lift:F4} mesh units " +
+                      $"({lift * WorldScale * meshK * 1000f:F1} mm), FloorY {FloorY:F3} vs tracking floor {track:F3} " +
+                      $"(delta {(FloorY - track) * 100f:F1} cm, {(room != null && room.Ready ? "scene floor won" : "tracking floor won")}), " +
+                      $"spawn Y {horde.TransformPoint(local).y:F3} ({source})");
+        }
         g.GrumbleBody = rec != null ? Bestiary.BaseBody(rec.archetype) : crawlerGlb ? "any" : "hood";
         if (Voices != null) Voices.Assign(g, rec); // brief 27: its theme's throat, its size's pitch
         live.Add(g);
@@ -980,23 +999,34 @@ public class GhostFactory : MonoBehaviour
         Damage(hitBuf);
     }
 
-    /// <summary>A thrown ghost in flight: every other live ghost its centre passes within
-    /// ThrowHitRadiusM of takes 1 damage, once per throw.</summary>
+    /// <summary>A thrown ghost in flight: every other live ghost whose visual bounds its own visual bounds
+    /// touch (brief 36: grown by one frame of travel, so a fast throw cannot tunnel) takes 1 damage, once per throw.</summary>
     public void ThrowSweep(Ghost thrown, HashSet<Ghost> already)
     {
         hitBuf.Clear();
-        Vector3 c = thrown.Centre;
-        float r2 = ThrowHitRadiusM * ThrowHitRadiusM;
+        Bounds tb = thrown.VisualBounds;
+        tb.Expand(2f * (thrown.FlightVelocity.magnitude * Mathf.Min(Time.deltaTime, 0.05f) + throwSlackM));
+        Vector3 c = tb.center;
+        float near2 = (tb.extents.magnitude + 0.6f) * (tb.extents.magnitude + 0.6f);
         for (int i = 0; i < live.Count; i++)
         {
             Ghost o = live[i];
             if (o == thrown || !o.Alive || o.Held || o.Trapped || o.Entombed || already.Contains(o)) continue;
-            if ((o.Centre - c).sqrMagnitude > r2) continue;
+            if ((o.transform.position - c).sqrMagnitude > near2 || !tb.Intersects(o.VisualBounds)) continue;
             already.Add(o);
             hitBuf.Add(o);
         }
         if (hitBuf.Count > 0) Damage(hitBuf);
     }
+
+    /// <summary>Brief 36: the bestiary's floaters (a gait that floats or hovers) keep their designed air under the feet.</summary>
+    static bool Hovers(Bestiary.Record rec)
+    {
+        string gait = rec != null && rec.movement != null ? rec.movement.gait : null;
+        return gait != null && (gait.Contains("float") || gait.Contains("hover") || gait.Contains("levitat"));
+    }
+
+    int anchorLogged;
 
     void Damage(List<Ghost> hits)
     {

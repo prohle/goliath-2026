@@ -29,14 +29,16 @@ public class GhostVoices : MonoBehaviour
     [SerializeField] int maxMoans = 3;
     [SerializeField] int maxPleas = 3;
     [SerializeField] int sfxSources = 4;
-    [Header("Mix (the kill thud is 0.7: voices sit under it)")]
-    [SerializeField] float master = 0.75f;
+    [Header("Mix (brief 36: the founder heard nothing. Voices are the game's soul: loud, and carried across the room)")]
+    [SerializeField] float master = 1f;
     [SerializeField] float maxDistanceM = 8f;
-    [Header("The director")]
-    [Tooltip("Seconds between pleas (random in the range): the room is inhabited from the first wave.")]
-    [SerializeField] Vector2 pleaGapS = new Vector2(1.1f, 3.0f);
-    [SerializeField] Vector2 moanGapS = new Vector2(0.6f, 1.8f);
-    [SerializeField] Vector2 mutterGapS = new Vector2(2.5f, 5f);
+    [Header("The director (brief 36: one ambient voice at a time, nearest first, never 10 s of silence)")]
+    [Tooltip("Seconds between the end of one ambient line and the next (random in the range).")]
+    [SerializeField] Vector2 ambientGapS = new Vector2(0.7f, 2.6f);
+    [Tooltip("No voice for this long with ghosts alive: the nearest one says something, rest or no rest.")]
+    [SerializeField] float silenceMaxS = 4f;
+    [Tooltip("Share of ambient lines that are pleas from farther / out-of-view ghosts (the cry that makes you turn).")]
+    [SerializeField] float pleaShare = 0.35f;
     [Tooltip("A ghost speaks again only this long after its last line (events like screams excepted).")]
     [SerializeField] float ambientRestS = 5f;
     [Header("Synthesis")]
@@ -49,9 +51,13 @@ public class GhostVoices : MonoBehaviour
     public const int PleaVariants = 5;
     static readonly string[] PleaNames = { "help", "beg", "sob", "whimper", "call" };
     static readonly float[] KindPrio = { 1f, 2f, 5f, 8f, 6f, 10f, 9f, 7f, 4f };
-    static readonly float[] KindGain = { 0.45f, 0.6f, 0.6f, 0.95f, 0.75f, 0.95f, 0.8f, 0.9f, 0.85f };
-    // the near distance (full volume inside it), metres: pleas carry across the room
-    static readonly float[] KindNearM = { 0.25f, 0.35f, 0.3f, 0.3f, 0.3f, 0.35f, 0.35f, 0.5f, 0.9f };
+    static readonly float[] KindGain = { 0.85f, 0.9f, 0.9f, 1f, 0.95f, 1f, 1f, 1f, 1f };
+    // Brief 36: the near distance (full volume inside it), metres. The logarithmic rolloff is near/distance past
+    // it, so a 1.2 m near distance plays a ghost at 2 m at -4.4 dB and at 3 m at -8 dB: nothing dies before 3 m.
+    static readonly float[] KindNearM = { 1.1f, 1.2f, 1.2f, 1.2f, 1.2f, 1.2f, 1.2f, 1.3f, 1.6f };
+    // Brief 36: every clip is levelled to this RMS (about -13 dBFS) under a soft limiter: a whisper-hiss theme
+    // must be as present as a boom.
+    const float TargetRms = 0.22f;
 
     /// <summary>
     /// THE archetype-to-timbre table (one row per bestiary theme). f0: the theme's speaking pitch, Hz.
@@ -111,7 +117,7 @@ public class GhostVoices : MonoBehaviour
     bool built;
     int clipCount;
     long samples;
-    float nextPlea, nextMoan, nextMutter, nextSummary, nextScale;
+    float nextSummary, nextScale;
     float roomK = 1f;
     int logged;
     readonly int[] played = new int[9];
@@ -158,16 +164,40 @@ public class GhostVoices : MonoBehaviour
         s.dopplerLevel = 0f;
         s.spread = 0f;
         s.rolloffMode = AudioRolloffMode.Logarithmic;
-        s.minDistance = 0.3f;
+        s.minDistance = 1.2f;
         s.maxDistance = maxDistanceM;
+    }
+
+    EarProbe ear;
+    readonly List<Heard> heard = new List<Heard>();
+    float lastVoiceAt = -1e9f;
+    float nextAmbient;
+    float rmsMin = float.MaxValue, rmsMax;
+    double rmsSum;
+    int rmsN;
+
+    /// <summary>Brief 36: a voice waiting for the ear's verdict (its peak at the listener while it played).</summary>
+    struct Heard
+    {
+        public string Line;
+        public long From, To;
     }
 
     void Start()
     {
-        if (FindAnyObjectByType<AudioListener>() == null && Camera.main != null)
+        AudioListener listener = FindAnyObjectByType<AudioListener>();
+        if (listener == null && Camera.main != null)
         {
-            Camera.main.gameObject.AddComponent<AudioListener>();
+            listener = Camera.main.gameObject.AddComponent<AudioListener>();
             Debug.Log("[GOLIATH voice] no AudioListener in the scene: added one to the main camera");
+        }
+        if (listener == null) Debug.LogError("[GOLIATH voice] NO AudioListener and no main camera: every voice is silent");
+        else
+        {
+            int n = FindObjectsByType<AudioListener>(FindObjectsSortMode.None).Length;
+            ear = listener.GetComponent<EarProbe>() ?? listener.gameObject.AddComponent<EarProbe>();
+            Debug.Log($"[GOLIATH voice] listener '{listener.name}' (enabled {listener.enabled}, {n} in the scene), master {master:F2}, " +
+                      $"rolloff logarithmic, near {KindNearM[(int)VoiceKind.Mutter]:F1}-{KindNearM[(int)VoiceKind.Plea]:F1} m, max {maxDistanceM:F0} m");
         }
         StartCoroutine(Build());
     }
@@ -242,16 +272,48 @@ public class GhostVoices : MonoBehaviour
         }
         Play(pick, g, kind, variant, clip, now);
         g.VoiceAt = now;
+        lastVoiceAt = now;
         played[(int)kind]++;
         int busy = Count(null, now);
         if (busy > peak) peak = busy;
-        if (logged < logFirst)
+        if (ear != null)
+        {
+            // Brief 36: every voice event is logged once it has played, with the loudest the ear heard meanwhile.
+            long from = ear.Frames;
+            float len = clip.length / Mathf.Max(pick.Src.pitch, 0.1f);
+            float near = pick.Src.minDistance;
+            float roll = dist <= near ? 1f : near / dist;
+            heard.Add(new Heard
+            {
+                From = from,
+                To = from + (long)(len * ear.Rate),
+                Line = $"{Name(kind, variant)} from {g.name} ({Timbres[g.VoiceTheme].Theme}, pitch {g.VoicePitch:F2}) {dist:F1} m {Bearing(g.Centre)}, " +
+                       $"{busy}/{maxVoices} voices, source volume {pick.Src.volume:F2} x rolloff {roll:F2} ({EarProbe.Db(pick.Src.volume * roll)})",
+            });
+        }
+        else if (logged < logFirst)
         {
             logged++;
             Debug.Log($"[GOLIATH voice] t={now:F2}: {Name(kind, variant)} from {g.name} ({Timbres[g.VoiceTheme].Theme}, pitch {g.VoicePitch:F2}) " +
-                      $"{dist:F1} m {Bearing(g.Centre)}, {busy}/{maxVoices} voices");
+                      $"{dist:F1} m {Bearing(g.Centre)}, {busy}/{maxVoices} voices (NO EAR PROBE: unmeasured)");
         }
         return true;
+    }
+
+    /// <summary>Brief 36: the voices that have finished, logged with the ear's peak while they played.</summary>
+    void Hear()
+    {
+        if (ear == null || heard.Count == 0) return;
+        long now = ear.Frames;
+        for (int i = heard.Count - 1; i >= 0; i--)
+        {
+            Heard h = heard[i];
+            if (now < h.To + ear.Rate / 10) continue;
+            float pk = ear.PeakBetween(h.From, h.To);
+            Debug.Log($"[GOLIATH voice] t={Time.unscaledTime:F2}: {h.Line}: peak {EarProbe.Db(pk)} at the ear" +
+                      (pk < 0.001f ? " - SILENCE: the bank, the routing or the rolloff is broken" : pk < 0.03f ? " - too quiet to hear in a room" : ""));
+            heard.RemoveAt(i);
+        }
     }
 
     bool Refuse(VoiceKind kind)
@@ -316,7 +378,7 @@ public class GhostVoices : MonoBehaviour
         best.clip = c;
         best.pitch = pitch;
         best.volume = Mathf.Clamp01(volume * master);
-        best.minDistance = s == Sfx.Chime ? 0.5f : 0.4f;
+        best.minDistance = s == Sfx.Chime ? 1.2f : 1f;
         best.Play();
     }
 
@@ -332,7 +394,7 @@ public class GhostVoices : MonoBehaviour
         float pitch = g.VoicePitch * (0.97f + 0.06f * Random.value);
         s.Src.pitch = pitch;
         s.Src.volume = Mathf.Clamp01(KindGain[(int)kind] * master);
-        s.Src.minDistance = KindNearM[(int)kind] * roomK;
+        s.Src.minDistance = KindNearM[(int)kind] * Mathf.Max(1f, roomK); // brief 36: a big room carries farther, a small one never quieter
         s.Src.maxDistance = maxDistanceM * roomK;
         s.Src.transform.position = g.Centre;
         Muffle(s);
@@ -411,6 +473,7 @@ public class GhostVoices : MonoBehaviour
             if (now >= nextScale) RoomScale(now);
             Direct(now);
         }
+        Hear();
         if (now >= nextSummary)
         {
             nextSummary = now + summaryEveryS;
@@ -430,19 +493,31 @@ public class GhostVoices : MonoBehaviour
         if (far > 0f) roomK = Mathf.Lerp(roomK, Mathf.Clamp(far / 3f, 0.7f, 1.6f), 0.5f);
     }
 
+    /// <summary>
+    /// Brief 36: the haunted room is never silent, and never a wall of noise. One ambient channel: when no
+    /// ambient line (mutter, moan, plea) is playing and the gap has passed, the nearest free ghost (a little
+    /// jitter, so not always the very nearest) speaks by its state: standing mutters, marching moans; pleaShare
+    /// of the time a farther ghost, out of view by preference, pleads instead. Each ghost rests ambientRestS
+    /// between its own lines, unless nobody has spoken for silenceMaxS: then the nearest speaks regardless.
+    /// Events (spotted, screams, bursts, deaths, shrieks) still play over it.
+    /// </summary>
     void Direct(float now)
     {
         IReadOnlyList<Ghost> live = factory.Live;
         if (live.Count == 0) return;
+        if (Count(VoiceKind.Mutter, now) + Count(VoiceKind.Moan, now) + Count(VoiceKind.Plea, now) > 0) return;
+        bool starved = now - lastVoiceAt >= silenceMaxS;
+        if (now < nextAmbient && !starved) return;
         Vector3 eye = factory.HeadWorld;
         Transform head = recognizer != null ? recognizer.Head : null;
         Vector3 fwd = head != null ? head.forward : Vector3.forward;
         fwd.y = 0f;
         fwd = fwd.sqrMagnitude > 1e-6f ? fwd.normalized : Vector3.forward;
 
-        if (now >= nextPlea)
+        bool plea = !starved && Random.value < pleaShare;
+        Ghost pick = null;
+        if (plea)
         {
-            nextPlea = now + Random.Range(pleaGapS.x, pleaGapS.y);
             cand.Clear();
             candW.Clear();
             for (int i = 0; i < live.Count; i++)
@@ -454,44 +529,38 @@ public class GhostVoices : MonoBehaviour
                 if (fd < 0.7f) continue;
                 float ahead = Vector3.Dot(new Vector3(d.x, 0f, d.z) / fd, fwd);
                 cand.Add(g);
-                candW.Add(ahead < 0.5f ? 3f : 1f); // out of view: you hear it and turn
+                candW.Add((ahead < 0.5f ? 3f : 1f) / (0.5f + fd)); // out of view: you hear it and turn; nearer first
             }
-            Ghost p = Weighted();
-            if (p != null) Say(p, VoiceKind.Plea);
+            pick = Weighted();
         }
-        if (now >= nextMoan)
+        if (pick == null)
         {
-            nextMoan = now + Random.Range(moanGapS.x, moanGapS.y);
-            Ghost best = null;
+            plea = false;
             float bd = float.PositiveInfinity;
             for (int i = 0; i < live.Count; i++)
             {
                 Ghost g = live[i];
-                if (!Free(g) || g.Standing || now - g.VoiceAt < ambientRestS) continue;
-                float d = (g.transform.position - eye).sqrMagnitude * (0.6f + Random.value); // the near ones, not always the nearest
+                if (!Free(g) || !starved && now - g.VoiceAt < ambientRestS) continue;
+                float d = (g.transform.position - eye).sqrMagnitude * (0.7f + 0.6f * Random.value);
                 if (d < bd)
                 {
                     bd = d;
-                    best = g;
+                    pick = g;
                 }
             }
-            if (best != null) Say(best, VoiceKind.Moan);
         }
-        if (now >= nextMutter)
+        if (pick == null) return;
+        VoiceKind kind = plea ? VoiceKind.Plea : pick.Standing ? VoiceKind.Mutter : VoiceKind.Moan;
+        if (starved && now - lastVoiceAt >= 10f)
+            Debug.LogWarning($"[GOLIATH voice] t={now:F2}: {now - lastVoiceAt:F0} s of silence with {live.Count} ghosts alive");
+        if (Say(pick, kind))
         {
-            nextMutter = now + Random.Range(mutterGapS.x, mutterGapS.y);
-            cand.Clear();
-            candW.Clear();
-            for (int i = 0; i < live.Count; i++)
-            {
-                Ghost g = live[i];
-                if (!Free(g) || !g.Standing || now - g.VoiceAt < ambientRestS) continue;
-                cand.Add(g);
-                candW.Add(1f);
-            }
-            Ghost m = Weighted();
-            if (m != null) Say(m, VoiceKind.Mutter);
+            float len = 0f;
+            for (int i = 0; i < slots.Count; i++)
+                if (slots[i].G == pick && slots[i].EndAt > now) len = Mathf.Max(len, slots[i].EndAt - now);
+            nextAmbient = now + len + Random.Range(ambientGapS.x, ambientGapS.y);
         }
+        else nextAmbient = now + 0.3f;
     }
 
     static bool Free(Ghost g) => g != null && g.Alive && !g.Held && !g.Trapped && !g.Entombed && !g.Burrowing;
@@ -737,7 +806,8 @@ public class GhostVoices : MonoBehaviour
         built = true;
         Debug.Log($"[GOLIATH voice] bank built: {clipCount} clips ({Timbres.Length} themes x {7 + 1 + PleaVariants} + 5 sfx), " +
                   $"{samples / (float)sampleRate:F0} s of audio at {sampleRate} Hz ({samples * 4 / 1048576f:F1} MB), " +
-                  $"{watch.ElapsedMilliseconds} ms wall over {frames} frames (budget {buildBudgetMs:F0} ms/frame), {maxVoices} voice sources");
+                  $"{watch.ElapsedMilliseconds} ms wall over {frames} frames (budget {buildBudgetMs:F0} ms/frame), {maxVoices} voice sources; " +
+                  $"voice clips levelled to rms {EarProbe.Db(rmsMin)} .. {EarProbe.Db(rmsMax)} (mean {EarProbe.Db(rmsN > 0 ? (float)(rmsSum / rmsN) : 0f)}) over the sounding part");
     }
 
     /// <summary>One script through one theme's throat, normalised. The formant coefficients are refreshed
@@ -885,8 +955,47 @@ public class GhostVoices : MonoBehaviour
         Lowpass(o, lp, sr);
         Reverb(o, tb.Reverb, tb.Theme == "The Grand Dead" ? 0.86f : 0.78f);
         Normalise(o, 0.85f);
+        Level(o);
         Fade(o, sr);
         return o;
+    }
+
+    /// <summary>Brief 36: loudness, not just peak. Raise the clip until its RMS over the sounding part reaches
+    /// TargetRms (at most +14 dB), through a tanh limiter so the peaks stay under 0.95. A breathy whisper with
+    /// one loud gasp no longer plays 25 dB under a moan.</summary>
+    void Level(float[] o)
+    {
+        double sq = 0;
+        int n = 0;
+        for (int i = 0; i < o.Length; i++)
+        {
+            float a = Mathf.Abs(o[i]);
+            if (a < 0.01f) continue;
+            sq += a * a;
+            n++;
+        }
+        if (n == 0) return;
+        float rms = (float)System.Math.Sqrt(sq / n);
+        float gain = Mathf.Clamp(TargetRms / Mathf.Max(rms, 1e-4f), 1f, 5f);
+        if (gain > 1.01f)
+        {
+            float nd = 0.95f / Tanh(gain * 0.85f);
+            for (int i = 0; i < o.Length; i++) o[i] = Tanh(o[i] * gain) * nd;
+        }
+        sq = 0;
+        n = 0;
+        for (int i = 0; i < o.Length; i++)
+        {
+            float a = Mathf.Abs(o[i]);
+            if (a < 0.01f) continue;
+            sq += a * a;
+            n++;
+        }
+        float after = n > 0 ? (float)System.Math.Sqrt(sq / n) : 0f;
+        rmsMin = Mathf.Min(rmsMin, after);
+        rmsMax = Mathf.Max(rmsMax, after);
+        rmsSum += after;
+        rmsN++;
     }
 
     float[] RenderSfx(Sfx s)

@@ -580,6 +580,11 @@ public class RoomScene : MonoBehaviour
     /// again if a later grant or Space Setup reads it after all).</summary>
     void RoomLine(string source, string detail)
     {
+        Transform ts = TrackingSpace();
+        TrackingFloorY = ts != null ? ts.position.y : 0f;
+        Debug.Log($"[GOLIATH anchor] floor: scene FloorY {FloorY:F3} vs tracking floor {TrackingFloorY:F3} (delta {(FloorY - TrackingFloorY) * 100f:F1} cm); " +
+                  $"{(Ready && source != "ring" ? "the scene floor plane wins (the surface the tables and walls were measured on)" : "the tracking floor wins (no scene floor)")}" +
+                  $"{(Ready && Mathf.Abs(FloorY - TrackingFloorY) > 0.05f ? " - WARNING: over 5 cm apart, re-run Space Setup or the boundary floor" : "")}");
         Debug.Log($"[GOLIATH room] anchors {anchors.Count}, floor {FloorY:F2}, walls {wallList.Count}, furniture {obstacles.Count}, " +
                   $"source {source}{(roomLogged ? " (re-read)" : "")} - {detail}");
         roomLogged = true;
@@ -911,6 +916,10 @@ public class RoomScene : MonoBehaviour
         if (rig != null && rig.trackingSpace != null) return rig.trackingSpace;
         return Camera.main != null ? Camera.main.transform.parent : null;
     }
+
+    /// <summary>Brief 36 (33's FloorY reconciliation): the tracking-space floor (Floor Level origin, y 0 of the
+    /// tracking space) in world, as of the last room read.</summary>
+    public float TrackingFloorY { get; private set; }
 
     static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z).normalized;
     static Vector3 ToWorld(Vector2 xz, float y) => new Vector3(xz.x, y, xz.y);

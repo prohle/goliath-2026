@@ -72,7 +72,6 @@ public class Wards : MonoBehaviour
     void Push(Ward w, float now)
     {
         Vector3 p = w.transform.position;
-        float r2 = w.Radius * w.Radius;
         int fleeing = 0, cowering = 0;
         IReadOnlyList<Ghost> live = factory.Live;
         for (int i = 0; i < live.Count; i++)
@@ -80,7 +79,9 @@ public class Wards : MonoBehaviour
             Ghost g = live[i];
             if (!g.Alive || g.Held || g.Trapped || g.Entombed) continue;
             Vector3 d = g.transform.position - p;
-            if (d.x * d.x + d.z * d.z > r2 || Mathf.Abs(d.y) > 1.8f) continue;
+            float reachR = w.Radius + 0.3f + g.HeightM;
+            if (d.x * d.x + d.z * d.z > reachR * reachR || Mathf.Abs(d.y) > 1.8f) continue;
+            if (g.FlatDistanceTo(p) > w.Radius) continue; // brief 36: the nearest edge of what you see, not its feet
             bool fresh = !g.Repelled;
             g.Repel(p);
             if (!g.Repelled) continue;

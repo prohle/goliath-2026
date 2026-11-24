@@ -46,6 +46,19 @@ third pumpkin variant from the same script is fine if nearly free). No other new
 - **Spawn:** a modest floor hopper share (~5%), sometimes in small clusters of 2-3 near
   furniture.
 
+## 3. The bat flocks (the founder: "sometimes we should have bats flying by")
+
+- **Ambient fauna, not enemies:** every 1-3 minutes, a flock of 5-9 bats streams across the
+  room between two random wall-high points, wings flapping in a two-beat cycle, a flutter of
+  high squeaks in the voice layer. They bank around real furniture (the scene mesh) and are
+  gone in ~4 seconds. Procedural build: a tiny body + two membrane wings, flat-shaded,
+  ~300 tris each; one shared mesh, per-bat phase offsets.
+- **They can be swatted for fun:** a slap or clap that intersects a bat bursts it into a small
+  puff of feathers-and-squeak (+2 score, counts toward style combos). No other interaction:
+  they cannot be grabbed, trapped or brewed at.
+- **One set-piece flock** (brief 37's rhythm): rarely (~once per session), a big flock of 20+
+  streams through in a wave, squeaking — the room goes quiet for it.
+
 ## Integration checklist
 
 - Bestiary entries + `data/bestiary.json` records (excuses/call-outs too, brief 29: the witch's

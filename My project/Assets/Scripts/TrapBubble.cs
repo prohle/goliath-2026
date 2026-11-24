@@ -83,9 +83,14 @@ public class TrapBubble : MonoBehaviour
             ground = Mathf.Min(ground, g.transform.position.y);
         }
         c /= caught.Count;
-        float spread = 0f;
-        foreach (Ghost g in caught) spread = Mathf.Max(spread, Vector3.Distance(g.Centre, c));
-        b.r = Mathf.Clamp(spread + 1.0f * b.h, 1.0f * b.h, 0.7f);
+        float spread = 0f, hull = 0f;
+        foreach (Ghost g in caught)
+        {
+            spread = Mathf.Max(spread, Vector3.Distance(g.Centre, c));
+            Bounds vb = g.VisualBounds; // brief 36: the shell must swallow every visible limb
+            hull = Mathf.Max(hull, Vector3.Distance(vb.center, c) + vb.extents.magnitude + 0.01f);
+        }
+        b.r = Mathf.Clamp(Mathf.Max(spread + 1.0f * b.h, hull), 1.0f * b.h, 0.7f);
         // resting on the surface they stood on (the floor, a table), or where they hang in the air
         b.groundY = Mathf.Min(ground, c.y - b.h * 0.5f);
         b.centre = new Vector3(c.x, Mathf.Max(c.y, b.groundY + b.r), c.z);

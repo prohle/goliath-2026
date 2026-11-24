@@ -66,6 +66,29 @@ Runs after brief 34.
   furniture rush (a full wave spawns on the table and leaps together). One per night, logged in
   the night plan.
 
+## 6. The bite is real (the founder: "they should have some kind of attack or drip blood or
+trying to eat and bite down the player")
+
+- **The attack is an attempted EATING.** A latched climber that reaches the torso does not
+  abstractly "bite": it rears back, jaws wide — a real open-mouth chomp — and bites DOWN on the
+  player, holding the bite for a beat (the vignette flash, the blood pipe's gulp, the player's
+  flinch), then gnaws a second time before dropping off. The climb itself is the stalking: it
+  is coming up to EAT you, and the walk rig should say so (hungry, head up, mouth working).
+- **Ghosts bleed while they live:** creatures with exposed wounds (the bestiary's gross detail
+  fields already say who) drip as they walk, climb and hang — small dark-red drop particles
+  from the wound, a faint splat where they land, a thin trail on a climb. Cheap particles, no
+  decals on the room; the drips must not tank the frame budget (one shared drip system).
+- **Held ones bleed too:** dangling from the wound, dripping onto the floor below the founder —
+  the cupped-hand catch is the player's problem.
+- A bitten player sees the ghost's face come away with a smear: the bite plays the squeal, the
+  gulp in the pipe, and a red spit-fleck burst from the ghost's jaws. If the founder moves away
+  mid-bite, the ghost rips its mouth free and tumbles with the momentum — never glued.
+
+- Every third wave breaks pattern once: the coven fly-by (32), the all-ceiling drop (every
+  Hanged releases at once), the eruption (twelve risers in a ring around the player), the
+  furniture rush (a full wave spawns on the table and leaps together). One per night, logged in
+  the night plan.
+
 ## Verify
 
 Hard rule: the founder keeps the headset quiet — force-stop + restore the proximity sensor

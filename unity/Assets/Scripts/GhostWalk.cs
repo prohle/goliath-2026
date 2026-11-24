@@ -197,9 +197,10 @@ public sealed class WalkLegs
 
     /// <summary>
     /// Pose both legs and arms for gait phase u (0..1, leg A's heel strike at 0). The body transform must
-    /// already carry this frame's bob, lean, roll and scale (root space = the ghost's transform).
+    /// already carry this frame's bob, lean, roll and scale (root space = the ghost's transform). rootLift:
+    /// brief 36's feet anchor, root metres (the soles on the surface; body.localPosition carries it too).
     /// </summary>
-    public void Stride(float u, in Gait g)
+    public void Stride(float u, in Gait g, float rootLift = 0f)
     {
         Transform body = t[WalkRig.Body];
         Vector3 bodyPos = body.localPosition;
@@ -233,7 +234,7 @@ public sealed class WalkLegs
                 toe = g.ToeDownDeg * arc;
             }
             Vector3 hipM = rig.Pivot[thigh];
-            Vector3 target = Vector3.Scale(new Vector3(hipM.x, rig.Pivot[foot].y + lift, centreZ + z), kv);
+            Vector3 target = Vector3.Scale(new Vector3(hipM.x, rig.Pivot[foot].y + lift, centreZ + z), kv) + new Vector3(0f, rootLift, 0f);
             Vector3 hip = bodyPos + bodyRot * Vector3.Scale(hipM, kv);
             Solve(hip, target, rig.ThighLen * kv.y, rig.ShinLen * kv.y, pole, out Vector3 knee, out Vector3 ankle);
 
