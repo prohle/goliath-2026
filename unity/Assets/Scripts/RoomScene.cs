@@ -272,15 +272,12 @@ public class RoomScene : MonoBehaviour
             };
             OVRAnchor.FetchAnchorsAsync(anchors, options).ContinueWith(result =>
             {
-                if (result.Success && anchors.Count == 0 && !setupAsked)
-                {
-                    RequestSetup();
-                    return;
-                }
+                // Brief 34: never open Space Setup by itself. The scan offer (ScanOffer) asks; the player pinches
+                // the cog to choose it. Until then the game plays on the floor ring.
                 if (!result.Success || anchors.Count == 0)
                 {
                     Fail("no scene anchors (fetch " + result.Status + ", " + anchors.Count +
-                         " anchors): has Space Setup been run in this room?");
+                         " anchors): the scan offer is up, the floor ring plays meanwhile");
                     return;
                 }
                 Locate();
@@ -308,15 +305,42 @@ public class RoomScene : MonoBehaviour
     /// <summary>Brief 31: the founder's room returned no scene anchors at all (permission granted, fetch
     /// fine, Space Setup never run or cleared), so every session fell back to the floor ring. Ask the
     /// system for Space Setup once per launch; when it returns (done or cancelled) the room is fetched again.</summary>
+    /// <summary>Brief 34: the player chose the scan (ScanOffer, the cog). One system Space Setup; on return,
+    /// done or stopped early, whatever anchors exist are read in the background and play carries on.</summary>
+    public void RequestScan(string why)
+    {
+        if (scanning) return;
+        scanning = true;
+        scanAsked = Time.realtimeSinceStartup;
+        Debug.Log($"[GOLIATH scan] t={Time.unscaledTime:F2}: Space Setup requested ({why}); {anchors.Count} anchors before");
+        RequestSetup();
+    }
+
+    bool scanning;
+    float scanAsked;
+    /// <summary>Brief 34: the system scan flow is open.</summary>
+    public bool Scanning => scanning;
+    public int AnchorCount => anchors.Count;
+    /// <summary>Brief 34: a scene model exists for this room (it may be partial: any anchors count).</summary>
+    public bool HasScan => anchors.Count > 0 && state == State.Ready;
+    /// <summary>Brief 34: the play spot moved since the scan (the head stands outside the scanned walls, or the
+    /// guardian's play area changed since the last session).</summary>
+    public bool Moved { get; private set; }
+    public string MovedWhy { get; private set; } = "";
+    public bool Resolved => state == State.Ready || state == State.Failed || denied;
+
     void RequestSetup()
     {
         setupAsked = true;
-        Debug.Log("RoomScene: the scene model is empty (0 anchors): requesting Space Setup so the room is scanned.");
+        Debug.Log("RoomScene: requesting Space Setup (the player chose to scan).");
         try
         {
             OVRScene.RequestSpaceSetup().ContinueWith(ok =>
             {
                 Debug.Log($"RoomScene: Space Setup returned ({(ok ? "completed or cancelled" : "failed to start")}); fetching the room again.");
+                Debug.Log($"[GOLIATH scan] Space Setup returned after {Time.realtimeSinceStartup - scanAsked:F0} s ({(ok ? "done or stopped early" : "failed to start")}): " +
+                          "reading whatever anchors exist (partial scans are fine)");
+                scanning = false;
                 anchors.Clear();
                 state = State.WaitingPermission;
                 nextPoll = 0f;
@@ -396,8 +420,28 @@ public class RoomScene : MonoBehaviour
         SurfaceLabel.Floor => 4, SurfaceLabel.Wall => 5, _ => 6,
     };
 
+    /// <summary>Brief 34: a re-scan replaces the room: the old furniture, walls and mesh colliders go.</summary>
+    void ClearRoom()
+    {
+        obstacles.Clear();
+        edges.Clear();
+        art.Clear();
+        foreach (Transform c in colliderRoot)
+        {
+            if (c == floorBox) continue;
+            var mc = c.GetComponent<MeshCollider>();
+            if (mc != null && mc.sharedMesh != null) Destroy(mc.sharedMesh);
+            Destroy(c.gameObject);
+        }
+        terrain.Clear();
+        Collider fc = floorBox.GetComponent<Collider>();
+        boxLabels.Clear();
+        boxLabels[fc] = SurfaceLabel.Floor;
+    }
+
     void Build()
     {
+        if (roomLogged) ClearRoom();
         Transform space = TrackingSpace();
         var planes = new List<ScenePlane>();
         var volumes = new List<(Vector3 pos, Quaternion rot, Bounds b, SurfaceLabel label)>();
@@ -572,6 +616,60 @@ public class RoomScene : MonoBehaviour
         if (edges.Count == 0) Debug.Log("RoomScene: no walls or furniture in the scene model; spawning from the floor ring.");
         RoomLine(meshMode ? "mesh" : edges.Count > 0 ? "boxes" : "ring",
                  $"{planes.Count} planes, {volumes.Count} volumes, {meshes.Count} room meshes, ceiling {(haveCeiling ? ceilingY.ToString("F2") : "none")}");
+        Debug.Log($"[GOLIATH scan] room read: {anchors.Count} anchors, floor {(haveFloor ? "yes" : "no")}, {walls.Count} walls, " +
+                  $"{obstacles.Count} furniture, ceiling {(haveCeiling ? "yes" : "no")}: playing with what made it in");
+        CheckMoved(walls);
+    }
+
+    /// <summary>Brief 34, "detect changed play spots": the head outside the scanned walls (behind any wall plane
+    /// by 30 cm), or the guardian play area's size changed since the last session.</summary>
+    void CheckMoved(List<Wall> walls)
+    {
+        Moved = false;
+        MovedWhy = "";
+        Camera eye = Camera.main;
+        if (eye != null)
+        {
+            Vector3 h = eye.transform.position;
+            foreach (Wall w in walls)
+            {
+                float side = Vector3.Dot(new Vector3(h.x - w.A.x, 0f, h.z - w.A.z), w.Normal);
+                if (side < -0.3f)
+                {
+                    Moved = true;
+                    MovedWhy = $"the head is {-side:F1} m behind a scanned wall";
+                    break;
+                }
+            }
+        }
+        string area = "";
+        try
+        {
+            if (OVRManager.boundary != null && OVRManager.boundary.GetConfigured())
+            {
+                Vector3 dim = OVRManager.boundary.GetDimensions(OVRBoundary.BoundaryType.PlayArea);
+                area = dim.x.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + "x" + dim.z.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+                string last = PlayerPrefs.GetString("goliath.playarea", "");
+                if (!Moved && last.Length > 0 && last != area)
+                {
+                    string[] a = last.Split('x');
+                    if (a.Length == 2 && float.TryParse(a[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float lx) &&
+                        float.TryParse(a[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float lz) &&
+                        (Mathf.Abs(lx - dim.x) > 0.3f || Mathf.Abs(lz - dim.z) > 0.3f))
+                    {
+                        Moved = true;
+                        MovedWhy = $"the guardian play area changed ({last} -> {area} m)";
+                    }
+                }
+                PlayerPrefs.SetString("goliath.playarea", area);
+                PlayerPrefs.Save();
+            }
+        }
+        catch (Exception e)
+        {
+            area = "unreadable (" + e.Message + ")";
+        }
+        Debug.Log($"[GOLIATH scan] play spot: {(Moved ? "MOVED - " + MovedWhy : "same as the scan")}; guardian play area {(area.Length > 0 ? area + " m" : "not configured")}");
     }
 
     bool roomLogged;

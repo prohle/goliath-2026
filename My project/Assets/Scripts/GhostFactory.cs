@@ -485,6 +485,11 @@ public class GhostFactory : MonoBehaviour
     public RoomScene Room => room;
     /// <summary>Brief 27: the voices, the grave, and the materials the props are drawn with.</summary>
     public GhostVoices Voices { get; private set; }
+    /// <summary>Brief 32/34: the broom prop, the pumpkin guts, the bats; the archers' arrows; the roast; the scan offer.</summary>
+    public HalloweenFx Fx { get; private set; }
+    public Arrows Arrows { get; private set; }
+    public SmugRoast Roast { get; private set; }
+    WaveManager waves;
     public Grave Grave { get; private set; }
     public Material VertexMaterial => vertexShared;
     public Material VoidMaterial => voidShared;
@@ -618,6 +623,12 @@ public class GhostFactory : MonoBehaviour
         room = GetComponent<RoomScene>();
         Voices = GetComponent<GhostVoices>();
         Grave = GetComponent<Grave>();
+        waves = GetComponent<WaveManager>();
+        // Brief 32/34: the new systems are added at runtime (no scene edit needed): each finds its neighbours itself.
+        Fx = GetComponent<HalloweenFx>() ?? gameObject.AddComponent<HalloweenFx>();
+        Arrows = GetComponent<Arrows>() ?? gameObject.AddComponent<Arrows>();
+        Roast = GetComponent<SmugRoast>() ?? gameObject.AddComponent<SmugRoast>();
+        if (GetComponent<ScanOffer>() == null) gameObject.AddComponent<ScanOffer>();
         horde = new GameObject("Horde").transform;
         targetHeightM = ghostHeightM;
         block = new MaterialPropertyBlock();
@@ -904,7 +915,8 @@ public class GhostFactory : MonoBehaviour
         bodyGo.transform.SetParent(root.transform, false);
         WalkLegs legs = null;
         Renderer mr;
-        if (model.Rig != null && !crawls)
+        bool special = rec != null && !string.IsNullOrEmpty(rec.locomotion); // brief 32: the witch rides, the pumpkin hops: no legs
+        if (model.Rig != null && !crawls && !special)
         {
             // Brief 23: legs. The skinned copy of the glb, its bones under the body.
             legs = new WalkLegs(model.Rig, bodyGo.transform);
@@ -949,14 +961,22 @@ public class GhostFactory : MonoBehaviour
         float speed = marchSpeedMps * waveSpeedMul * recSpeed * (1f - speedJitter * 0.5f + rnd() * speedJitter);
         if (crawlerGlb) speed *= crawlerSpeedMul;
         // Brief 36 (33's anchor audit): soles on the surface. A creature designed to hover (its gait floats) keeps its air.
-        float lift = Hovers(rec) && fromGlb ? 0f : model.FeetLift;
+        float lift = (Hovers(rec) || special || rec != null && rec.flies) && fromGlb ? 0f : model.FeetLift;
         float heightK = (model.CentreY + lift) * meshK / soldier.CentreY;
         g.FeetLift = lift;
         g.Skin = vc ? SkinFor(rec) : DefaultSkin;
         g.Init(this, bodyGo.transform, mr, colours, local, speed, rnd() * Mathf.PI * 2f, rnd() * 10f,
                crawls, hp, size, meshK, heightK, legs, model.Roles, vc);
-        g.Sprinter = !crawls && rec != null && rec.speed >= sprinterMinSpeed;
+        g.Sprinter = !crawls && rec != null && rec.speed >= sprinterMinSpeed && !rec.flies && !special;
         g.Lure = lure;
+        g.Record = rec;
+        if (rec != null && !crawls)
+        {
+            // Brief 32/34: the movement class from the bestiary record
+            g.Locomotion = rec.locomotion == "broom" ? Ghost.Loco.Broom : rec.locomotion == "hop" ? Ghost.Loco.Hop
+                         : rec.flies ? Ghost.Loco.Hover : Ghost.Loco.Walk;
+            g.Archer = rec.archer;
+        }
         if (crackNormal != Vector3.zero && vc)
         {
             g.Crack(local, crackNormal, riseDelayS);
@@ -1217,6 +1237,47 @@ public class GhostFactory : MonoBehaviour
     public bool Reached(Ghost g)
     {
         return game != null && game.GhostReached(g);
+    }
+
+    /// <summary>
+    /// Brief 29: squashed while smug. It puffs up to 1.2x for a beat (the tell), then splits into two smaller
+    /// (60%), faster (1.5x), non-smug copies that cannot split again. The pair replaces it in the wave's count.
+    /// </summary>
+    public void SplitSmug(Ghost g)
+    {
+        if (g == null || !g.Alive || !g.Smug) return;
+        StartCoroutine(Split(g));
+    }
+
+    System.Collections.IEnumerator Split(Ghost g)
+    {
+        g.Puff();
+        Debug.Log($"[GOLIATH smug] t={Time.unscaledTime:F2}: {g.name} squashed while SMUG: puffs up 1.2x...");
+        if (Voices != null) Voices.Play(Sfx.Boing, g.Centre, 1f, 0.7f);
+        yield return new WaitForSeconds(0.3f);
+        if (g == null || !g.Alive) yield break;
+        Vector3 at = g.transform.localPosition;
+        Bestiary.Record rec = g.Record;
+        Vector3 side = Vector3.Cross(Vector3.up, HeadLocal - at);
+        side.y = 0f;
+        side = side.sqrMagnitude > 1e-6f ? side.normalized : Vector3.right;
+        float h = g.HeightM;
+        float speedK = 1.5f * (waves != null ? waves.SpeedFor(Mathf.Max(waves.Wave, 1)) : 1f);
+        int made = 0;
+        for (int k = -1; k <= 1; k += 2)
+        {
+            Vector3 p = at + side * (k * h * 0.55f);
+            if (!Spawn(p, speedK, rec, false, () => UnityEngine.Random.value, Vector3.up, false, false, "split")) continue;
+            Ghost c = LastSpawned;
+            c.SplitChild = true;
+            c.Extra = g.Extra;
+            c.ScaleTo(0.6f, true);
+            made++;
+        }
+        if (Voices != null) Voices.Play(Sfx.Pop, g.Centre, 0.9f, 1.3f);
+        if (waves != null && !g.Extra) waves.Adopt(made - 1); // two replace one in the count
+        Debug.Log($"[GOLIATH smug] t={Time.unscaledTime:F2}: {g.name} SPLITS into {made} smaller, faster, non-smug copies (they cannot split again)");
+        Release(g);
     }
 
     public void Release(Ghost g)

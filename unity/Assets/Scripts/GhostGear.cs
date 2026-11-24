@@ -72,6 +72,10 @@ public class GhostGear : MonoBehaviour
     Slider speed;
     bool open;
     float lastTouch;
+    // brief 34: the scan, chosen by pinching the cog while the offer shows, or the panel's SCAN button
+    ScanOffer offer;
+    Transform scanBtn;
+    TextMeshPro scanLabel;
     float nextDiscovery;
     float spin;
     bool built;
@@ -89,7 +93,7 @@ public class GhostGear : MonoBehaviour
         if (!built) return false;
         if (cog.gameObject.activeSelf && (p - cog.position).sqrMagnitude < cogHitM * cogHitM) return true;
         if (!open) return false;
-        return NearSlider(size, p) || NearSlider(speed, p);
+        return NearSlider(size, p) || NearSlider(speed, p) || (p - scanBtn.position).sqrMagnitude < knobHitM * knobHitM;
     }
 
     bool NearSlider(Slider s, Vector3 p)
@@ -128,6 +132,22 @@ public class GhostGear : MonoBehaviour
         speed = MakeSlider("Speed", -rowGapM, trackMat, knobMat);
         size.T = Mathf.InverseLerp(factory.MinHeightM, factory.MaxHeightM, factory.TargetHeightM);
         speed.T = Mathf.Clamp01(factory.SpeedMul / maxSpeedMul);
+        // Brief 34: SCAN ROOM, a third row: one knob to pinch (the system Space Setup, then straight back to play)
+        GameObject sb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        Destroy(sb.GetComponent<Collider>());
+        sb.name = "Gear Scan Button";
+        sb.transform.SetParent(panel, false);
+        sb.transform.localPosition = new Vector3(-trackLengthM * 0.5f + knobRadiusM, -2f * rowGapM, 0f);
+        sb.transform.localScale = Vector3.one * (knobRadiusM * 2.4f);
+        Renderer sr = sb.GetComponent<Renderer>();
+        sr.sharedMaterial = knobMat;
+        sr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        scanBtn = sb.transform;
+        TextMeshPro sl = juice.MakeText("Gear Scan", panel, trackColor, TextAlignmentOptions.Left, new Vector2(0f, 0.5f));
+        sl.color = new Color(0.9f, 1f, 0.94f, 1f);
+        sl.transform.localPosition = new Vector3(-trackLengthM * 0.5f + knobRadiusM * 3f, -2f * rowGapM, 0f);
+        sl.text = "SCAN ROOM";
+        scanLabel = sl;
         panel.gameObject.SetActive(false);
         built = true;
     }
@@ -233,7 +253,21 @@ public class GhostGear : MonoBehaviour
         {
             if (h != left && cog.gameObject.activeSelf && (h.Mid - cog.position).sqrMagnitude < cogHitM * cogHitM)
             {
+                if (offer == null) offer = GetComponent<ScanOffer>();
+                if (offer != null && offer.Open)
+                {
+                    offer.Choose("pinched the cog");
+                    return;
+                }
                 SetOpen(!open, recognizer.Head);
+                return;
+            }
+            if (open && (h.Mid - scanBtn.position).sqrMagnitude < knobHitM * knobHitM)
+            {
+                if (offer == null) offer = GetComponent<ScanOffer>();
+                SetOpen(false, recognizer.Head);
+                if (offer != null) offer.Choose("the gear's SCAN ROOM");
+                else if (GetComponent<RoomScene>() is RoomScene rs) rs.RequestScan("the gear's SCAN ROOM");
                 return;
             }
             if (open && size.Dragger == null && NearSlider(size, h.Mid)) Begin(size, h, now);
@@ -287,6 +321,7 @@ public class GhostGear : MonoBehaviour
             float depth = Mathf.Max(Vector3.Distance(head.position, at), 0.1f);
             size.Label.fontSize = juice.FontSizeFor(labelPx, depth);
             speed.Label.fontSize = juice.FontSizeFor(labelPx, depth);
+            scanLabel.fontSize = juice.FontSizeFor(labelPx, depth);
             size.T = Mathf.InverseLerp(factory.MinHeightM, factory.MaxHeightM, factory.TargetHeightM);
             speed.T = Mathf.Clamp01(factory.SpeedMul / maxSpeedMul);
         }

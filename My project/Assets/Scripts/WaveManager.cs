@@ -59,8 +59,9 @@ public class WaveManager : MonoBehaviour
     [SerializeField] float riserMaxM = 2.0f;
     [Tooltip("Before the first game: this many ghosts come to stand and watch, so there is one to grab.")]
     [SerializeField] int lureCount = 3;
-    [SerializeField] float lureDelayS = 2f;
-    [SerializeField] float lureEveryS = 0.9f;
+    [Tooltip("Brief 34: boot-to-play under 5 s: the first lure comes this soon after the scene is up (was 2 s).")]
+    [SerializeField] float lureDelayS = 0.25f;
+    [SerializeField] float lureEveryS = 0.4f;
     [Tooltip("Brief 30: lures appear where the player is looking, this far ahead (horizontal metres) on the floor.")]
     [SerializeField] float lureMinM = 0.7f;
     [SerializeField] float lureMaxM = 1.2f;
@@ -100,8 +101,29 @@ public class WaveManager : MonoBehaviour
     [Tooltip("Of the risers, this share pull themselves out of a crack in a floor-wall seam when the room has walls.")]
     [SerializeField] float crackShare = 0.4f;
 
+    [Header("Brief 34: the far approach, wall emergence, flyers")]
+    [Tooltip("Share of spawns that appear at room depth inside the gaze cone and walk the whole room to you.")]
+    [SerializeField] float farShare = 0.62f;
+    [SerializeField] float farConeDeg = 75f;
+    [SerializeField] float farMinM = 1.4f;
+    [SerializeField] float farMaxM = 5.5f;
+    [Tooltip("Share of spawns that phase out of a wall at any height (when the room has walls).")]
+    [SerializeField] float wallShare = 0.12f;
+    [Header("Brief 29: the smug rule; brief 32: the witch, the coven, the pumpkins")]
+    [SerializeField] float smugShare = 0.33f;
+    [SerializeField] float pumpkinShare = 0.05f;
+    [SerializeField] float pumpkinClusterShare = 0.35f;
+    [Tooltip("Share of furniture-top spawns that perch there (sit and watch) for 8-14 s.")]
+    [SerializeField] float perchShare = 0.35f;
+
     GhostFactory factory;
     RoomScene room;
+    GameManager game;
+    int nextWitchWave = 2;
+    float witchDue = -1f, covenDue = -1f;
+    bool covenDone;
+    readonly System.Collections.Generic.List<float> spawnDist = new System.Collections.Generic.List<float>();
+    int smugSpawned;
     bool loggedSource;
     bool lastFromRoom;
     Mulberry32 rnd = new Mulberry32(1);
@@ -142,6 +164,13 @@ public class WaveManager : MonoBehaviour
     {
         factory = GetComponent<GhostFactory>();
         room = GetComponent<RoomScene>();
+        game = GetComponent<GameManager>();
+    }
+
+    /// <summary>Brief 29: a smug split: the pair replaces the one in the wave's count.</summary>
+    public void Adopt(int n)
+    {
+        alive += n;
     }
 
     /// <summary>Start wave 1. adopt: ghosts already on the board (the lure, or the one in the hand on a
@@ -152,6 +181,8 @@ public class WaveManager : MonoBehaviour
         pause = 0f;
         lureLeft = 0;
         Running = true;
+        nextWitchWave = 2;
+        covenDone = false;
         NextWave();
         spawned = Mathf.Min(adopt, size);
         alive = adopt;
@@ -187,7 +218,17 @@ public class WaveManager : MonoBehaviour
     {
         string last = "";
         foreach (var kv in mix) last += $"{(last.Length > 0 ? ", " : "")}{kv.Key} {kv.Value}";
-        if (Wave > 0) Debug.Log($"[GOLIATH wave] wave {Wave} actual mix: {(last.Length > 0 ? last : "nothing spawned")}");
+        if (Wave > 0) Debug.Log($"[GOLIATH wave] wave {Wave} actual mix: {(last.Length > 0 ? last : "nothing spawned")}, {smugSpawned} smug");
+        if (Wave > 0 && spawnDist.Count > 0)
+        {
+            spawnDist.Sort();
+            int near = 0, mid = 0, far = 0;
+            foreach (float d in spawnDist) { if (d < 1.5f) near++; else if (d < 2.5f) mid++; else far++; }
+            Debug.Log($"[GOLIATH wave] wave {Wave} spawn distance from the eye: min {spawnDist[0]:F1} m, median {spawnDist[spawnDist.Count / 2]:F1} m, " +
+                      $"max {spawnDist[spawnDist.Count - 1]:F1} m; under 1.5 m {near}, 1.5-2.5 m {mid}, over 2.5 m {far}");
+        }
+        spawnDist.Clear();
+        smugSpawned = 0;
         mix.Clear();
         Wave++;
         size = waveBase + wavePerN * Wave;
@@ -199,7 +240,18 @@ public class WaveManager : MonoBehaviour
                   $"climbers/perches x{ClimbFor(Wave):F2} (furniture {Mathf.Min(topShare * ClimbFor(Wave), 0.8f) * 100f:F0}%, crawlers on walls/ceiling " +
                   $"{Mathf.Min((crawlerWallShare + crawlerCeilingShare) * ClimbFor(Wave), 0.95f) * 100f:F0}%), risers {RiserFor(Wave) * 100f:F0}%" +
                   $"{(walls ? $" ({crackShare * 100f:F0}% of them from wall cracks)" : " (no walls: floor only)")}, room {(room != null ? room.Source : "none")}; " +
-                  "smug share: brief 29 not landed");
+                  $"far approach {farShare * 100f:F0}%, wall emergence {(walls ? wallShare * 100f : 0f):F0}%, smug {smugShare * 100f:F0}% (+ the five mini-bosses), " +
+                  $"pumpkins {pumpkinShare * 100f:F0}%{(Wave >= nextWitchWave ? ", a witch" : "")}");
+        if (Wave >= 2 && Wave >= nextWitchWave)
+        {
+            nextWitchWave = Wave + 2 + (rnd.Next() < 0.5f ? 1 : 0); // roughly one witch every 2-3 waves
+            witchDue = 1.5f;
+        }
+        if (!covenDone && Wave >= 3 && rnd.Next() < 0.4f)
+        {
+            covenDone = true; // the coven fly-by: about once a game
+            covenDue = 6f;
+        }
     }
 
     float SpawnTimeMs(int i) => i * Wave * spawnSecondsPerWave * 1000f / size;
@@ -217,6 +269,8 @@ public class WaveManager : MonoBehaviour
             return;
         }
         float dtMs = Mathf.Min(Time.deltaTime * 1000f, 50f); // web main loop caps dt at 50 ms
+        if (witchDue > 0f && (witchDue -= dtMs / 1000f) <= 0f) SpawnWitch(rnd.Next, false);
+        if (covenDue > 0f && (covenDue -= dtMs / 1000f) <= 0f) SpawnCoven();
         if (pause > 0f)
         {
             pause -= dtMs;
@@ -247,7 +301,7 @@ public class WaveManager : MonoBehaviour
         {
             rec = all[cursor % all.Length];
             cursor = (cursor + 1) % all.Length;
-            if (rec.archetype != "crawler") break;
+            if (rec.archetype != "crawler" && !rec.flies) break;
         }
         Vector3 head = factory.HeadLocal;
         Vector3 fwd = factory.HeadForwardLocal;
@@ -350,7 +404,8 @@ public class WaveManager : MonoBehaviour
                 if (!fixedAt && !room.TryPickTop(head, Vector3.zero, 180f, minSpawnM, 2.6f, r, out p, out up)) return false;
                 if (!factory.Spawn(p, speedMul, rec, crawl, r, up, false, false, "furniture")) return false;
                 bool specimen = rec != null && rec.theme == "The Anatomised";
-                factory.LastSpawned.PerchFor(linger > 0f ? linger : (specimen ? 4f + 6f * r() : 1.5f + 3f * r()));
+                bool perch = r() < perchShare; // brief 29: it sits on the edge and watches you a while
+                factory.LastSpawned.PerchFor(linger > 0f ? linger : perch ? 8f + 6f * r() : (specimen ? 4f + 6f * r() : 1.5f + 3f * r()));
                 break;
             default:
                 return false;
@@ -367,6 +422,253 @@ public class WaveManager : MonoBehaviour
         float a = r() * Mathf.PI * 2f;
         float d = Mathf.Lerp(minM, maxM, r());
         return new Vector3(head.x + Mathf.Cos(a) * d, head.y, head.z + Mathf.Sin(a) * d);
+    }
+
+    /// <summary>Brief 34, the far approach: room depth inside the gaze cone (the wall the gaze meets, less a
+    /// step; no room: 2.6-3.4 m), the farthest from the last spawn of three draws. It walks the whole room.</summary>
+    bool SpawnFar(Bestiary.Record rec, bool crawl, Func<float> r, float speedMul, Vector3 head)
+    {
+        if (!FarPoint(head, r, out Vector3 p, out float d)) return false;
+        if (!factory.Spawn(p, speedMul, rec, crawl, r, Vector3.up, false, false, $"far approach {d:F1} m")) return false;
+        lastSpawn = p;
+        hasLast = true;
+        lastAngle = Mathf.Atan2(p.z - head.z, p.x - head.x);
+        Count("far approach");
+        return true;
+    }
+
+    bool FarPoint(Vector3 head, Func<float> r, out Vector3 point, out float dist)
+    {
+        point = default;
+        dist = 0f;
+        Vector3 fwd = factory.HeadForwardLocal;
+        float floor = factory.FloorY;
+        float bestScore = -1f;
+        for (int c = 0; c < 3; c++)
+        {
+            Vector3 dir = Quaternion.Euler(0f, (r() - 0.5f) * farConeDeg, 0f) * fwd;
+            float d = Mathf.Lerp(2.6f, 3.4f, r());
+            if (room != null && room.Ready)
+            {
+                // over the furniture, at chest height: the wall across the room
+                Vector3 o = new Vector3(head.x, Mathf.Max(head.y - 0.25f, floor + 1.1f), head.z);
+                d = Physics.Raycast(o, dir, out RaycastHit hit, farMaxM + 1f, RoomScene.Mask, QueryTriggerInteraction.Ignore)
+                    ? hit.distance - 0.3f : Mathf.Lerp(3f, farMaxM, r());
+            }
+            d = Mathf.Min(d, farMaxM);
+            if (d < farMinM) continue;
+            Vector3 p = new Vector3(head.x + dir.x * d, floor, head.z + dir.z * d);
+            RoomSurface g = factory.GroundSurface(new Vector3(p.x, head.y - 0.3f, p.z));
+            if (g.Point.y > head.y - 0.5f || g.Normal.y < 0.7f) continue;
+            p.y = g.Point.y;
+            float score = hasLast ? Flat(p - lastSpawn) : 1f;
+            if (score <= bestScore) continue;
+            bestScore = score;
+            point = p;
+            dist = d;
+        }
+        return bestScore >= 0f;
+    }
+
+    /// <summary>Brief 34, wall emergence: a seam blooms on the wall face at any height and the ghost pushes
+    /// through, shoulders first, peels off and drops (a flyer drifts away). y: the height, 0 = any.</summary>
+    bool SpawnWall(Bestiary.Record rec, bool crawl, Func<float> r, float speedMul, Vector3 head, float y)
+    {
+        if (room == null || !room.Ready || room.WallCount == 0 || rec == null || !factory.CanRise(rec, crawl)) return false;
+        float top = room.CeilingAt(head, out float cy) ? cy - 0.25f : factory.FloorY + 2.2f;
+        if (!room.TryPickWall(head, r, 0.9f, 4f, y > 0f ? factory.FloorY + y + 0.05f : top, out Vector3 p, out Vector3 n)) return false;
+        if (y > 0f) p.y = factory.FloorY + y;
+        if (!factory.Spawn(p, speedMul, rec, crawl, r, Vector3.up, false, false, "wall emerge", n)) return false;
+        Debug.Log($"[GOLIATH wall] {factory.LastSpawned.name} phases out of a wall {p.y - factory.FloorY:F2} m up, {Flat(p - head):F1} m away " +
+                  $"(wall facing {n.ToString("F1")})");
+        lastSpawn = p;
+        hasLast = true;
+        lastAngle = Mathf.Atan2(p.z - head.z, p.x - head.x);
+        Count("wall emerge");
+        return true;
+    }
+
+    /// <summary>Brief 34, Casper: out of a wall at its own height, or materialising in mid-air at room depth.</summary>
+    bool SpawnFlyer(Bestiary.Record rec, Func<float> r, float speedMul, Vector3 head)
+    {
+        float alt = Mathf.Lerp(0.9f, 1.6f, r());
+        bool wall = r() < 0.5f && SpawnWall(rec, false, r, speedMul, head, alt);
+        if (!wall)
+        {
+            if (!FarPoint(head, r, out Vector3 p, out float d)) return false;
+            p.y = factory.FloorY + alt;
+            if (!factory.Spawn(p, speedMul, rec, false, r, Vector3.up, false, false, "air")) return false;
+            lastSpawn = p;
+            hasLast = true;
+        }
+        factory.LastSpawned.HoverAt(alt);
+        Count(wall ? "flyer out of a wall" : "flyer in the air");
+        return true;
+    }
+
+    /// <summary>Brief 32: the witch: out of a wall at broom height (or out of the air at room depth), then the arcs.</summary>
+    void SpawnWitch(Func<float> r, bool smugOk)
+    {
+        Bestiary.Record w = Bestiary.Special("broom");
+        if (w == null) return;
+        Vector3 head = factory.HeadLocal;
+        float alt = Mathf.Lerp(1.4f, 1.8f, r());
+        bool ok = SpawnWall(w, false, r, 1f, head, alt);
+        if (!ok && FarPoint(head, r, out Vector3 p, out _))
+        {
+            p.y = factory.FloorY + alt;
+            ok = factory.Spawn(p, 1f, w, false, r, Vector3.up, false, false, "air (witch)");
+        }
+        if (!ok) return;
+        Ghost g = factory.LastSpawned;
+        g.Extra = true;
+        g.Ride(alt, Mathf.Lerp(1.2f, 1.9f, r()), r() < 0.5f);
+        if (r() < 0.5f)
+        {
+            g.MakeSmug(); // brief 32: she is often smug
+            smugSpawned++;
+        }
+        Debug.Log($"[GOLIATH witch] {g.name} rides in at {alt:F2} m{(g.Smug ? " (SMUG: \"" + w.excuse + "\")" : "")}");
+    }
+
+    /// <summary>Brief 32, the coven fly-by: three witches in formation straight across the room, cackling.</summary>
+    void SpawnCoven()
+    {
+        Bestiary.Record w = Bestiary.Special("broom");
+        if (w == null) return;
+        Vector3 head = factory.HeadLocal;
+        Vector3 fwd = factory.HeadForwardLocal;
+        Vector3 right = Vector3.Cross(Vector3.up, fwd);
+        float y = factory.FloorY + 1.7f;
+        Vector3 a = new Vector3(head.x, y, head.z) + fwd * 1.8f + right * 3f;
+        Vector3 b = new Vector3(head.x, y, head.z) + fwd * 1.6f - right * 3f;
+        Vector3 along = (b - a).normalized;
+        Vector3[] off = { Vector3.zero, -along * 0.35f + Vector3.up * 0.12f + fwd * 0.3f, -along * 0.35f + Vector3.up * 0.08f - fwd * 0.3f };
+        for (int i = 0; i < 3; i++)
+        {
+            if (!factory.Spawn(a + off[i], 1f, w, false, () => UnityEngine.Random.value, Vector3.up, false, false, "coven")) continue;
+            Ghost g = factory.LastSpawned;
+            g.Extra = true;
+            g.CovenFly(a + off[i], b + off[i], 4.5f);
+        }
+        if (factory.Voices != null) factory.Voices.Play(Sfx.Cackle, a, 1f, 1f);
+        Debug.Log($"[GOLIATH witch] THE COVEN: three witches cross the room in formation from {a.ToString("F1")} to {b.ToString("F1")}, cackling");
+    }
+
+    /// <summary>Brief 32: a jack-o'-lantern on a furniture top (or the floor at depth), sometimes with one or two more.</summary>
+    bool SpawnPumpkins(Bestiary.Record pk, Func<float> r, float speedMul)
+    {
+        Vector3 head = factory.HeadLocal;
+        Vector3 p, up = Vector3.up;
+        string src = "furniture";
+        if (!(room != null && room.Ready && r() < 0.6f && room.TryPickTop(head, Vector3.zero, 180f, 0.6f, 3f, r, out p, out up)))
+        {
+            if (!FarPoint(head, r, out p, out _)) return false;
+            src = "far approach";
+        }
+        if (!factory.Spawn(p, speedMul, pk, false, r, up, false, false, "pumpkin " + src)) return false;
+        Ghost first = factory.LastSpawned;
+        int n = 1;
+        if (r() < pumpkinClusterShare)
+        {
+            int extra = r() < 0.5f ? 1 : 2;
+            for (int i = 0; i < extra; i++)
+            {
+                float a = r() * Mathf.PI * 2f;
+                Vector3 q = p + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * Mathf.Lerp(0.12f, 0.25f, r());
+                RoomSurface g = factory.GroundSurface(q + Vector3.up * 0.3f);
+                q.y = g.Point.y;
+                if (!factory.Spawn(q, speedMul, pk, false, r, g.Normal, false, false, "pumpkin cluster")) continue;
+                factory.LastSpawned.Extra = true;
+                n++;
+            }
+        }
+        lastSpawn = p;
+        hasLast = true;
+        spawnDist.Add(Flat(first.transform.position - factory.HeadWorld));
+        Count("pumpkin");
+        Debug.Log($"[GOLIATH pumpkin] {n} jack-o'-lantern(s) on {(src == "furniture" ? "a furniture top " + (p.y - factory.FloorY).ToString("F2") + " m up" : "the floor at depth")}, " +
+                  $"{Flat(p - head):F1} m away");
+        return true;
+    }
+
+    /// <summary>
+    /// Brief 34, the off-head proof of every new behaviour (FrameStats, adb extra goliath_b34): play starts (the
+    /// soak's endless lives), then in view: a smug ghost 0.9 m ahead (the grab-whiff soak runs on it), a witch
+    /// circling, a jack-o'-lantern on a furniture top in view, a percher on a top, a flyer hovering, an archer at
+    /// 2 m, and a ghost phasing out of the wall the gaze meets.
+    /// </summary>
+    public System.Collections.IEnumerator Showcase34(GhostGrab grab)
+    {
+        var sr = new Mulberry32(34);
+        Func<float> r = sr.Next;
+        Vector3 head = factory.HeadLocal;
+        Vector3 fwd = factory.HeadForwardLocal;
+        Vector3 right = Vector3.Cross(Vector3.up, fwd);
+        float floor = factory.FloorY;
+        string got = "";
+        Bestiary.Record[] all = Bestiary.Records;
+        Bestiary.Record Pick(Func<Bestiary.Record, bool> ok)
+        {
+            foreach (Bestiary.Record x in all) if (ok(x)) return x;
+            return all.Length > 0 ? all[0] : null;
+        }
+        Ghost smug = null;
+        if (factory.Spawn(new Vector3(head.x, floor, head.z) + fwd * 0.9f, 0.01f, Pick(x => x.id == 1), false, r, Vector3.up, false, false, "showcase smug"))
+        {
+            smug = factory.LastSpawned;
+            smug.MakeSmug();
+            smug.PerchFor(1e5f);
+            got += " smug";
+        }
+        Bestiary.Record w = Bestiary.Special("broom");
+        if (w != null && factory.Spawn(new Vector3(head.x, floor + 1.45f, head.z) + fwd * 1.5f, 1f, w, false, r, Vector3.up, false, false, "showcase witch"))
+        {
+            factory.LastSpawned.Extra = true;
+            factory.LastSpawned.Ride(1.45f, 1.1f, true);
+            got += " witch";
+        }
+        Bestiary.Record pk = Bestiary.Special("hop");
+        if (pk != null)
+        {
+            Vector3 pp = default, pu = Vector3.up;
+            bool top = room != null && room.Ready && room.TryPickTop(head, fwd, 55f, 0.4f, 2.6f, r, out pp, out pu);
+            if (!top) pp = new Vector3(head.x, floor, head.z) + fwd * 1.1f + right * 0.3f;
+            if (factory.Spawn(pp, 0.01f, pk, false, r, pu, false, false, top ? "showcase pumpkin on a top" : "showcase pumpkin (no top in view)"))
+            {
+                factory.LastSpawned.Extra = true;
+                factory.LastSpawned.PerchFor(1e5f);
+                got += top ? " pumpkin-on-top" : " pumpkin-on-floor";
+            }
+        }
+        if (room != null && room.Ready && room.TryPickTop(head, fwd, 70f, 0.4f, 2.8f, r, out Vector3 tp, out _) &&
+            SpawnIn("top", Pick(x => x.theme == "The Anatomised" && !x.flies), false, r, 1f, head, tp, 60f))
+            got += " percher";
+        Bestiary.Record fl = Pick(x => x.flies);
+        if (factory.Spawn(new Vector3(head.x, floor + 1.15f, head.z) + fwd * 1.3f - right * 0.4f, 0.01f, fl, false, r, Vector3.up, false, false, "showcase flyer"))
+        {
+            factory.LastSpawned.HoverAt(1.15f);
+            factory.LastSpawned.Extra = true;
+            got += " flyer";
+        }
+        Bestiary.Record ar = Pick(x => x.archer && !x.flies);
+        if (factory.Spawn(new Vector3(head.x, floor, head.z) + fwd * 2.0f + right * 0.5f, 1f, ar, false, r, Vector3.up, false, false, "showcase archer"))
+        {
+            factory.LastSpawned.Extra = true;
+            got += " archer";
+        }
+        if (room != null && room.Ready && room.GazeOnWall(factory.HeadWorld, factory.HeadForwardWorld, out Vector3 wp, out Vector3 wn, out _))
+        {
+            Bestiary.Record wr = Pick(x => x.theme == "The Starved" && !x.flies);
+            if (factory.Spawn(new Vector3(wp.x, Mathf.Max(wp.y, floor + 1f), wp.z), 1f, wr, false, r, Vector3.up, false, false, "showcase wall emerge", wn))
+            {
+                factory.LastSpawned.Extra = true;
+                got += " wall-emerge";
+            }
+        }
+        Debug.Log($"[GOLIATH show] brief 34 placed:{(got.Length > 0 ? got : " nothing")} (room {(room != null ? room.Source : "none")})");
+        yield return new WaitForSeconds(5f);
+        if (smug != null && grab != null) yield return grab.SoakSmug(smug);
     }
 
     /// <summary>
@@ -426,11 +728,40 @@ public class WaveManager : MonoBehaviour
             rec = all[cursor % all.Length];
             cursor = (cursor + 1) % all.Length;
         }
+        // brief 32: the jack-o'-lantern takes ~5% of the spawns, sometimes in a cluster of 2-3 near furniture
+        if (!crawl && r() < pumpkinShare && Bestiary.Special("hop") is Bestiary.Record pk && SpawnPumpkins(pk, r, speedMul)) return true;
+        int before = factory.Live.Count;
+        bool ok = SpawnBody(rec, crawl, r, speedMul);
+        if (ok && factory.LastSpawned != null && factory.Live.Count > before)
+        {
+            Ghost g = factory.LastSpawned;
+            spawnDist.Add(Flat(g.transform.position - factory.HeadWorld));
+            // brief 29: about one in three spawns smug; the five mini-bosses always
+            if (rec != null && !crawl && (rec.MiniBoss || r() < smugShare))
+            {
+                g.MakeSmug();
+                smugSpawned++;
+                Debug.Log($"[GOLIATH smug] {g.name} spawns SMUG{(rec.MiniBoss ? " (a mini-boss: always)" : "")}: \"{rec.excuse}\"");
+            }
+        }
+        return ok;
+    }
+
+    static float Flat(Vector3 v) => Mathf.Sqrt(v.x * v.x + v.z * v.z);
+
+    bool SpawnBody(Bestiary.Record rec, bool crawl, Func<float> r, float speedMul)
+    {
         bool front = crawl || (rec != null && rec.archetype == "crawler");
         Vector3 head = factory.HeadLocal;
         Vector3 p = default;
         Vector3 up = Vector3.up;
         string theme = rec != null ? rec.theme : "";
+        // Brief 34: flyers come by air (mid-air or out of a wall); then the far approach is the primary mode,
+        // wall emergence a first-class second; edges, cracks, risers and perches stay the secondary rest.
+        if (rec != null && rec.flies && !crawl && SpawnFlyer(rec, r, speedMul, head)) return true;
+        float u = r();
+        if (!front && u < farShare && SpawnFar(rec, crawl, r, speedMul, head)) return true;
+        if (!front && u >= farShare && u < farShare + wallShare && SpawnWall(rec, crawl, r, speedMul, head, 0f)) return true;
         if (Habitat(front, theme, rec, crawl, r, speedMul)) return true;
         float riseShare = theme == "The Buried Alive" ? Mathf.Max(buriedRiserShare, RiserFor(Wave)) : RiserFor(Wave);
         bool wantRise = r() < riseShare && factory.CanRise(rec, crawl);

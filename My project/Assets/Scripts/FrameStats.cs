@@ -6,11 +6,11 @@ using UnityEngine;
 /// </summary>
 public static class FrameCost
 {
-    public const int Voice = 0, Trap = 1, Ward = 2, Grave = 3;
-    public static readonly string[] Names = { "voice", "trap", "ward", "grave" };
-    public static readonly long[] Ticks = new long[4];
-    public static readonly long[] Peak = new long[4];
-    static readonly long[] frame = new long[4];
+    public const int Voice = 0, Trap = 1, Ward = 2, Grave = 3, Halloween = 4, Arrows = 5, Smug = 6, Scan = 7, Squeeze = 8, Ghosts = 9;
+    public static readonly string[] Names = { "voice", "trap", "ward", "grave", "halloween+bats", "arrows", "smug roast", "scan offer+audit", "squeeze", "ghost updates" };
+    public static readonly long[] Ticks = new long[10];
+    public static readonly long[] Peak = new long[10];
+    static readonly long[] frame = new long[10];
     static int frameNo = -1;
 
     public static void Add(int id, long ticks)
@@ -99,6 +99,9 @@ public class FrameStats : MonoBehaviour
                 // Brief 27: -e goliath_horror 1 runs the off-head ward, trap and grave soaks in turn
                 string horror = intent.Call<string>("getStringExtra", "goliath_horror");
                 if (!string.IsNullOrEmpty(horror)) StartCoroutine(Horror());
+                // Brief 34: -e goliath_b34 1: play starts (endless lives) and every new behaviour is placed in view
+                string b34 = intent.Call<string>("getStringExtra", "goliath_b34");
+                if (!string.IsNullOrEmpty(b34)) StartCoroutine(B34());
             }
         }
         catch (System.Exception e)
@@ -113,6 +116,16 @@ public class FrameStats : MonoBehaviour
         yield return new WaitForSeconds(4f); // the room is read and the head is tracked
         WaveManager w = GetComponent<WaveManager>();
         if (w != null) w.Showcase();
+    }
+
+    System.Collections.IEnumerator B34()
+    {
+        yield return new WaitForSeconds(5f); // the room is read and the head is tracked
+        GameManager game = GetComponent<GameManager>();
+        if (game != null) game.Soak(1);
+        yield return new WaitForSeconds(1f);
+        WaveManager w = GetComponent<WaveManager>();
+        if (w != null) yield return w.Showcase34(GetComponent<GhostGrab>());
     }
 
     /// <summary>Brief 27, off-head: the ward pushes, the trap seals, rises and pops, the grave swallows and

@@ -7,7 +7,7 @@ public enum VoiceKind : byte { Mutter, Moan, Spotted, Scream, Trapped, Burst, De
 
 /// <summary>Sounds that are not a ghost's voice: the seal's chime, the bubble's pop, a bang on the shell,
 /// dirt sliding, the grave closing.</summary>
-public enum Sfx : byte { Chime, Pop, Bang, Dirt, Thump }
+public enum Sfx : byte { Chime, Pop, Bang, Dirt, Thump, Boing, Squeak, Snicker, Cackle, Creak, Whoosh, Scuff, Squelch, Clatter, BatSqueak }
 
 /// <summary>
 /// Brief 27, the defect "none of them has made noise yet". Every ghost speaks, non-verbally and in 3D.
@@ -140,7 +140,7 @@ public class GhostVoices : MonoBehaviour
         recognizer = GetComponent<FlickRecognizer>();
         clips = new AudioClip[Timbres.Length, 9, MaxPhrases];
         pleas = new AudioClip[Timbres.Length, PleaVariants];
-        sfxClips = new AudioClip[5];
+        sfxClips = new AudioClip[SfxCount];
         Transform root = new GameObject("Voices").transform;
         for (int i = 0; i < maxVoices; i++)
         {
@@ -169,6 +169,52 @@ public class GhostVoices : MonoBehaviour
             Spatial(s);
             sfx.Add(s);
         }
+        for (int i = 0; i < squeakSrc.Length; i++)
+        {
+            var go = new GameObject("Squeeze " + i);
+            go.transform.SetParent(root, false);
+            var s = go.AddComponent<AudioSource>();
+            Spatial(s);
+            s.loop = true;
+            s.minDistance = 0.6f;
+            squeakSrc[i] = s;
+        }
+    }
+
+    public static readonly int SfxCount = System.Enum.GetValues(typeof(Sfx)).Length;
+    readonly AudioSource[] squeakSrc = new AudioSource[2];
+
+    /// <summary>Brief 29, the tactile squash: the live squeak/groan of a squeezed ghost, its pitch and loudness
+    /// rising with the pressure (small ghosts higher). Under 5% pressure it is quiet.</summary>
+    public void SqueezeTone(int hand, Vector3 at, float pressure, float pitchK)
+    {
+        if (hand < 0 || hand >= squeakSrc.Length) return;
+        AudioSource s = squeakSrc[hand];
+        AudioClip c = sfxClips != null ? sfxClips[(int)Sfx.Squeak] : null;
+        if (pressure < 0.05f || c == null)
+        {
+            if (s.isPlaying) s.Stop();
+            return;
+        }
+        if (s.clip != c) s.clip = c;
+        s.transform.position = at;
+        s.pitch = pitchK * (0.75f + 1.1f * pressure);
+        s.volume = Mathf.Clamp01((0.12f + 0.6f * pressure) * master);
+        if (!s.isPlaying) s.Play();
+    }
+
+    /// <summary>Brief 34: speech only in the hand. Dropped, it stops mid-word (its last words, burst and death, play on).</summary>
+    public void Silence(Ghost g)
+    {
+        for (int i = 0; i < slots.Count; i++)
+        {
+            Slot sl = slots[i];
+            if (sl.G != g || sl.EndAt <= Time.unscaledTime || sl.Kind == VoiceKind.Burst || sl.Kind == VoiceKind.Death) continue;
+            sl.Src.Stop();
+            sl.EndAt = -1f;
+            sl.HasNext = false;
+        }
+        for (int i = 0; i < squeakSrc.Length; i++) if (squeakSrc[i].isPlaying) squeakSrc[i].Stop();
     }
 
     void Spatial(AudioSource s)
@@ -360,6 +406,10 @@ public class GhostVoices : MonoBehaviour
     {
         if (g == null) return false;
         float now = Time.unscaledTime;
+        // Brief 34 (the founder: "only speak when i lift them up from the ground"): a free ghost never speaks.
+        // The one in the hand talks; the rest are heard only in wordless SFX. Its last words (the burst, the
+        // death gurgle) are not speech and play wherever it dies.
+        if (!g.Held && kind != VoiceKind.Burst && kind != VoiceKind.Death) return Refuse(kind);
         // Brief 38: a ghost cries the same state at most once per stateRestS (its last words excepted),
         // and never the same phrase twice in a row.
         bool lastWords = kind == VoiceKind.Burst || kind == VoiceKind.Death;
@@ -629,7 +679,7 @@ public class GhostVoices : MonoBehaviour
         if (built)
         {
             if (now >= nextScale) RoomScale(now);
-            Direct(now);
+            Scuffs(now); // brief 34: the ambient voice director is gone; the room lives on footsteps
         }
         Hear();
         if (now >= nextSummary)
@@ -722,6 +772,33 @@ public class GhostVoices : MonoBehaviour
     }
 
     static bool Free(Ghost g) => g != null && g.Alive && !g.Held && !g.Trapped && !g.Entombed && !g.Burrowing;
+
+    float nextScuff;
+
+    /// <summary>Brief 34: no voices from the free horde. A soft scuff under one of the nearer walking ghosts
+    /// every 0.3-0.8 s (louder near, pitched by size), so the room is alive without a spoken word.</summary>
+    void Scuffs(float now)
+    {
+        if (now < nextScuff) return;
+        nextScuff = now + Random.Range(0.3f, 0.8f);
+        IReadOnlyList<Ghost> live = factory.Live;
+        Vector3 eye = factory.HeadWorld;
+        Ghost pick = null;
+        float bd = 9f;
+        for (int i = 0; i < live.Count; i++)
+        {
+            Ghost g = live[i];
+            if (!Free(g) || g.Standing || g.Airborne || !g.Upright) continue;
+            float d = (g.transform.position - eye).sqrMagnitude * (0.6f + 0.8f * Random.value);
+            if (d < bd)
+            {
+                bd = d;
+                pick = g;
+            }
+        }
+        if (pick == null) return;
+        Play(Sfx.Scuff, pick.transform.position, Random.Range(0.35f, 0.6f), Mathf.Clamp(0.11f / Mathf.Max(pick.HeightM, 0.03f), 0.6f, 1.6f) * Random.Range(0.9f, 1.1f));
+    }
 
     Ghost Weighted()
     {
@@ -957,7 +1034,7 @@ public class GhostVoices : MonoBehaviour
             for (int t = 0; t < Timbres.Length; t++)
                 for (int k = 0; k < (int)VoiceKind.Plea; k++)
                     if (v < PhrasesPerKind[k]) jobs.Add((t, k, v));
-        for (int j = 0; j < 5; j++) jobs.Add((-1, j, 0));
+        for (int j = 0; j < SfxCount; j++) jobs.Add((-1, j, 0));
         built = false;
         for (int j = 0; j < jobs.Count; j++)
         {
@@ -994,7 +1071,7 @@ public class GhostVoices : MonoBehaviour
             }
         }
         built = true;
-        Debug.Log($"[GOLIATH voice] bank built: {clipCount} clips ({Timbres.Length} themes x (8 states in 1-{MaxPhrases} phrase takes + {PleaVariants} pleas) + 5 sfx), " +
+        Debug.Log($"[GOLIATH voice] bank built: {clipCount} clips ({Timbres.Length} themes x (8 states in 1-{MaxPhrases} phrase takes + {PleaVariants} pleas) + {SfxCount} sfx), " +
                   $"{samples / (float)sampleRate:F0} s of audio at {sampleRate} Hz ({samples * 4 / 1048576f:F1} MB), " +
                   $"{watch.ElapsedMilliseconds} ms wall over {frames} frames (budget {buildBudgetMs:F0} ms/frame), {maxVoices} voice sources; " +
                   $"voice clips levelled to rms {EarProbe.Db(rmsMin)} .. {EarProbe.Db(rmsMax)} (mean {EarProbe.Db(rmsN > 0 ? (float)(rmsSum / rmsN) : 0f)}) over the sounding part");
@@ -1191,7 +1268,11 @@ public class GhostVoices : MonoBehaviour
     float[] RenderSfx(Sfx s)
     {
         float sr = sampleRate;
-        float len = s == Sfx.Chime ? 1.6f : s == Sfx.Pop ? 0.6f : s == Sfx.Bang ? 0.25f : s == Sfx.Dirt ? 0.7f : 0.7f;
+        float len = s == Sfx.Chime ? 1.6f : s == Sfx.Pop ? 0.6f : s == Sfx.Bang ? 0.25f : s == Sfx.Dirt ? 0.7f
+            : s == Sfx.Boing ? 0.45f : s == Sfx.Squeak ? 0.5f : s == Sfx.Snicker ? 0.7f : s == Sfx.Cackle ? 1.3f
+            : s == Sfx.Creak ? 0.7f : s == Sfx.Whoosh ? 0.35f : s == Sfx.Scuff ? 0.12f : s == Sfx.Squelch ? 0.6f
+            : s == Sfx.Clatter ? 0.8f : s == Sfx.BatSqueak ? 0.5f : 0.7f;
+        double ph = 0.0;
         int n = Mathf.CeilToInt(len * sr);
         var o = new float[n];
         uint seed = 27u + (uint)s * 101u;
@@ -1253,6 +1334,103 @@ public class GhostVoices : MonoBehaviour
                         v = (lp2 * 6f + grit * 0.4f) * env;
                         break;
                     }
+                case Sfx.Boing:
+                    {
+                        // brief 29: intangible: a rubbery spring, pitch wobbling down
+                        float f = 320f * (1f + 0.35f * Mathf.Sin(2f * Mathf.PI * 14f * t) * Mathf.Exp(-t * 6f)) * (1f - 0.35f * t / len);
+                        ph += 2.0 * System.Math.PI * f / sr;
+                        v = (float)System.Math.Sin(ph) * Mathf.Exp(-t * 7f) + 0.25f * (float)System.Math.Sin(2.0 * ph) * Mathf.Exp(-t * 12f);
+                        break;
+                    }
+                case Sfx.Squeak:
+                    {
+                        // brief 29: the squeezed ghost's squeak/groan, a seamless loop (whole cycles of 6 Hz)
+                        float f = 620f * (1f + 0.06f * Mathf.Sin(2f * Mathf.PI * 6f * t)) ;
+                        ph += 2.0 * System.Math.PI * f / sr;
+                        lpState += (noise - lpState) * 0.3f;
+                        v = ((float)System.Math.Sin(ph) + 0.45f * (float)System.Math.Sin(2.0 * ph + 0.3) + 0.2f * (float)System.Math.Sin(3.0 * ph)) * 0.5f
+                            * (0.8f + 0.2f * Mathf.Sin(2f * Mathf.PI * 6f * t)) + lpState * 0.15f;
+                        break;
+                    }
+                case Sfx.Snicker:
+                    {
+                        // brief 29: the smug one's wordless snicker: three nasal breaths
+                        float u = Mathf.Repeat(t, 0.16f) / 0.16f;
+                        float env = t < 0.48f ? Mathf.Sin(Mathf.PI * u) * Mathf.Exp(-u * 2f) : 0f;
+                        lpState += (noise - lpState) * 0.25f;
+                        float f = 260f + 60f * (1f - t);
+                        ph += 2.0 * System.Math.PI * f / sr;
+                        v = (lpState * 1.4f + 0.5f * (float)System.Math.Sin(ph)) * env;
+                        break;
+                    }
+                case Sfx.Cackle:
+                    {
+                        // brief 32: the witch's cackle: a falling run of shrill "heh"s, rasped
+                        float beat = 0.13f;
+                        int k = (int)(t / beat);
+                        float u = (t - k * beat) / beat;
+                        float env = k < 9 ? Mathf.Sin(Mathf.PI * Mathf.Min(u * 1.4f, 1f)) * (1f - k / 10f) : 0f;
+                        float f = (900f - 45f * k) * (1f + 0.08f * Mathf.Sin(2f * Mathf.PI * 30f * t));
+                        ph += 2.0 * System.Math.PI * f / sr;
+                        float tone = (float)System.Math.Sin(ph) + 0.6f * (float)System.Math.Sin(2.0 * ph) + 0.35f * (float)System.Math.Sin(3.0 * ph);
+                        v = (tone * 0.45f + noise * 0.35f) * env;
+                        break;
+                    }
+                case Sfx.Creak:
+                    {
+                        // brief 34: a bow drawn: a dry creak of stick-slip clicks rising in rate
+                        float rate = Mathf.Lerp(30f, 90f, t / len);
+                        float click = Rand(ref seed) < rate / sr * 3f ? 1f : 0f;
+                        lpState += (click * (Rand(ref seed) * 2f - 1f) * 4f - lpState) * 0.35f;
+                        lp2 += (lpState - lp2) * 0.5f;
+                        v = (lpState - lp2) * Mathf.Sin(Mathf.PI * t / len);
+                        break;
+                    }
+                case Sfx.Whoosh:
+                    {
+                        // brief 34: an arrow past the ear: band-swept noise
+                        float a = Mathf.Lerp(0.05f, 0.35f, t / len);
+                        lpState += (noise - lpState) * a;
+                        v = lpState * Mathf.Sin(Mathf.PI * t / len) * 2f;
+                        break;
+                    }
+                case Sfx.Scuff:
+                    {
+                        // brief 34: a small dragging footstep
+                        lpState += (noise - lpState) * 0.12f;
+                        v = lpState * Mathf.Exp(-t * 30f) * 3f;
+                        break;
+                    }
+                case Sfx.Squelch:
+                    {
+                        // brief 32: pumpkin guts: a wet tear, bubbles of goo
+                        lpState += (noise - lpState) * 0.07f;
+                        float bub = Mathf.Sin(2f * Mathf.PI * (180f + 220f * Mathf.Sin(t * 23f)) * t) * Mathf.Exp(-Mathf.Repeat(t, 0.09f) * 40f);
+                        v = (lpState * 4f * Mathf.Exp(-t * 6f) + bub * 0.5f) ;
+                        break;
+                    }
+                case Sfx.Clatter:
+                    {
+                        // brief 32: the broom hits the floor: wooden knocks, bouncing faster
+                        float[] hits = { 0f, 0.22f, 0.37f, 0.47f, 0.54f };
+                        for (int b = 0; b < hits.Length; b++)
+                        {
+                            float tt = t - hits[b];
+                            if (tt < 0f) continue;
+                            v += Mathf.Sin(2f * Mathf.PI * (520f + 60f * b) * tt) * Mathf.Exp(-tt * 55f) * (1f - 0.15f * b);
+                        }
+                        v += noise * 0.08f * Mathf.Exp(-t * 4f);
+                        break;
+                    }
+                case Sfx.BatSqueak:
+                    {
+                        // brief 32: a flutter of high squeaks
+                        float u = Mathf.Repeat(t, 0.07f) / 0.07f;
+                        float f = 3800f + 1200f * Mathf.Sin(t * 50f);
+                        ph += 2.0 * System.Math.PI * f / sr;
+                        v = (float)System.Math.Sin(ph) * Mathf.Sin(Mathf.PI * u) * (Rand(ref seed) < 0.7f ? 1f : 0.2f) * 0.6f;
+                        break;
+                    }
                 default: // Thump: the grave closing
                     {
                         lpState += (noise - lpState) * 0.03f;
@@ -1264,9 +1442,9 @@ public class GhostVoices : MonoBehaviour
             o[i] = v;
         }
         if (s == Sfx.Chime) Reverb(o, 0.45f, 0.8f);
-        if (s == Sfx.Pop || s == Sfx.Thump) Reverb(o, 0.25f, 0.75f);
+        if (s == Sfx.Pop || s == Sfx.Thump || s == Sfx.Cackle) Reverb(o, 0.25f, 0.75f);
         Normalise(o, 0.9f);
-        Fade(o, sr);
+        if (s != Sfx.Squeak) Fade(o, sr); // the squeak loops
         return o;
     }
 

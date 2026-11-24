@@ -251,9 +251,12 @@ public class GameManager : MonoBehaviour
         if (state != State.Playing || hits.Count == 0) return;
         killed.Clear();
         for (int i = 0; i < hits.Count; i++)
+        {
+            if (Intangible(hits[i], "a hit")) continue;
             if (hits[i].Hit()) killed.Add(hits[i]);
+        }
         if (killed.Count == 0) return;
-        waves.Killed(killed.Count);
+        waves.Killed(Counted(killed));
         score += killed.Count * juice.PointsPerKill;
         popAt = Time.unscaledTime * 1000f;
         juice.Kill(killed);
@@ -270,15 +273,56 @@ public class GameManager : MonoBehaviour
         killed.Clear();
         for (int i = 0; i < hits.Count; i++)
         {
-            if (!hits[i].Alive) continue;
+            if (!hits[i].Alive || Intangible(hits[i], big ? "the fist" : "a kill")) continue;
             hits[i].Kill();
             killed.Add(hits[i]);
         }
         if (killed.Count == 0) return;
-        waves.Killed(killed.Count);
+        waves.Killed(Counted(killed));
         score += killed.Count * juice.PointsPerKill;
         popAt = Time.unscaledTime * 1000f;
         juice.Kill(killed, big, shakeK);
+    }
+
+    /// <summary>Brief 29: the smug rule, the only immunity: a smug ghost shrugs off every kill (a boing, a wobble).
+    /// HandSmash's slap splits it instead (GhostFactory.SplitSmug) before it gets here.</summary>
+    bool Intangible(Ghost g, string what)
+    {
+        if (!g.Smug) return false;
+        g.Rebuff();
+        if (Time.unscaledTime - g.AttackLogAt >= 1f)
+        {
+            g.AttackLogAt = Time.unscaledTime;
+            Debug.Log($"[GOLIATH smug] t={Time.unscaledTime:F2}: {what} BOUNCES off {g.name} (smug: roast it first)");
+        }
+        return true;
+    }
+
+    /// <summary>Kills that count toward the wave (a coven witch, a cluster pumpkin, a split's extra do not).</summary>
+    int Counted(List<Ghost> ks)
+    {
+        int n = 0;
+        for (int i = 0; i < ks.Count; i++) if (!ks[i].Extra) n++;
+        return n;
+    }
+
+    /// <summary>Brief 32: a swatted bat (+2), straight onto the score.</summary>
+    public void AddScore(int pts)
+    {
+        if (state != State.Playing) return;
+        score += pts;
+        popAt = Time.unscaledTime * 1000f;
+    }
+
+    /// <summary>Brief 34: an archer's arrow hit the head: a life, the vignette, the squeal.</summary>
+    public void ArrowHit(string from)
+    {
+        if (state != State.Playing) return;
+        if (!soak) lives--;
+        vignetteAt = Time.unscaledTime * 1000f;
+        juice.LifeLost();
+        Debug.Log($"[GOLIATH archer] t={Time.unscaledTime:F2}: an arrow from {from} HITS the head, lives {lives}");
+        if (lives <= 0) GameOver();
     }
 
     /// <summary>Called by GhostFactory when a ghost reaches the player. Brief 26: an attack, not a

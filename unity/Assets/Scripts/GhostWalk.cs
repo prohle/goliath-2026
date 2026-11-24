@@ -269,6 +269,24 @@ public sealed class WalkLegs
         t[WalkRig.ArmB].localRotation = Quaternion.Euler(-liftDeg - j, 0f, 18f);
     }
 
+    /// <summary>Brief 34, the climb haul: the leading arm reaches up the face (k 1) and pulls down (k 0); the
+    /// other arm hangs on, bent, taking the weight.</summary>
+    public void Haul(int lead, float k)
+    {
+        float reach = Mathf.Lerp(-40f, -125f, k);
+        float hold = Mathf.Lerp(-100f, -60f, k);
+        t[lead == 0 ? WalkRig.ArmA : WalkRig.ArmB].localRotation = Quaternion.Euler(reach, 0f, lead == 0 ? -12f : 12f);
+        t[lead == 0 ? WalkRig.ArmB : WalkRig.ArmA].localRotation = Quaternion.Euler(hold, 0f, lead == 0 ? 8f : -8f);
+    }
+
+    /// <summary>Brief 34, the archer's draw (k 0..1): the bow arm straight out at the player, the string arm
+    /// drawn back across the chest.</summary>
+    public void Aim(float k)
+    {
+        t[WalkRig.ArmA].localRotation = Quaternion.Euler(-88f * Mathf.Min(1f, k * 2f), 0f, -6f);
+        t[WalkRig.ArmB].localRotation = Quaternion.Euler(-80f * Mathf.Min(1f, k * 2f), 0f, 20f + 30f * k);
+    }
+
     /// <summary>Held, flying or climbing: the legs kick in counter-phase, the knees pump, the arms paw.</summary>
     public void Flail(float timeS, float hz, float hipDeg, float kneeDeg, float armDeg)
     {

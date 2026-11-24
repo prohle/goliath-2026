@@ -477,3 +477,37 @@ After the first renders I fixed only construction bugs: open shoulder tubes and 
 The workflow rule stops further tuning, so the remaining weak points are listed instead of chased.
 The study's material lesson held: the cross-section colours read. The cavity lesson needs real
 concave geometry (creases, folds, the gaps between forms) before it can show at this distance.
+
+# Part 3: the climb (brief 34, the founder: "note they have to climb sometimes")
+
+The founder pointed at `Downloads/Ultimate Animated Character Pack - Nov 2019` as the reference for
+how bodies climb. **Its `License.txt` says CC0 1.0 (Quaternius), not an Asset Store licence**: it is
+the same pack as Part 2. Doctrine kept anyway: study only, no pack file enters the repo.
+
+**The pack has no climb, hang, ledge-up or climb-down clip.** `BaseCharacter.fbx` holds 17 actions:
+Death, Defeat, Idle, Jump, PickUp, Punch, RecieveHit, Roll, Run, Run_Carry, Shoot_OneHanded,
+SitDown, StandUp, SwordSlash, Victory, Walk, Walk_Carry (24 fps). The nearest haul motions were
+measured instead, in headless Blender (evaluated pose, world bone heads; Blender 5 needs the action
+slot assigned or every frame reads the rest pose):
+
+| clip | what it shows | measured |
+|---|---|---|
+| Jump | load then burst | hips drop 0.90 -> 0.69 m in 2 frames (83 ms), lean to -26 deg; then +1.1 m in 2 frames. Anticipation about twice the action. |
+| PickUp | reach, hold, recover | lean ramps to -62 deg over 8 frames (330 ms), **holds 3 frames (125 ms)**, recovers over 12 (500 ms): recovery 1.5x the reach. One hand leads (right fist to 0.43 m, left stays 0.83). Hips shift 0.24 m back as the counterweight. |
+| StandUp | the haul of the whole body | 7 frames (290 ms) of gathering at the bottom (lean 11 -> 16 deg), then hips 0.57 -> 0.84 m in 6 frames (250 ms), ease-out, hips travelling over the feet (0.42 -> 0.03 m forward); a 2.5 cm overshoot settles in 0.4 s. |
+
+**Principles taken into the procedural climb (`Ghost.Haul`, `WalkLegs.Haul`, `Ghost.LegPose`):**
+
+1. Hand over hand, one arm leads and the lead alternates every haul (PickUp's single leading hand).
+2. A cycle is reach (38%: the arm goes up the face, the body creeps at 0.3x), **grip (12%: a held
+   beat, zero speed: the foothold pause PickUp holds for 125 ms)**, pull (28%: an eased surge peaking
+   at 4.6x, StandUp's 250 ms haul) and settle (22%: a creep). Speed averages 1, so climb times are kept.
+3. The weight shifts under the hanging arm (a 6-degree roll toward it on the reach) and the torso
+   pitches in toward the face on the pull (18-32 degrees), so the hips stay close to the surface.
+4. The head tracks the route: on the reach it looks up the face (-35 degrees, blended by the reach),
+   then returns to watching the player.
+5. One haul covers about a body length at 11 cm (cycle max(0.6 s, 7 x height)); the legs' stride stays
+   distance-locked, so the feet push exactly while the body rises.
+
+Applies to every legged climb: up the player, up furniture faces, up walls. Crawlers keep their own drag.
+Measurement scripts were scratch (`/tmp`), not kept; the numbers above are their output.

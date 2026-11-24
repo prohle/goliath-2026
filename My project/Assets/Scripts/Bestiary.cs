@@ -44,6 +44,23 @@ public static class Bestiary
         public float size = 1f;
         public int hp = 1;
         public float speed = 1f;
+        // Brief 29: the lie it tells about its death, and the truth that breaks its smugness.
+        public string excuse;
+        public string callout;
+        // Brief 34: Casper flight (hover and drift, no walk) and the archers (stop at range, fire arrows).
+        public bool flies;
+        public bool archer;
+        // Brief 32: "broom" (the witch) or "hop" (the jack-o'-lantern); empty = walks on its body.
+        public string locomotion;
+        /// <summary>Brief 29: the five mini-bosses are always smug.</summary>
+        public bool MiniBoss => id >= 91 && id <= 95;
+    }
+
+    [Serializable]
+    public class ThemeWords
+    {
+        public string theme;
+        public string[] words;
     }
 
     [Serializable]
@@ -53,9 +70,39 @@ public static class Bestiary
         public bool frozen;
         public int count;
         public Record[] creatures;
+        public Record[] specials;
+        public ThemeWords[] theme_words;
     }
 
     static Record[] records;
+    static Record[] specials = Array.Empty<Record>();
+    static ThemeWords[] themeWords = Array.Empty<ThemeWords>();
+
+    /// <summary>Brief 32: the Halloween specials (101 the witch, 102 the jack-o'-lantern), outside the wave cursor.</summary>
+    public static Record[] Specials
+    {
+        get
+        {
+            if (records == null) Load();
+            return specials;
+        }
+    }
+
+    public static Record Special(string locomotion)
+    {
+        foreach (Record r in Specials)
+            if (r.locomotion == locomotion) return r;
+        return null;
+    }
+
+    /// <summary>Brief 29: the shared call-out keywords of a theme (brief 28's transcript feeds the fast path).</summary>
+    public static string[] WordsFor(string theme)
+    {
+        if (records == null) Load();
+        foreach (ThemeWords t in themeWords)
+            if (t.theme == theme) return t.words ?? Array.Empty<string>();
+        return Array.Empty<string>();
+    }
 
     /// <summary>The creatures in bestiary order (id 1 first). Empty when the file could not be read.</summary>
     public static Record[] Records
@@ -86,6 +133,8 @@ public static class Bestiary
         {
             BestiaryFile f = JsonUtility.FromJson<BestiaryFile>(json);
             if (f != null && f.creatures != null) records = f.creatures;
+            if (f != null && f.specials != null) specials = f.specials;
+            if (f != null && f.theme_words != null) themeWords = f.theme_words;
         }
         catch (Exception e)
         {
@@ -165,6 +214,8 @@ public static class Bestiary
             // tree, wraith
             case "tree": return "horned";        // branches
             case "banshee": return "hood";
+            case "witch": return "hood";
+            case "lantern": return "blob";
             default: return "hood";
         }
     }

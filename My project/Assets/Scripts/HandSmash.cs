@@ -169,6 +169,10 @@ public class HandSmash : MonoBehaviour
         while (h.Arc.Count > 2 && now - h.Arc[0].T > arcHistoryS) h.Arc.RemoveAt(0);
 
         h.Down = PeakDown(h, now);
+        // Brief 32/34: a fast hand through a bat bursts it; through a flying arrow knocks it out of the air.
+        Vector3 pv = HandVel(h);
+        if (factory.Fx != null) factory.Fx.Swat(palm, pv.magnitude);
+        if (factory.Arrows != null) factory.Arrows.Swat(palm, pv);
         if (h.PendingMiss != null && now - h.PendingAt > 0.15f)
         {
             Debug.Log(h.PendingMiss);
@@ -219,7 +223,9 @@ public class HandSmash : MonoBehaviour
         bool entered = isNear && !h.WasNear;
         h.WasNear = isNear;
         if (!isNear || now < h.SquashReadyAt) return;
-        bool fast = down >= slapDownMps;
+        // Brief 34: a flyer or the witch is slapped out of the air by a fast hand in any direction, not only down
+        float spd = near.Airborne ? Mathf.Max(down, HandVel(h).magnitude) : down;
+        bool fast = spd >= slapDownMps;
         if (!fast && !entered) return; // a hand resting on or hovering by a ghost logs once, on the way in
         float open = Spread(h);
         float pinch = h.Hand != null ? h.Hand.GetFingerPinchStrength(OVRHand.HandFinger.Index) : 0f;
@@ -251,8 +257,16 @@ public class HandSmash : MonoBehaviour
         Bounds hb = hits[0].VisualBounds;
         Debug.Log($"[GOLIATH smash] t={now:F2} frame {Time.frameCount}: SLAP {hits.Count} ({hits[0].name}{(hits.Count > 1 ? " +" + (hits.Count - 1) : "")}) " +
                   $"at {down:F2} m/s down (needs {slapDownMps:F1}), hand {HandDistance(h, hb) * 100f:F1} cm from its visual bounds (inside at <= {contact * 100f:F1}), " +
-                  $"palm {(palm.y - hb.min.y) * 100f:F1} cm over its soles of {hb.size.y * 100f:F1} cm, open {open * 100f:F1} cm");
-        game.InstantKills(hits, false);
+                  $"palm {(palm.y - hb.min.y) * 100f:F1} cm over its soles of {hb.size.y * 100f:F1} cm, open {open * 100f:F1} cm" +
+                  (hits[0].Airborne ? $" (slapped out of the air at {spd:F2} m/s)" : ""));
+        // Brief 29: squash a smug one anyway and it splits in two (impatience is punished with more chaos)
+        for (int i = hits.Count - 1; i >= 0; i--)
+        {
+            if (!hits[i].Smug) continue;
+            factory.SplitSmug(hits[i]);
+            hits.RemoveAt(i);
+        }
+        if (hits.Count > 0) game.InstantKills(hits, false);
     }
 
     /// <summary>Brief 36: the hand's distance to box b, metres: the nearest of its sample points (heel, palm
@@ -634,6 +648,15 @@ public class HandSmash : MonoBehaviour
             n++;
         }
         return n >= 3 && sum / n < fistCurlM;
+    }
+
+    /// <summary>Brief 34: the palm's velocity over the window, m/s.</summary>
+    static Vector3 HandVel(HandState h)
+    {
+        List<Sample> s = h.Samples;
+        if (s.Count < 2) return Vector3.zero;
+        float dt = s[s.Count - 1].T - s[0].T;
+        return dt > 1e-4f ? (s[s.Count - 1].Pos - s[0].Pos) / dt : Vector3.zero;
     }
 
     /// <summary>Downward palm speed over the window, m/s (positive = down).</summary>

@@ -22,3 +22,11 @@ submission period and are committed as frozen data.
 The Quest deploy procedure (`unity/DEPLOY.md`) and the Meta XR SDK version pin were adapted from the
 entrant's own notes for a separate, earlier Quest project (Kiln). No Kiln code, assets or data are
 included.
+
+## Reference studies (no files redistributed)
+
+- **Ultimate Animated Character Pack (Nov 2019) by Quaternius**, CC0 1.0 Universal (public domain
+  dedication, `License.txt` in the pack). Studied in headless Blender for proportions, gore construction
+  (brief 21) and body-haul timing (brief 34, `design/creature-craft-study.md` part 3). No mesh, clip,
+  texture or file from the pack is in this repository or the build; the creatures and their motion are
+  procedural code written from measured principles.

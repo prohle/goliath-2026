@@ -1,0 +1,242 @@
+using System.Collections.Generic;
+using System.Text;
+using TMPro;
+using UnityEngine;
+
+/// <summary>
+/// Brief 34, the founder's play-flow trio and the clean room (added at runtime by GhostFactory):
+/// - THE SCAN OFFER, every launch, the game's own head-anchored text beside the play field (never a system
+///   dialog): no scan yet: "Scan the room? - pinch the cog to scan · grab a ghost to play as-is" plus the brief
+///   scan hint; the play spot moved (RoomScene.Moved): "You've moved - re-scan for this spot?"; a scan exists:
+///   "Re-scan? (optional)". It never blocks: ghosts come and a grab plays with it still up; after 10 s it
+///   folds to a small corner line, and after 30 more it is gone (the gear's SCAN button stays). Pinching the
+///   cog while it shows (or the gear's SCAN) opens the system Space Setup once (RoomScene.RequestScan); on
+///   return, finished or stopped early, whatever anchors loaded are played with.
+/// - BOOT: the launch to the first grabbable lure in view, measured and logged ("[GOLIATH boot]").
+/// - THE CLEAN ROOM: at 6 s, 20 s and after every room read, every enabled renderer is audited. At rest the
+///   only things visible are ghosts, props and the HUD: anything else (a scene-mesh debug visualizer, a
+///   controller or ray model, a stray primitive) is logged with its mesh, shader, size and path and switched
+///   off ("[GOLIATH clean]"). Our UI draws no pointer rays: every interaction is a direct pinch.
+/// </summary>
+public class ScanOffer : MonoBehaviour
+{
+    [SerializeField] float offerPx = 15f;
+    [SerializeField] float foldAfterS = 10f;
+    [SerializeField] float goneAfterS = 30f;
+
+    RoomScene room;
+    KillJuice juice;
+    GhostFactory factory;
+    TextMeshPro text;
+    Transform head;
+    float shownAt = -1f, foldedAt = -1f;
+    bool folded, gone, chosen, wasScanning;
+    string mode = "";
+    float doneMsgUntil = -1f;
+    bool bootLogged;
+    float nextAudit = 6f;
+    int audits;
+    bool roomWasReady;
+
+    /// <summary>GhostGear: while true, pinching the cog chooses the scan.</summary>
+    public bool Open => text != null && !gone && !chosen && room != null && !room.Scanning;
+
+    void Awake()
+    {
+        room = GetComponent<RoomScene>();
+        juice = GetComponent<KillJuice>();
+        factory = GetComponent<GhostFactory>();
+    }
+
+    /// <summary>The player chose to scan (the cog, or the gear's SCAN button).</summary>
+    public void Choose(string via)
+    {
+        if (room == null || room.Scanning) return;
+        chosen = true;
+        Debug.Log($"[GOLIATH scan] t={Time.unscaledTime:F2}: the player chose to scan ({via}), offer mode '{mode}'");
+        room.RequestScan(via);
+        if (text != null) text.text = "Scanning - stop whenever you like";
+    }
+
+    void Update()
+    {
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        float now = Time.unscaledTime;
+        if (head == null && Camera.main != null) head = Camera.main.transform;
+        if (head != null && text == null && juice != null) Build();
+        if (text != null) Offer(now);
+        Boot();
+        if (Time.realtimeSinceStartup >= nextAudit || room != null && room.Ready && !roomWasReady)
+        {
+            roomWasReady = room != null && room.Ready;
+            nextAudit = audits == 0 ? 20f : float.PositiveInfinity;
+            Audit();
+            audits++;
+        }
+        FrameCost.Add(FrameCost.Scan, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+    }
+
+    void Build()
+    {
+        text = juice.MakeText("HUD Scan Offer", head, new Color(0.9f, 1f, 0.94f, 1f), TextAlignmentOptions.Left, new Vector2(0f, 0.5f));
+        text.fontStyle = FontStyles.Bold;
+        text.rectTransform.sizeDelta = new Vector2(0.42f, 0.2f);
+        text.textWrappingMode = TextWrappingModes.Normal;
+        text.fontSize = juice.FontSizeFor(offerPx, 1f);
+        text.transform.localPosition = new Vector3(-0.5f, -0.14f, 1f);
+        text.outlineWidth = 0.2f;
+        text.outlineColor = new Color32(0, 0, 0, 255);
+        shownAt = Time.unscaledTime;
+        Debug.Log("[GOLIATH scan] offer up (head-anchored, beside the play field): it never blocks play");
+    }
+
+    const string Hint = "\n<size=80%>Quick scan: floor + nearest furniture (~1 min) is enough - stop whenever you like.</size>";
+
+    void Offer(float now)
+    {
+        if (room == null) return;
+        if (room.Scanning)
+        {
+            wasScanning = true;
+            return;
+        }
+        if (wasScanning)
+        {
+            // back from the system flow: play with whatever made it in
+            wasScanning = false;
+            chosen = false;
+            gone = false;
+            folded = true;
+            foldedAt = now;
+            doneMsgUntil = now + 4f;
+            mode = "back";
+        }
+        if (doneMsgUntil > now)
+        {
+            string got = room.Ready ? $"Room read: {room.WallCount} walls, {room.ObstacleCount} furniture - playing" : "Reading the room - playing meanwhile";
+            if (text.text != got) text.text = got;
+            Place(true);
+            return;
+        }
+        if (chosen) return;
+        if (gone)
+        {
+            if (text.gameObject.activeSelf) text.gameObject.SetActive(false);
+            return;
+        }
+        string m = room.HasScan ? (room.Moved ? "moved" : "rescan") : "first";
+        if (!folded && now - shownAt >= foldAfterS)
+        {
+            folded = true;
+            foldedAt = now;
+            Debug.Log($"[GOLIATH scan] offer folds to the corner after {foldAfterS:F0} s ({m})");
+        }
+        if (folded && now - foldedAt >= goneAfterS)
+        {
+            gone = true;
+            Debug.Log("[GOLIATH scan] offer gone (the gear's SCAN button stays)");
+            return;
+        }
+        if (m != mode)
+        {
+            if (mode.Length > 0) Debug.Log($"[GOLIATH scan] offer now '{m}'{(m == "moved" ? " (" + room.MovedWhy + ")" : "")}");
+            mode = m;
+        }
+        string s;
+        if (folded) s = m == "rescan" ? "re-scan: pinch the cog" : "scan the room: pinch the cog";
+        else if (m == "moved") s = "You've moved - re-scan for this spot?\npinch the cog to scan · grab a ghost to play as-is" + Hint;
+        else if (m == "rescan") s = "Re-scan? (optional) - pinch the cog";
+        else s = "Scan the room? - pinch the cog to scan · grab a ghost to play as-is" + Hint;
+        if (text.text != s) text.text = s;
+        Place(folded);
+    }
+
+    void Place(bool corner)
+    {
+        Vector3 at = corner ? new Vector3(-0.42f, 0.28f, 1f) : new Vector3(-0.5f, -0.14f, 1f);
+        if (text.transform.localPosition != at) text.transform.localPosition = at;
+        float px = corner ? offerPx * 0.8f : offerPx;
+        float size = juice.FontSizeFor(px, 1f);
+        if (Mathf.Abs(text.fontSize - size) > 1e-4f) text.fontSize = size;
+        if (!text.gameObject.activeSelf) text.gameObject.SetActive(true);
+    }
+
+    void Boot()
+    {
+        if (bootLogged || factory == null) return;
+        IReadOnlyList<Ghost> live = factory.Live;
+        for (int i = 0; i < live.Count; i++)
+        {
+            if (!live[i].Lure) continue;
+            bootLogged = true;
+            float t = Time.realtimeSinceStartup + factory.MaterialiseMs / 1000f;
+            Debug.Log($"[GOLIATH boot] first lure {live[i].name} spawned {Time.realtimeSinceStartup:F2} s after launch, whole and grabbable at {t:F2} s " +
+                      $"({Flat(live[i].transform.position - factory.HeadWorld):F2} m ahead; the room was {(room != null ? room.Source : "none")} then, nothing waited on it)");
+            return;
+        }
+    }
+
+    static float Flat(Vector3 v) => Mathf.Sqrt(v.x * v.x + v.z * v.z);
+
+    static readonly string[] OurRoots =
+    {
+        "Horde", "Particles", "Gear", "Spell", "Trap", "Grave", "Ward", "Flick Trail", "Soak", "Halloween", "Arrow", "Bat",
+        "Broom", "Seal", "Clods", "Kill Label", "Grumble", "Taunt", "HUD", "Vignette", "Wall Crack", "Rope",
+    };
+
+    /// <summary>The clean room: every enabled renderer either belongs to a ghost, a prop, the HUD or the
+    /// hands, or it is switched off and reported.</summary>
+    void Audit()
+    {
+        var kinds = new Dictionary<string, int>();
+        var hidden = new StringBuilder();
+        int n = 0, off = 0;
+        foreach (Renderer r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+        {
+            if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
+            n++;
+            string why = Allowed(r);
+            if (why != null)
+            {
+                kinds.TryGetValue(why, out int k);
+                kinds[why] = k + 1;
+                continue;
+            }
+            off++;
+            Mesh m = r is SkinnedMeshRenderer smr ? smr.sharedMesh : r.GetComponent<MeshFilter>() is MeshFilter mf ? mf.sharedMesh : null;
+            Material mat = r.sharedMaterial;
+            hidden.Append($" '{Path(r.transform)}' ({r.GetType().Name}, mesh {(m != null ? m.name : "-")}, " +
+                          $"{(mat != null ? mat.shader.name : "no material")}, {r.bounds.size.x * 100f:F0} x {r.bounds.size.y * 100f:F0} x {r.bounds.size.z * 100f:F0} cm " +
+                          $"at {r.bounds.center.ToString("F2")});");
+            r.enabled = false;
+        }
+        var sb = new StringBuilder();
+        foreach (var kv in kinds) sb.Append(sb.Length > 0 ? ", " : "").Append(kv.Key).Append(' ').Append(kv.Value);
+        Debug.Log($"[GOLIATH clean] audit {audits + 1} t={Time.realtimeSinceStartup:F1} s: {n} renderers on: {sb}; " +
+                  (off == 0 ? "nothing else in the room" : $"{off} STRAY renderer(s) switched off:{hidden}"));
+    }
+
+    static string Allowed(Renderer r)
+    {
+        if (r.GetComponentInParent<Ghost>() != null) return "ghost";
+        if (r.GetComponent<TMP_Text>() != null) return "text";
+        if (r.GetComponentInParent<OVRHand>() != null || r.GetComponentInParent<OVRMeshRenderer>() != null || r.GetComponentInParent<OVRSkeleton>() != null)
+            return r is SkinnedMeshRenderer ? "hand glove" : null;
+        Transform t = r.transform;
+        while (t != null)
+        {
+            string nm = t.name;
+            for (int i = 0; i < OurRoots.Length; i++)
+                if (nm.StartsWith(OurRoots[i], System.StringComparison.Ordinal)) return OurRoots[i].ToLowerInvariant();
+            t = t.parent;
+        }
+        return null;
+    }
+
+    static string Path(Transform t)
+    {
+        string p = t.name;
+        for (Transform x = t.parent; x != null && p.Length < 160; x = x.parent) p = x.name + "/" + p;
+        return p;
+    }
+}

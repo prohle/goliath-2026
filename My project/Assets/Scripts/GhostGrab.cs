@@ -69,6 +69,12 @@ public class GhostGrab : MonoBehaviour
     [Tooltip("Brief 31: ...and the curl closed at least this much within squishRateS (a crush, not a settling grip).")]
     [SerializeField] float squishRateM = 0.02f;
     [SerializeField] float squishRateS = 0.25f;
+    [Tooltip("Brief 34: a pinch-squeeze squishes when the gap closes at least this share of the hold's own baseline...")]
+    [SerializeField] float squeezeCloseK = 0.4f;
+    [Tooltip("...within this window (the 60 s soak's drift is an order of magnitude slower)...")]
+    [SerializeField] float squeezeWindowS = 0.4f;
+    [Tooltip("...landing near full contact: under max(this, 30% of the baseline), for two frames running.")]
+    [SerializeField] float squeezeContactM = 0.005f;
     [Tooltip("While the hand closes this much tighter than at the grab, the pinch never opens (a fist on the way).")]
     [SerializeField] float closingCurlM = 0.015f;
 
@@ -137,6 +143,14 @@ public class GhostGrab : MonoBehaviour
         public float GapMax;
         public readonly List<CurlSample> CurlHist = new List<CurlSample>();
         public float TrackedSince = -1f;
+        // brief 29/34: the squeeze
+        public float GapAtGrab;
+        public readonly List<CurlSample> GapHist = new List<CurlSample>();
+        public int ContactFrames;
+        public float PeakP;
+        public Vector3 Axis = Vector3.up;
+        public Arrows.Arrow ArrowHeld;
+        public Ghost Whiffed;
         public float NextTipLog;
         public bool BonesLogged;
         public float NextMissingLog;
@@ -271,6 +285,7 @@ public class GhostGrab : MonoBehaviour
         Vector3 mid = 0.5f * (thumb + index);
         h.Mid = mid;
         h.Gap = gap;
+        h.Axis = index - thumb;
         h.CurlNow = CurlOf(h);
         float now = Time.unscaledTime;
         h.Samples.Add(new Sample { Pos = mid, T = now });
@@ -283,20 +298,34 @@ public class GhostGrab : MonoBehaviour
         bool gearHot = gear != null && h.Held == null && gear.Hot(mid);
         float gd = float.PositiveInfinity, runnerUp = float.PositiveInfinity;
         // Brief 31: offer anything within the assist radius; whether it may be taken depends on the pinch age.
-        Ghost g = gearHot ? null : Nearest(h, mid, out gd, out runnerUp);
+        Ghost smugNear = null;
+        Ghost g = gearHot ? null : Nearest(h, mid, out gd, out runnerUp, out smugNear);
+        // Brief 34: an archer's arrow under the pinch (flying or fallen), when no ghost is nearer.
+        Arrows arrows = factory.Arrows;
+        float ad = float.PositiveInfinity;
+        Arrows.Arrow arrow = h.Held == null && h.Prop == null && h.ArrowHeld == null && !gearHot && arrows != null ? arrows.Nearest(mid, out ad) : null;
+        if (arrow != null && (ad > 0.05f || g != null && gd < ad)) arrow = null;
         // Brief 27: a ward (garlic, the cross) under the pinch, when no ghost is nearer.
         float wd = float.PositiveInfinity;
         Ward w = h.Held == null && h.Prop == null && !gearHot && wards != null ? wards.Nearest(mid, out wd) : null;
         if (w != null && g != null && gd < wd) w = null;
 
         bool byStrength = strength > grabStrength;
-        bool byGap = gap < proximityPinchM && (h.Held != null || g != null || w != null || h.Prop != null);
+        bool byGap = gap < proximityPinchM && (h.Held != null || g != null || w != null || h.Prop != null || arrow != null ||
+                                               h.ArrowHeld != null || smugNear != null);
         bool closing = h.Held != null && h.CurlNow < squishCurlM + 0.02f && h.CurlNow < h.CurlAtGrab - closingCurlM;
         if (!h.Pinching && (byStrength || byGap))
         {
             h.Pinching = true;
             h.PinchedAt = now;
             if (logPinches) LogPinch(h, "start", gap, strength, mid, now, byStrength, byGap);
+            // Brief 29: a fresh pinch on a smug ghost (and nothing takeable nearer) goes straight through it.
+            if (g == null && smugNear != null && h.Held == null && h.Prop == null && h.ArrowHeld == null)
+            {
+                smugNear.Rebuff();
+                if (factory.Roast != null) factory.Roast.Taunt(smugNear);
+                h.Whiffed = smugNear;
+            }
         }
         else if (h.Pinching && strength < releaseStrength && gap > proximityReleaseM && !closing)
         {
@@ -304,6 +333,27 @@ public class GhostGrab : MonoBehaviour
             if (logPinches) LogPinch(h, "end", gap, strength, mid, now, byStrength, byGap);
         }
 
+        if (h.ArrowHeld != null)
+        {
+            Grace(h, now);
+            if (!h.Pinching)
+            {
+                arrows.Let(h.ArrowHeld, Velocity(h));
+                h.ArrowHeld = null;
+            }
+            else arrows.HoldAt(h.ArrowHeld, mid, h.Axis.sqrMagnitude > 1e-8f ? Vector3.Cross(h.Axis, Vector3.up) : Vector3.forward);
+            return;
+        }
+        if (arrow != null)
+        {
+            Grace(h, now);
+            if (h.Pinching && now - h.PinchedAt <= assistWindowS)
+            {
+                h.ArrowHeld = arrow;
+                arrows.Take(arrow, Side(h));
+            }
+            return;
+        }
         if (h.Prop != null)
         {
             Grace(h, now);
@@ -363,7 +413,17 @@ public class GhostGrab : MonoBehaviour
     void Take(HandState h, Ghost g, float gd, float runnerUp, bool assisted, float strength, bool byStrength, bool byGap, float now)
     {
         bool second = g.Held; // Nearest only offers a held ghost when the other hand holds it
+        if (g.Flickering)
+        {
+            // Brief 29: caught in the flinch: the armour cracks, it deflates to bite size in your fingers
+            g.CrackSmug("grabbed while it flinched");
+            if (factory.Roast != null) factory.Roast.CalledOut(g);
+        }
         h.Held = g;
+        h.GapAtGrab = h.Gap;
+        h.GapHist.Clear();
+        h.ContactFrames = 0;
+        h.PeakP = 0f;
         h.HeldSince = now;
         h.CurlAtGrab = h.CurlNow;
         h.GapSum = 0f;
@@ -412,14 +472,31 @@ public class GhostGrab : MonoBehaviour
         h.GapMin = Mathf.Min(h.GapMin, h.Gap);
         h.GapMax = Mathf.Max(h.GapMax, h.Gap);
         float closing = CurlClosing(h);
+        // Brief 29/34: the squeeze. Pressure = how far the pinch has closed from the hold's own baseline toward
+        // contact (0..1): the body flattens and bulges, the squeak rises. The POP needs a deliberate squeeze:
+        // squeezeCloseK of the baseline closed within squeezeWindowS, landing at contact (two frames running).
+        float baseGap = h.GapN > 0 ? h.GapSum / h.GapN : h.GapAtGrab;
+        h.GapHist.Add(new CurlSample { Curl = h.Gap, T = now });
+        while (h.GapHist.Count > 2 && now - h.GapHist[0].T > squeezeWindowS) h.GapHist.RemoveAt(0);
+        float hiGap = h.Gap;
+        for (int i = 0; i < h.GapHist.Count; i++) hiGap = Mathf.Max(hiGap, h.GapHist[i].Curl);
+        float closedK = baseGap > 1e-4f ? (hiGap - h.Gap) / baseGap : 0f;
+        float contact = Mathf.Max(squeezeContactM, 0.3f * baseGap);
+        float pressure = Mathf.Clamp01((baseGap - h.Gap) / Mathf.Max(baseGap - 0.003f, 1e-3f));
+        h.PeakP = Mathf.Max(h.PeakP, pressure);
+        long sq0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        g.Squeeze(pressure, h.Axis);
+        if (factory.Voices != null)
+            factory.Voices.SqueezeTone(Mathf.Max(hands.IndexOf(h), 0), g.Centre, pressure, Mathf.Clamp(0.11f / Mathf.Max(g.HeightM, 0.03f), 0.7f, 1.6f));
+        FrameCost.Add(FrameCost.Squeeze, System.Diagnostics.Stopwatch.GetTimestamp() - sq0);
+        h.ContactFrames = h.Gap <= contact ? h.ContactFrames + 1 : 0;
         if (logPinches && now >= h.NextHoldLog)
         {
             h.NextHoldLog = now + logHoldEveryS;
-            // Brief 31: the gap drifts as it will (min/max over the hold); only the fist path can squish.
             Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: holding {g.name} {heldFor:F1} s, gap {h.Gap * 100f:F1} cm " +
-                      $"(baseline {(h.GapN > 0 ? h.GapSum / h.GapN * 100f : -1f):F1}, drift {h.GapMin * 100f:F1}-{h.GapMax * 100f:F1}, no squish by gap), " +
-                      $"curl {h.CurlNow * 100f:F1} cm (at grab {h.CurlAtGrab * 100f:F1}, closed {closing * 100f:F1} cm in {squishRateS:F2} s; " +
-                      $"squish needs <{squishCurlM * 100f:F0}, -{squishCurlDropM * 100f:F1} and {squishRateM * 100f:F0} cm fast), " +
+                      $"(baseline {baseGap * 100f:F1}, drift {h.GapMin * 100f:F1}-{h.GapMax * 100f:F1}, closed {closedK * 100f:F0}% of it in {squeezeWindowS:F1} s; " +
+                      $"pops at {squeezeCloseK * 100f:F0}% fast to {contact * 100f:F1} cm), pressure {pressure:F2} (peak {h.PeakP:F2}), " +
+                      $"curl {h.CurlNow * 100f:F1} cm (at grab {h.CurlAtGrab * 100f:F1}; a fist under {squishCurlM * 100f:F0} and -{squishCurlDropM * 100f:F1} squishes at any speed), " +
                       $"strength {strength:F2}, tension {g.Tension:F2}");
             factory.GuardOpaque(g, "hold");
             factory.DumpPaint(g, $"hold {heldFor:F1} s"); // brief 38: alongside the hold telemetry
@@ -449,20 +526,29 @@ public class GhostGrab : MonoBehaviour
         }
         else g.HoldAt(h.Mid);
 
-        if (heldFor >= squishMinHoldS)
+        if (heldFor >= squishMinHoldS && o == null)
         {
-            // Brief 31: the fist crush is the only squish. It arms only on a FAST close (squishRateM within
-            // squishRateS) into a fist, then must hold for squishHoldS. A fist reached slowly, a settling
-            // grip and any pinch-gap drift never arm it.
+            // Brief 34 (the founder: "i squish them in one hand... nothing happen"): RATE gating, not state gating.
+            // A fist closed round the held ghost squishes at ANY speed (closing the whole hand is intent); held
+            // squishHoldS so a passing curl reading cannot. A pinch-squeeze squishes when it closes fast and deep.
             bool fist = h.CurlNow < squishCurlM && h.CurlNow < h.CurlAtGrab - squishCurlDropM;
             if (!fist) h.SquishSince = -1f;
-            else if (h.SquishSince < 0f && closing >= squishRateM) h.SquishSince = now;
-            if (fist && h.SquishSince >= 0f && now - h.SquishSince >= squishHoldS)
+            else if (h.SquishSince < 0f) h.SquishSince = now;
+            if (fist && now - h.SquishSince >= squishHoldS)
             {
-                Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: SQUISH {g.name} by fist after {heldFor:F1} s held: " +
-                          $"curl {h.CurlNow * 100f:F1} cm (at grab {h.CurlAtGrab * 100f:F1}, closed {closing * 100f:F1} cm in {squishRateS:F2} s), " +
-                          $"gap {h.Gap * 100f:F1} cm");
-                KillHeld(g);
+                Debug.Log($"[GOLIATH squeeze] {Side(h)} t={now:F2}: SQUISH {g.name} by FIST after {heldFor:F1} s held: " +
+                          $"curl {h.CurlNow * 100f:F1} cm (at grab {h.CurlAtGrab * 100f:F1}, closed {closing * 100f:F1} cm in the last {squishRateS:F2} s), " +
+                          $"gap {h.Gap * 100f:F1} cm, peak pressure {h.PeakP:F2}");
+                KillHeld(g, true);
+                return;
+            }
+            bool squeeze = h.GapN > 0 && baseGap >= 0.006f && closedK >= squeezeCloseK && h.ContactFrames >= 2;
+            if (squeeze)
+            {
+                Debug.Log($"[GOLIATH squeeze] {Side(h)} t={now:F2}: SQUISH {g.name} by PINCH-SQUEEZE after {heldFor:F1} s held: " +
+                          $"baseline {baseGap * 100f:F1} cm, closed {closedK * 100f:F0}% ({(hiGap - h.Gap) * 100f:F1} cm) within {squeezeWindowS:F1} s " +
+                          $"to {h.Gap * 100f:F1} cm (contact {contact * 100f:F1}), pressure {pressure:F2}: POP");
+                KillHeld(g, true);
                 return;
             }
         }
@@ -496,7 +582,7 @@ public class GhostGrab : MonoBehaviour
         }
         var h = new HandState();
         SoakTake(h, g, at);
-        Debug.Log($"[GOLIATH grab] SOAK hold: synthetic hand takes {g.name} for {seconds:F0} s (gap drifts 2.0 -> 0.3 cm, curl 16 -> 8.5 cm slowly)");
+        Debug.Log($"[GOLIATH grab] SOAK hold: synthetic hand takes {g.name} for {seconds:F0} s (gap drifts 2.1 -> 0.2 cm over the hold, curl 16 -> 12.5 cm, never a fist)");
         // Brief 38: off-head there is no real hand, so the glove never crossed a held ghost in the proof.
         // A glove-material finger lies across the held ghost's left half, nearer the eye, so the capture
         // shows what the founder sees: the real (here: the room) behind the finger, the ghost solid around it.
@@ -521,8 +607,10 @@ public class GhostGrab : MonoBehaviour
             if (finger != null && head != null)
                 finger.transform.SetPositionAndRotation(g.Centre - head.forward * 0.03f - head.right * 0.02f,
                                                         head.rotation * Quaternion.Euler(0f, 0f, 35f));
-            h.Gap = Mathf.Lerp(0.02f, 0.003f, Mathf.Clamp01(t / 5f)) + UnityEngine.Random.Range(-0.001f, 0.001f);
-            h.CurlNow = Mathf.Lerp(0.16f, 0.085f, Mathf.Clamp01(t / 40f)) + UnityEngine.Random.Range(-0.003f, 0.003f);
+            // Brief 34: the founder's slow drift, 2.1 -> 0.2 cm over the whole hold (an order of magnitude slower
+            // than a deliberate squeeze), with 1 mm tracking jitter; the curl settles but never makes a fist.
+            h.Gap = Mathf.Lerp(0.021f, 0.002f, Mathf.Clamp01(t / seconds)) + UnityEngine.Random.Range(-0.001f, 0.001f);
+            h.CurlNow = Mathf.Lerp(0.16f, 0.125f, Mathf.Clamp01(t / seconds)) + UnityEngine.Random.Range(-0.003f, 0.003f);
             SoakStep(h);
             if (!g.Alive || h.Held == null)
             {
@@ -534,32 +622,109 @@ public class GhostGrab : MonoBehaviour
         }
         if (finger != null) Destroy(finger);
         Debug.Log($"[GOLIATH grab] SOAK hold PASSED: {g.name} held {seconds:F0} s, carried, gap drift {h.GapMin * 100f:F1}-{h.GapMax * 100f:F1} cm, " +
-                  $"curl down to {h.CurlNow * 100f:F1} cm slowly: no squish; set down unhurt");
+                  $"curl down to {h.CurlNow * 100f:F1} cm slowly: no squish (peak pressure {h.PeakP:F2}: it was squeezed flat and sang, and lived); set down unhurt");
         Detach(h);
         g.Drop(Vector3.zero, false);
         factory.DumpPaint(g, "release (drop)");
 
+        // Brief 34, the deliberate one-hand squeeze: held 1 s at 2.0 cm, eased to 1.2 cm and held there (the
+        // ghost squeezed mid-deformation, squeaking: the screenshot), then closed fast to 0.25 cm in 0.2 s: it POPS.
         yield return new WaitForSeconds(2f);
         Ghost k = SoakPick(out at);
         if (k == null) yield break;
-        var f = new HandState();
-        SoakTake(f, k, at);
+        var q = new HandState();
+        if (SoakNearM > 0f && recognizer != null && recognizer.Head != null) at = recognizer.Head.position + recognizer.Head.forward * Mathf.Max(SoakNearM, 0.25f);
+        SoakTake(q, k, at);
         float s0 = Time.unscaledTime;
-        while (k.Alive && Time.unscaledTime - s0 < 3f)
+        bool midLogged = false;
+        float popAt = -1f;
+        while (k.Alive && Time.unscaledTime - s0 < 7f)
         {
             float t = Time.unscaledTime - s0;
-            f.Mid = at;
-            f.Gap = 0.008f;
-            f.CurlNow = t < 2f ? 0.16f : Mathf.Lerp(0.16f, 0.07f, Mathf.Clamp01((t - 2f) / 0.15f));
-            SoakStep(f);
+            q.Mid = at;
+            q.Axis = Vector3.up;
+            q.CurlNow = 0.16f;
+            q.Gap = t < 1f ? 0.02f : t < 2f ? Mathf.Lerp(0.02f, 0.012f, t - 1f) : t < 4.5f ? 0.012f : popAt < 0f ? Mathf.Lerp(0.012f, 0.0025f, Mathf.Clamp01((t - 4.5f) / 0.2f)) : 0.0025f;
+            if (t >= 3f && !midLogged)
+            {
+                midLogged = true;
+                Debug.Log($"[GOLIATH squeeze] SOAK squeeze: {k.name} MID-SQUEEZE at pressure {k.Squeezed:F2} (flattened, bulging, squeaking), alive");
+            }
+            if (t >= 4.5f && popAt < 0f) popAt = Time.unscaledTime;
+            SoakStep(q);
             yield return null;
         }
-        Debug.Log(k.Alive ? $"[GOLIATH grab] SOAK crush FAILED: a fast fist did not squish {k.name}"
-                          : $"[GOLIATH grab] SOAK crush PASSED: a fast fist squished {k.name} after {Time.unscaledTime - s0:F2} s");
+        Debug.Log(k.Alive ? $"[GOLIATH squeeze] SOAK squeeze FAILED: a deliberate fast squeeze did not pop {k.name}"
+                          : $"[GOLIATH squeeze] SOAK squeeze PASSED: {k.name} popped {(Time.unscaledTime - popAt) * 1000f:F0} ms after the fast close began (contact reached ~200 ms in)");
         if (k.Alive)
         {
-            Detach(f);
+            Detach(q);
             k.Drop(Vector3.zero, false);
+        }
+
+        // Brief 34: a fist closed slowly (16 -> 7.5 cm over 3 s) round a held ghost: the fist squishes at any speed.
+        yield return new WaitForSeconds(2f);
+        Ghost fk = SoakPick(out at);
+        if (fk == null) yield break;
+        var fh = new HandState();
+        SoakTake(fh, fk, at);
+        s0 = Time.unscaledTime;
+        while (fk.Alive && Time.unscaledTime - s0 < 5f)
+        {
+            float t = Time.unscaledTime - s0;
+            fh.Mid = at;
+            fh.Gap = 0.015f;
+            fh.CurlNow = t < 1f ? 0.16f : Mathf.Lerp(0.16f, 0.075f, Mathf.Clamp01((t - 1f) / 3f));
+            SoakStep(fh);
+            yield return null;
+        }
+        Debug.Log(fk.Alive ? $"[GOLIATH squeeze] SOAK slow fist FAILED: a fist closed slowly did not squish {fk.name}"
+                           : $"[GOLIATH squeeze] SOAK slow fist PASSED: a fist closed over 3 s squished {fk.name} after {Time.unscaledTime - s0:F2} s");
+        if (fk.Alive)
+        {
+            Detach(fh);
+            fk.Drop(Vector3.zero, false);
+        }
+    }
+
+    /// <summary>Brief 29, off-head: a synthetic pinch closes on a smug ghost three times (it whiffs, wobbles,
+    /// taunts its excuse), then it is made to flinch and the pinch takes it: it cracks to bite size.</summary>
+    public IEnumerator SoakSmug(Ghost g)
+    {
+        if (g == null) yield break;
+        for (int i = 0; i < 3 && g != null && g.Alive; i++)
+        {
+            g.Rebuff();
+            if (factory.Roast != null) factory.Roast.Taunt(g);
+            yield return new WaitForSeconds(1.2f);
+        }
+        if (g == null || !g.Alive) yield break;
+        Debug.Log($"[GOLIATH smug] SOAK: {g.name} whiffed 3 times (smug {g.Smug}), now the shout");
+        g.Flicker(2f, "the soak's synthetic shout");
+        yield return new WaitForSeconds(0.4f);
+        if (g == null || !g.Alive) yield break;
+        var h = new HandState();
+        Vector3 at = g.Centre;
+        if (g.Flickering)
+        {
+            g.CrackSmug("grabbed while it flinched (soak)");
+            if (factory.Roast != null) factory.Roast.CalledOut(g);
+        }
+        SoakTake(h, g, at + Vector3.up * 0.15f);
+        float t0 = Time.unscaledTime;
+        while (g != null && g.Alive && Time.unscaledTime - t0 < 3f)
+        {
+            h.Mid = at + Vector3.up * 0.15f;
+            h.Gap = 0.015f;
+            h.CurlNow = 0.16f;
+            SoakStep(h);
+            yield return null;
+        }
+        Debug.Log($"[GOLIATH smug] SOAK {(g != null && g.Cracked ? "PASSED" : "FAILED")}: the flinching ghost was grabbed and cracked (cracked {(g != null && g.Cracked)})");
+        if (g != null && g.Alive)
+        {
+            Detach(h);
+            g.Drop(Vector3.zero, false);
         }
     }
 
@@ -579,7 +744,7 @@ public class GhostGrab : MonoBehaviour
         for (int i = 0; i < live.Count; i++)
         {
             Ghost g = live[i];
-            if (!g.Alive || g.Held || g.Flying || g.Burrowing || g.Trapped || g.Entombed) continue;
+            if (!g.Alive || g.Held || g.Flying || g.Burrowing || g.Trapped || g.Entombed || g.Smug) continue;
             float d = g.DistanceTo(at);
             if (d < best)
             {
@@ -599,6 +764,12 @@ public class GhostGrab : MonoBehaviour
         h.HeldSince = Time.unscaledTime;
         h.CurlAtGrab = h.CurlNow;
         h.GapMin = h.GapMax = h.Gap;
+        h.GapAtGrab = h.Gap;
+        h.GapSum = 0f;
+        h.GapN = 0;
+        h.GapHist.Clear();
+        h.ContactFrames = 0;
+        h.PeakP = 0f;
         h.SquishSince = -1f;
         h.NextHoldLog = Time.unscaledTime + logHoldEveryS;
         g.Grab(at);
@@ -623,14 +794,20 @@ public class GhostGrab : MonoBehaviour
         return hi - h.CurlNow;
     }
 
-    /// <summary>Squish or tear: every hand lets go, the ghost dies whatever its hp, scored and juiced.</summary>
-    void KillHeld(Ghost g)
+    /// <summary>Squish or tear: every hand lets go, the ghost dies whatever its hp, scored and juiced. Brief 29:
+    /// the squish is the POP: a spatial pop, the burst and the big room shake, this frame.</summary>
+    void KillHeld(Ghost g, bool pop = false)
     {
         for (int i = 0; i < hands.Count; i++)
             if (hands[i].Held == g) Detach(hands[i]);
+        if (factory.Voices != null)
+        {
+            factory.Voices.Silence(g);
+            if (pop) factory.Voices.Play(Sfx.Pop, g.Centre, 1f, Mathf.Clamp(0.11f / Mathf.Max(g.HeightM, 0.03f), 0.7f, 1.5f));
+        }
         killBuf.Clear();
         killBuf.Add(g);
-        if (game != null) game.InstantKills(killBuf, false);
+        if (game != null) game.InstantKills(killBuf, pop);
         else g.Kill();
     }
 
@@ -639,9 +816,11 @@ public class GhostGrab : MonoBehaviour
     /// assist reach (AssistM): a free one, or the one the other hand holds (the second hand of a pull-apart).
     /// Never one in flight. runnerUp: the second nearest candidate's distance (brief 31: logged with every grab).
     /// </summary>
-    Ghost Nearest(HandState h, Vector3 p, out float dist, out float runnerUp)
+    Ghost Nearest(HandState h, Vector3 p, out float dist, out float runnerUp, out Ghost smugNear)
     {
         Ghost best = null;
+        smugNear = null;
+        float smugD = float.PositiveInfinity;
         dist = float.PositiveInfinity;
         runnerUp = float.PositiveInfinity;
         IReadOnlyList<Ghost> live = factory.Live;
@@ -654,6 +833,16 @@ public class GhostGrab : MonoBehaviour
             if ((g.transform.position - p).sqrMagnitude > reach * reach) continue;
             float d = g.DistanceTo(p);
             if (d > AssistM(g)) continue;
+            if (g.Smug && !g.Flickering)
+            {
+                // brief 29: intangible: never taken, only whiffed through
+                if (d <= GrabRadiusM + 0.01f && d < smugD)
+                {
+                    smugD = d;
+                    smugNear = g;
+                }
+                continue;
+            }
             if (d >= dist)
             {
                 if (d < runnerUp) runnerUp = d;

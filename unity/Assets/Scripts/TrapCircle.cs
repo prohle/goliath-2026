@@ -420,6 +420,11 @@ public class TrapCircle : MonoBehaviour
         {
             Ghost g = live[i];
             if (!g.Alive || g.Held || g.Trapped || g.Entombed || g.Burrowing) continue;
+            if (g.Smug)
+            {
+                g.Rebuff(); // brief 29: the spell slides off a smug ghost
+                continue;
+            }
             Vector3 vc = g.VisualBounds.center; // brief 36: the centre of what you circled, not of a constant height
             if (Vector3.Dot(vc - eye, fwd) <= 0.05f) continue;
             if (InPoly(poly, Proj(vc, eye, fwd, right, up))) inside.Add(g);
