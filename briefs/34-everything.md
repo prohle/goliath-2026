@@ -95,6 +95,20 @@ Then ONE build, ONE install, ONE report covering all three.
    catch them mid-drift, bubble them, throw things at them. The witch's broom flight (32) is
    separate — she rides; these drift, Casper-style.
 
+## Speech only on lift (the founder: "only speak when i lift them up from the ground")
+
+The ambient voice murmur is REMOVED. A free ghost is heard only in wordless SFX: the scuff of
+its walk, a bow creaking, wet gurgles on death, the bite squeal — no voice, ever.
+
+- **The only ghost that speaks is the one in your hand.** Lifted, it talks — the grumble
+  bubbles and the voice together. Dropped, it falls silent mid-word.
+- This reserves speech for the sacred moment and sets up brief 28's conversation (the lift is
+  when the mic opens and it argues with you).
+- Exceptions that stay non-verbal events: the witch's cackle (a laugh, not speech), the bats'
+  squeaks, kill/bite/SFX. The founder's rule is about SPEAKING.
+- The 1-3 s ambient voice pacing from 36 comes out; keep the event SFX mix loud enough to keep
+  the room alive without a single spoken word.
+
 ## Order of operations
 
 Anchor audit (33) FIRST — correct feet are what the founder's grasp depends on, and the
