@@ -10,8 +10,9 @@ read and execute ALL THREE, in this order, in this one session:
 2. `briefs/32-halloween.md` — the witch on her broom (flight class, swoop attacks, coven
    fly-by, cackle) and the jack-o'-lantern (hopper, carved-glow gaze, pumpkin-guts death with
    the flame-soul).
-3. `briefs/33-anchor.md` — the anchor audit (feet-first on every model, FloorY reconciliation,
-   clip-plane verification, the per-model feet-offset table).
+
+(Brief 36 owns the anchor audit — brief 33 — plus exact hit volumes; it runs right after 35,
+before this brief.)
 
 Then ONE build, ONE install, ONE report covering all three.
 
