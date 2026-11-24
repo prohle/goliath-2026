@@ -30,7 +30,7 @@ public class GhostVoices : MonoBehaviour
     [SerializeField] int maxPleas = 3;
     [SerializeField] int sfxSources = 4;
     [Header("Mix (brief 36: the founder heard nothing. Voices are the game's soul: loud, and carried across the room)")]
-    [SerializeField] float master = 1f;
+    [SerializeField] float master = 0.7f; // brief 36 measured: at 1.0 the ear's mix hit 0 dBFS (+1.6 dB peaks) with two voices
     [SerializeField] float maxDistanceM = 8f;
     [Header("The director (brief 36: one ambient voice at a time, nearest first, never 10 s of silence)")]
     [Tooltip("Seconds between the end of one ambient line and the next (random in the range).")]

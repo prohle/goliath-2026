@@ -60,12 +60,30 @@ physical read:
   has a faint sheen — subtle, via the shader's existing knobs, not per-creature materials.
 - Verify at 11 cm held-close AND at 2-3 m mid-room: detail reads, no mush, no glass.
 
+## 4. The voice is the ghost's own (the founder: "the sound should not be repetitive and annoying
+and should be tied to each ghost, they dont make the same sound")
+
+- **Per-ghost voice signatures, deterministic:** every one of the 100 creatures gets its own
+  voice, seeded by its bestiary id — base pitch from its size, timbre layers from its theme
+  and archetype, a wobble/rattle/vocal-fry/breath mix from its disposition. No two creatures
+  share a signature; hash collisions re-seed. Log the signature per first spawn.
+- **Anti-repetition:** no utterance is a sample loop. Every cry varies — pitch jitter, phrase
+  shape drawn from a bank per state, never the same phrasing twice in a row per ghost. A ghost
+  repeats a state's voice at most every 6-10 s; the room conductor caps simultaneous voices
+  (2-3, nearest-priority) and keeps quiet seconds between them. A distress cry must sound like
+  an individual in trouble, never a looping ambient track.
+- 36's audibility work stands: if it can't be heard, uniqueness is moot — but loud must not
+  become annoying: the conductor paces; between waves the room murmurs, it does not drone.
+
 ## Verify
 
 Hard rule: the founder keeps the headset quiet — force-stop + restore the proximity sensor
-after every on-device check; never force-stop a session the founder is playing.
+after every on-device check; never force-stop a session the founder is playing. **Install
+exactly once, as your final action** — never leave a mid-brief build on the headset; the
+founder tests finished builds only.
 Photos (15 cm held, mid-room, bright-window), the per-second material dump lines, the launch
-foveation line, and the invariant check's clean log. Report the root cause you found in one
-sentence — the founder has been told "fixed" twice before; this time name the thing.
+foveation line, the per-ghost voice signature log, and the invariant check's clean log. Report
+the root cause you found in one sentence — the founder has been told "fixed" twice before;
+this time name the thing.
 
 One brief per turn — fix, prove, report, stop.

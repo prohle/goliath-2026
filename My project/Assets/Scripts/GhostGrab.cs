@@ -49,9 +49,9 @@ public class GhostGrab : MonoBehaviour
     [SerializeField] float proximityReleaseM = 0.035f;
     [Tooltip("Brief 36: a pinch takes a ghost when the pinch point is within this of its visual bounds (Ghost.VisualBounds), not of its axis.")]
     [SerializeField] float grabReachM = 0.03f;
-    [Tooltip("Brief 36, the magnetic assist: a fresh pinch snaps a free ghost whose visual bounds are within its visual width + assistPadM " +
-             "(at least half the visual width + 2 cm, per the brief; an 11 cm ghost ~6 cm wide snaps from 8 cm off its surface).")]
-    [SerializeField] float assistPadM = 0.02f;
+    [Tooltip("Brief 36, the magnetic assist: a fresh pinch snaps a free ghost whose visual bounds are within half its visual width + assistPadM " +
+             "(an 11 cm ghost ~6 cm wide snaps from 6 cm off its surface, a 16 cm-wide crawler from 11 cm).")]
+    [SerializeField] float assistPadM = 0.03f;
     [Tooltip("Brief 31: the assist only works this long after the pinch closes (a held-shut pinch drifting past a ghost uses the plain radius).")]
     [SerializeField] float assistWindowS = 0.25f;
 
@@ -154,8 +154,8 @@ public class GhostGrab : MonoBehaviour
     float nextDiscovery;
 
     float GrabRadiusM => grabReachM;
-    /// <summary>Brief 36: the assist reach from this ghost's visual bounds: its visual width + assistPadM.</summary>
-    float AssistM(Ghost g) => 2f * g.VisualHalfWidth + assistPadM;
+    /// <summary>Brief 36: the assist reach from this ghost's visual bounds: half its visual width + assistPadM.</summary>
+    float AssistM(Ghost g) => g.VisualHalfWidth + assistPadM;
 
     void Awake()
     {

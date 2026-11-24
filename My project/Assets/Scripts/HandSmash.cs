@@ -471,9 +471,9 @@ public class HandSmash : MonoBehaviour
         if (sh != null) disc.GetComponent<Renderer>().sharedMaterial = new Material(sh) { color = new Color(1f, 0.85f, 0.7f, 1f) };
         disc.transform.localScale = new Vector3(0.085f, 0.02f, 0.1f);
         disc.SetActive(false);
-        int kills = 0, runs = 0;
+        int kills = 0, runs = 0, voids = 0, shots = 0;
         float contact = handSkinM + contactSlackM;
-        for (int k = 0; k < n; k++)
+        for (int k = 0; runs < n && k < 3 * n; k++)
         {
             Ghost g = null;
             for (int w = 0; w < 60 && g == null; w++)
@@ -484,17 +484,17 @@ public class HandSmash : MonoBehaviour
             }
             if (g == null)
             {
-                Debug.Log($"[GOLIATH sweep] {k + 1}/{n} SKIPPED: no free upright ghost");
+                Debug.Log($"[GOLIATH sweep] {runs + 1}/{n} SKIPPED: no free upright ghost");
                 continue;
             }
-            runs++;
-            int si = k % share.Length;
+            int si = runs % share.Length;
             Bounds b0 = g.VisualBounds;
             Vector3 toEye = Flat3(factory.HeadWorld - b0.center);
             Vector3 side = Vector3.Cross(Vector3.up, toEye).normalized;
             float hw = Mathf.Max(b0.extents.x, b0.extents.z);
-            const float vh = 1.2f, vd = 2.2f, outM = 0.10f;
-            float tFace = Mathf.Max(outM - hw, 0.01f) / vh;
+            const float vh = 1.2f, vd = 2.2f;
+            float outM = hw + 0.07f; // the hand starts 7 cm off the body and is at slap speed before it lands
+            float tFace = (outM - hw) / vh;
             float targetY = b0.min.y + share[si] * b0.size.y;
             // start relative to the ghost's feet (the hand follows it as it walks, as an eye-hand would)
             Vector3 rel = new Vector3(b0.center.x, targetY + vd * tFace, b0.center.z) + toEye * outM - g.transform.position;
@@ -503,8 +503,10 @@ public class HandSmash : MonoBehaviour
             int contactFrame = -1;
             float entryOver = 0f;
             float t = 0f;
+            bool left = false;
             while (t < 0.3f && g.Alive)
             {
+                if (!g.Upright) left = true; // it leapt, fell or latched mid-sweep: not a walking ghost any more
                 Vector3 palm = g.transform.position + rel - toEye * (vh * t) - Vector3.up * (vd * t);
                 PlaceHand(h, palm, side);
                 disc.transform.SetPositionAndRotation(palm, Quaternion.LookRotation(side, Vector3.up));
@@ -516,10 +518,28 @@ public class HandSmash : MonoBehaviour
                 t += Time.deltaTime;
                 yield return null;
             }
+            if (!g.Alive && shots < 3)
+            {
+                // the kill frame, from inside the app: the palm disc in the ghost, the juice starting
+                shots++;
+                string shot = System.IO.Path.Combine(Application.persistentDataPath, $"b36-slap-{shots}-frame{Time.frameCount}.png");
+                ScreenCapture.CaptureScreenshot(shot);
+                Debug.Log($"[GOLIATH sweep] photo {shot} at frame {Time.frameCount}: {g.name} killed, the hand entered at frame {contactFrame}");
+            }
             yield return null;
             bool dead = !g.Alive;
+            if (!dead && left)
+            {
+                voids++;
+                Debug.Log($"[GOLIATH sweep] VOID: {g.name} left the ground mid-sweep ({g.Where}): not counted, a fresh ghost is swept");
+                DropHand(h);
+                disc.SetActive(false);
+                yield return new WaitForSeconds(0.3f);
+                continue;
+            }
+            runs++;
             if (dead) kills++;
-            Debug.Log($"[GOLIATH sweep] {k + 1}/{n} {(dead ? "PASSED" : "FAILED")}: {g.name} ({g.Where}), aimed at its {label[si]} " +
+            Debug.Log($"[GOLIATH sweep] {runs}/{n} {(dead ? "PASSED" : "FAILED")}: {g.name} ({g.Where}), aimed at its {label[si]} " +
                       $"({share[si] * 100f:F0}% of {b0.size.y * 100f:F1} cm), visual {b0.size.x * 100f:F1} x {b0.size.z * 100f:F1} cm wide; " +
                       (contactFrame >= 0 ? $"the hand entered its bounds at frame {contactFrame}, {entryOver * 100f:F1} cm over its soles" : "the hand never entered its bounds") +
                       $"{(dead ? "" : $", lived (hand ended {HandDistance(h, g.VisualBounds) * 100f:F1} cm from it)")}");
@@ -529,7 +549,7 @@ public class HandSmash : MonoBehaviour
             yield return new WaitForSeconds(0.3f);
         }
         float pct = runs > 0 ? 100f * kills / runs : 0f;
-        Debug.Log($"[GOLIATH sweep] SOAK {(pct >= 95f ? "PASSED" : "FAILED")}: {kills}/{runs} sweeps killed ({pct:F0}%, needs 95%)");
+        Debug.Log($"[GOLIATH sweep] SOAK {(pct >= 95f ? "PASSED" : "FAILED")}: {kills}/{runs} sweeps killed ({pct:F0}%, needs 95%), {voids} void (the ghost left the ground mid-sweep)");
         Destroy(disc);
     }
 

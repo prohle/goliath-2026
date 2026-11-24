@@ -81,5 +81,19 @@ witch/pumpkin/smug work must not be built on a bad anchor. Then the smug rule + 
 (29), then the witch and pumpkin (32). Build once at the end unless you need a compile check
 mid-way; keep the single final install.
 
+## The climb craft study (the founder: "note they have to climb sometimes")
+
+The founder points at
+`C:\Users\leyen\Downloads\Ultimate Animated Character Pack - Nov 2019-20261123T064916Z-1-001`
+as the reference for how bodies climb and move. Read its `License.txt` first: it is an Asset
+Store pack — study-only, the same doctrine as the Quaternius CC0 craft study. **No pack files
+ever enter the repo.** Read the FBX clips (climb, hang, ledge-up, climb-down) in Blender and
+extract the craft principles — hand-over-hand reach-pull rhythm, weight shift per grab, hips
+staying close to the wall, head tracking the route, the pause-feel for a foothold. Then
+implement that timing and pose language in the procedural WalkRig climb (the scramble in Ghost's
+climb state): the climb must read as a body hauling itself up, not a mesh sliding up a wall.
+Record the study in `design/creature-craft-study.md` alongside the CC0 study and in
+THIRD_PARTY_NOTICES.
+
 One turn, three briefs, one install, one report. Then stop — the chain is complete and the
 founder tests everything.
