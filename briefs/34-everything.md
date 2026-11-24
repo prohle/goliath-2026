@@ -102,6 +102,22 @@ witch/pumpkin/smug work must not be built on a bad anchor. Then the smug rule + 
 (29), then the witch and pumpkin (32). Build once at the end unless you need a compile check
 mid-way; keep the single final install.
 
+## The one-hand squish works (the founder: "i squish them in one hand... nothing happen")
+
+Brief 35's safety gate made the squish fist-only behind a fast-closing-rate test — and the
+founder's deliberate one-hand squeeze now does nothing. Fix it with RATE gating, not state
+gating, so slow drifts stay safe but deliberate squeezes always pop:
+
+- **A fist closing around a held ghost squishes at ANY speed** — closing the whole hand around
+  it is unambiguous intent; drop the 0.25 s rate requirement from the fist path.
+- **A pinch-squeeze squishes when it closes fast and deep:** ≥40% of the hold's own baseline
+  gap closed within ≤0.4 s, landing near full contact. The 60 s hold test's slow drift
+  (2.1 cm → 0.2 cm over a minute) is a rate an order of magnitude slower — it stays safe.
+- Log every squish trigger (baseline, closure rate, path) and keep the hold telemetry — the
+  founder's real grip data from their next session tunes the final numbers.
+- Acceptance: a synthetic hold squeezes at deliberate speed and pops; the same hold drifting
+  for 60 s lives. Both proven off-head before install.
+
 ## The far approach, the archers, and the clean room (the founder, 24 Nov)
 
 > they should be in front of the users, they should approach from a far. will arrow they can
