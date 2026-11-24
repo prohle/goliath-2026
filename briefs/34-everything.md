@@ -81,6 +81,33 @@ witch/pumpkin/smug work must not be built on a bad anchor. Then the smug rule + 
 (29), then the witch and pumpkin (32). Build once at the end unless you need a compile check
 mid-way; keep the single final install.
 
+## The far approach, the archers, and the clean room (the founder, 24 Nov)
+
+> they should be in front of the users, they should approach from a far. will arrow they can
+> throw at the user (some of them). Also, the player is seeing a fainted globe that should not
+> be part of the virtual reality mixed.
+
+1. **Approach from the far.** The primary spawn mode becomes the far approach: ghosts appear at
+   room depth — the far side of the scanned room, inside the player's gaze cone (~75°) so they
+   enter view ahead — and walk the whole room to reach you. The approach IS the spectacle:
+   small figures coming from across the room, one after another, wave-shaped. Edge spawns,
+   corner cracks, risers and furniture perches stay as the secondary ~30%. Lures stay close.
+   Log the spawn distance distribution; screenshot a wave approaching from depth.
+2. **Archers (some of them throw arrows at the user).** ~1 in 8 wave ghosts is an archer —
+   pick from the bestiary's weapon-capable designs (Deserter Dunn, Hangman Horace, the hunter
+   archetypes; your call from `design/bestiary.md`). The archer stops at range (room-depth),
+   draws, and fires a visible thin arrow at the head in a slight arc. An arrow hit costs a
+   gulp of blood (brief 37's pipe). Arrows can be **slapped out of the air or caught
+   mid-flight** (catch = a held arrow prop that can be thrown back for double damage). The
+   archer re-positions between shots; it dies to every verb like any ghost. A drawn bow
+   telegraphs the shot (creak sound, lean-back pose) so the player can react.
+3. **The faint globe must go.** The founder sees a faint sphere in the play space that is not a
+   ghost, prop, or HUD. Audit EVERY always-on renderer: scene-mesh debug visualizers (the MR
+   template's mesh visualizer is the prime suspect — colliders must be renderless), gaze
+   markers, spawn indicators, showcase markers, aura meshes, the cog, the vignette. Rule: at
+   rest, the only things visible in the room are ghosts, props, and the HUD. Screenshot an
+   empty room proving it: passthrough, ghosts, props — nothing else.
+
 ## The climb craft study (the founder: "note they have to climb sometimes")
 
 The founder points at
