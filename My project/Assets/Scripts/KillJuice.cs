@@ -105,6 +105,8 @@ public class KillJuice : MonoBehaviour
     float[] pScale;
     float shakeAt = -1e9f;
     bool shakeMulti;
+    float shakeK = 1f;
+    GhostVoices voices;
     readonly List<Label> labels = new List<Label>();
     AudioClip squeal;
     float burstStart = -1e9f;
@@ -123,6 +125,7 @@ public class KillJuice : MonoBehaviour
         recognizer = GetComponent<FlickRecognizer>();
         factory = GetComponent<GhostFactory>();
         sweep = GetComponent<FlickSweep>();
+        voices = GetComponent<GhostVoices>();
         thud = MakeThud("Thud", thudHz, thudGain);
         thudMulti = MakeThud("ThudMulti", thudHz * thudMultiRatio, thudGainMulti);
         squeal = MakeSqueal();
@@ -155,9 +158,10 @@ public class KillJuice : MonoBehaviour
 
     /// <summary>Juice for ghosts a flick just killed (web scoreKills with fistKill = false). big: the
     /// fist smash's shake (brief 24), the multi-kill amplitude whatever the count.</summary>
-    public void Kill(IReadOnlyList<Ghost> killed, bool big = false)
+    public void Kill(IReadOnlyList<Ghost> killed, bool big = false, float shakeScale = 1f)
     {
         if (killed.Count == 0) return;
+        if (voices != null) voices.Killed(killed); // brief 27: the burst and the death gurgle, in 3D
         bool multi = killed.Count >= multiKill;
         float s = factory.WorldScale;
         float h = sweep != null ? sweep.HitCentreHeight : 1.1f;
@@ -166,6 +170,7 @@ public class KillJuice : MonoBehaviour
         float now = Time.unscaledTime;
         shakeAt = now;
         shakeMulti = multi || big;
+        shakeK = Mathf.Max(shakeScale, 0.1f);
         // Brief 31: a kill inside a running burst joins it: no second pop, the burst's label counts up.
         bool joins = now - burstLast <= burstWindowS && now - burstStart <= burstMaxS;
         burstLast = now;
@@ -326,9 +331,10 @@ public class KillJuice : MonoBehaviour
         if (horde != null && head != null)
         {
             float ms = (Time.unscaledTime - shakeAt) * 1000f;
-            if (ms >= 0f && ms < shakeMs)
+            float len = shakeMs * Mathf.Max(1f, shakeK);
+            if (ms >= 0f && ms < len)
             {
-                float amp = (shakeMulti ? shakePxMulti : shakePx) * (1f - ms / shakeMs);
+                float amp = (shakeMulti ? shakePxMulti : shakePx) * shakeK * (1f - ms / len);
                 float deg = amp / recognizer.PxPerUnitAt1 * Mathf.Rad2Deg;
                 Quaternion q = Quaternion.Euler(Random.Range(-deg, deg), Random.Range(-deg, deg), 0f);
                 Vector3 pivot = head.position;

@@ -126,13 +126,41 @@ public class Ghost : MonoBehaviour
     float ropeLen;
     LineRenderer rope;
     float perchUntil;
+    // brief 27: the horror layer - the voice, the ward's push, the bubble, the grave
+    bool spotted;
+    float screamAt;
+    bool standingNow;
+    float repelUntil = -1f;
+    Vector3 repelFrom;
+    float fleeBest;
+    float fleeStuck;
+    bool cowering;
+    bool trapped;
+    bool entombed;
+    float tombT;
+    float tombFloorY;
+    Vector3 tombFrom, tombTo;
+    float tombVoiceAt;
+    /// <summary>Brief 27: the voice row (GhostVoices' theme table), the pitch, the last line's time.</summary>
+    public int VoiceTheme { get; set; }
+    public float VoicePitch { get; set; } = 1f;
+    public float VoiceAt { get; set; } = -1e9f;
+    /// <summary>Brief 27: standing still (a hesitation, a perch, a lure that arrived, the frozen horde): it mutters.</summary>
+    public bool Standing => standingNow || f.Frozen;
+    /// <summary>Brief 27: inside a trap bubble (TrapBubble moves it).</summary>
+    public bool Trapped => trapped;
+    /// <summary>Brief 27: in the grave's pit, waiting for the dirt.</summary>
+    public bool Entombed => entombed;
+    /// <summary>Brief 27: a held ward is near: it flees (or cowers when cornered).</summary>
+    public bool Repelled => Time.unscaledTime < repelUntil;
+    public bool Cowering => Repelled && cowering;
     /// <summary>Brief 31: GameManager's attack-log throttle (one line per ghost per 2 s).</summary>
     public float AttackLogAt { get; set; } = -1e9f;
     /// <summary>Brief 31: on the player's capsule, climbing.</summary>
     public bool Latched => latched;
     public float LatchAngle => latchA;
     /// <summary>Brief 31: standing upright on a floor or a top (not on a wall, the ceiling, a rope or the player).</summary>
-    public bool Upright => !latched && habitat == Habitat.Ground && !flying && transform.up.y > 0.7f;
+    public bool Upright => !latched && habitat == Habitat.Ground && !flying && !trapped && !entombed && transform.up.y > 0.7f;
     /// <summary>Brief 31, for the logs: where it is.</summary>
     public string Where => latched ? $"on the player {latchH:F2} m up"
         : habitat == Habitat.Wall ? $"on a wall {transform.position.y - f.FloorY:F2} m up"
@@ -344,7 +372,7 @@ public class Ghost : MonoBehaviour
     public void Sink(float delayS)
     {
         if (!Alive) return;
-        if (!clipCapable || Held || latched || habitat != Habitat.Ground || flying)
+        if (!clipCapable || Held || latched || habitat != Habitat.Ground || flying || trapped || entombed)
         {
             Kill(delayS);
             return;
@@ -393,6 +421,7 @@ public class Ghost : MonoBehaviour
         }
         holdPoint = worldCentre;
         tension = 0f;
+        screamAt = Time.unscaledTime + 0.05f; // brief 27: it screams the moment it leaves the ground
     }
 
     /// <summary>GhostGrab, every frame while held: where the pinch midpoint is.</summary>
@@ -428,6 +457,113 @@ public class Ghost : MonoBehaviour
         thrownHits.Clear();
     }
 
+    // --- brief 27: the horror layer -------------------------------------------------------------------
+
+    /// <summary>The trap circle sealed around it: off whatever it was on, into the bubble. TrapBubble moves it
+    /// from now on (TrappedAt) until the pop kills it.</summary>
+    public void Trap()
+    {
+        if (!Alive) return;
+        Unhook();
+        if (riseT >= 0f)
+        {
+            riseT = -1f;
+            by = burrowY;
+        }
+        spawnMs = f.MaterialiseMs;
+        trapped = true;
+        Held = false;
+        flying = false;
+        waving = false;
+        Lure = false;
+        repelUntil = -1f;
+    }
+
+    /// <summary>TrapBubble, every frame: where it is in the shell (world feet) and how it is turned.</summary>
+    public void TrappedAt(Vector3 worldFeet, Quaternion worldRot)
+    {
+        transform.SetPositionAndRotation(worldFeet, worldRot);
+        Vector3 l = transform.localPosition;
+        bx = l.x;
+        by = l.y;
+        bz = l.z;
+    }
+
+    /// <summary>The grave: it fell into the pit. It drops to the bottom (bottomWorld, feet) and is cut at the
+    /// floor line, out of sight, gurgling, until the dirt closes over it.</summary>
+    public void Entomb(Vector3 bottomWorld, float floorY)
+    {
+        if (!Alive) return;
+        Unhook();
+        entombed = true;
+        Held = false;
+        flying = false;
+        thrown = false;
+        hurtOnLand = false;
+        tombT = 0f;
+        tombFloorY = floorY;
+        tombFrom = transform.position;
+        tombTo = bottomWorld;
+        tombVoiceAt = Time.unscaledTime + 0.3f;
+    }
+
+    /// <summary>The grave closed: up to the mound's surface (so the kill juice bursts out of the earth).</summary>
+    public void Unearth(Vector3 worldFeet)
+    {
+        transform.position = worldFeet;
+        rend.enabled = true;
+    }
+
+    /// <summary>
+    /// A held ward (garlic, cross) within its radius of this ghost, every frame it stays: it turns and flees
+    /// from it, arms up, shrieking at the onset. Off the player, a wall, the ceiling or the rope, it falls
+    /// first. Pushed, never killed. A ghost that cannot get farther (a corner, the room's edge) cowers.
+    /// </summary>
+    public void Repel(Vector3 wardWorld)
+    {
+        if (!Alive || Held || trapped || entombed || Burrowing || spawnMs < f.MaterialiseMs) return;
+        bool fresh = !Repelled;
+        repelFrom = wardWorld;
+        repelUntil = Time.unscaledTime + 0.3f;
+        if (latched || habitat != Habitat.Ground) LetGo("repelled by the ward");
+        if (!fresh) return;
+        fleeBest = Flat(transform.position - wardWorld);
+        fleeStuck = 0f;
+        cowering = false;
+        detourT = 0f;
+        if (f.Voices != null) f.Voices.Say(this, VoiceKind.Shriek);
+    }
+
+    static float Flat(Vector3 v) => Mathf.Sqrt(v.x * v.x + v.z * v.z);
+
+    /// <summary>Brief 27: in the bubble. Kicks, gazes at the eye; TrapBubble places it.</summary>
+    void Imprisoned(float dt)
+    {
+        bobT += dt * 3f;
+        Pose(HitPulse(dt));
+        Gaze(dt);
+        Repaint(1f);
+    }
+
+    /// <summary>Brief 27: the fall into the pit (0.35 s, gravity-eased), then waiting below the floor line,
+    /// gurgling now and then (GhostVoices muffles an entombed voice).</summary>
+    void Tomb(float dt)
+    {
+        tombT += dt;
+        float k = Mathf.Clamp01(tombT / 0.35f);
+        transform.position = Vector3.Lerp(tombFrom, tombTo, k * k);
+        bobT += dt * 2f;
+        Pose(Vector3.one);
+        if (!clipCapable) rend.enabled = transform.position.y + HeightM * 0.9f > tombFloorY;
+        Repaint(1f, tombFloorY);
+        float now = Time.unscaledTime;
+        if (now >= tombVoiceAt && f.Voices != null)
+        {
+            tombVoiceAt = now + Random.Range(1.8f, 3.2f);
+            f.Voices.Say(this, Random.value < 0.6f ? VoiceKind.Trapped : VoiceKind.Plea);
+        }
+    }
+
     void Update()
     {
         float dt = Mathf.Min(Time.deltaTime, 0.05f); // web main loop caps dt at 50 ms
@@ -452,8 +588,24 @@ public class Ghost : MonoBehaviour
             Repaint(alphaK);
             return;
         }
+        if (trapped)
+        {
+            Imprisoned(dt);
+            return;
+        }
+        if (entombed)
+        {
+            Tomb(dt);
+            return;
+        }
         if (Held)
         {
+            if (Time.unscaledTime >= screamAt && f.Voices != null)
+            {
+                // brief 27: it argues while dangling: a scream, again every couple of seconds
+                f.Voices.Say(this, VoiceKind.Scream);
+                screamAt = Time.unscaledTime + Random.Range(1.7f, 2.8f);
+            }
             Struggle();
             Gaze(dt);
             Repaint(1f);
@@ -494,6 +646,12 @@ public class Ghost : MonoBehaviour
         March(dt);
         Vector3 pulse = HitPulse(dt);
         pulse.y *= sinkY; // brief 25: sunk into a couch cushion
+        if (Cowering)
+        {
+            // brief 27: cornered by the ward: crouched small and shaking
+            float shake = 0.03f * Mathf.Sin(Time.unscaledTime * 41f + phase);
+            pulse = Vector3.Scale(pulse, new Vector3(1.06f + shake, 0.78f - shake, 1.06f + shake));
+        }
         Pose(pulse);
         Gaze(dt);
         Repaint(1f);
@@ -569,6 +727,9 @@ public class Ghost : MonoBehaviour
         {
             snapping = false;
             glanceYaw = 0f; // the next drift settles back on the eyes
+            // brief 27: the first time it locks onto the player's eyes, it draws a breath
+            if (!spotted && lifeT < 10f && Alive && !Held && !trapped && f.Voices != null)
+                spotted = f.Voices.Say(this, VoiceKind.Spotted);
         }
         if (rig) legs.Head.localRotation = Quaternion.Euler(-gazePitch, gazeYaw, gazeRoll);
     }
@@ -606,6 +767,8 @@ public class Ghost : MonoBehaviour
         // Brief 31: in play, arriving means latching onto the player; with the climbers capped, the rest wait
         // a step further out, watching, instead of mobbing the feet.
         bool canLatch = !Lure && f.Playing && !f.Frozen;
+        bool fleeing = Repelled; // brief 27: a held ward is near
+        if (fleeing) canLatch = false;
         float reach = Lure ? f.LureReachM(by) : crawler ? f.CrawlerReachM : f.ReachM;
         if (canLatch && !f.ClimbSlotFree) reach = Mathf.Max(reach, f.WaitReachM);
         Vector3 before = transform.localPosition;
@@ -614,6 +777,24 @@ public class Ghost : MonoBehaviour
         float d = Mathf.Max(Mathf.Sqrt(dx * dx + dz * dz), 1e-6f);
         bool reached = d <= reach;
         Vector2 toHead = new Vector2(dx / d, dz / d);
+        if (fleeing)
+        {
+            // Away from the ward; when it can get no farther for 0.7 s (a wall, a corner), it cowers.
+            float fx = bx - repelFrom.x, fz = bz - repelFrom.z;
+            float fd = Mathf.Max(Mathf.Sqrt(fx * fx + fz * fz), 1e-6f);
+            toHead = new Vector2(fx / fd, fz / fd);
+            d = 1e3f;
+            reach = 0f;
+            reached = false;
+            if (fd > fleeBest + 0.01f)
+            {
+                fleeBest = fd;
+                fleeStuck = 0f;
+                cowering = false;
+            }
+            else if ((fleeStuck += dt) > 0.7f) cowering = true;
+        }
+        standingNow = reached;
         if (detourT > 0f) detourT -= dt;
         // Detour: walk along the obstacle (90 degrees off the line to the player) until the way is clear.
         Vector2 heading = detourT > 0f ? new Vector2(-toHead.y, toHead.x) * detourSign : toHead;
@@ -663,6 +844,8 @@ public class Ghost : MonoBehaviour
                 // Brief 26: the gear's attack speed (0-2x, 0 while frozen) and its own hesitations.
                 float hes = Sprinter || Mathf.Repeat(age + phase, hesEvery) >= hesDur ? 1f : 0f;
                 if (age < perchUntil) hes = 0f; // brief 31: a percher stands on its top, watching, first
+                if (fleeing) hes = cowering ? 0f : 1.9f; // brief 27: running from the ward, no hesitation
+                else if (hes == 0f) standingNow = true;
                 float step = Mathf.Min(speed * speedK * f.MarchK * hes * dt * (crawler ? CrawlSurge() : 1f), d - reach);
                 bx += heading.x * step;
                 bz += heading.y * step;
@@ -684,6 +867,7 @@ public class Ghost : MonoBehaviour
         float bounce = ground == SurfaceLabel.Bed && !climbing ? f.BedBounceK * HeightM * Mathf.Abs(Mathf.Sin(stepPhase)) : 0f;
         transform.localPosition = new Vector3(x, by + bounce, z);
         if (climbing) transform.localRotation = Quaternion.LookRotation(climbFwd, climbNormal);
+        else if (fleeing && cowering) FaceAlong(-toHead); // cornered: it turns and watches the ward
         else FaceAlong(heading);
         sinkY = Mathf.MoveTowards(sinkY, climbing ? 1f : f.LabelSinkY(ground), dt / Mathf.Max(f.SurfaceBlendS, 1e-3f));
         if (legs != null)
@@ -1099,6 +1283,8 @@ public class Ghost : MonoBehaviour
         }
         if (p.y <= groundY)
         {
+            // brief 27: dropped INTO the grave's pit, it falls on in; beside it, it just lands
+            if (f.Grave != null && f.Grave.TryTake(this, p)) return;
             p.y = groundY;
             flying = false;
             thrown = false;
@@ -1196,7 +1382,7 @@ public class Ghost : MonoBehaviour
             body.localScale = squash * k; // the death squash; the legs keep their last pose
             return;
         }
-        if (Held || flying || Burrowing || habitat == Habitat.Hanging)
+        if (Held || flying || Burrowing || habitat == Habitat.Hanging || trapped || entombed)
         {
             body.localPosition = Vector3.zero;
             body.localRotation = Quaternion.identity;
@@ -1214,6 +1400,7 @@ public class Ghost : MonoBehaviour
         body.localRotation = Quaternion.Euler(lean, 0f, roll);
         body.localScale = squash * k;
         if (squash.y > 1e-3f) legs.Stride(u, f.Gait); // not while materialising from zero
+        if (Repelled) legs.ArmsUp(bobT, cowering ? 160f : 125f); // brief 27: fleeing the ward, arms thrown up
     }
 
     /// <summary>Cycle position 0..1: the first half is the reach, the second the pull.</summary>

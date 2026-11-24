@@ -1,0 +1,1063 @@
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+
+/// <summary>What a ghost says. Plea has variants (help, beg, sob, whimper, a name called).</summary>
+public enum VoiceKind : byte { Mutter, Moan, Spotted, Scream, Trapped, Burst, Death, Shriek, Plea }
+
+/// <summary>Sounds that are not a ghost's voice: the seal's chime, the bubble's pop, a bang on the shell,
+/// dirt sliding, the grave closing.</summary>
+public enum Sfx : byte { Chime, Pop, Bang, Dirt, Thump }
+
+/// <summary>
+/// Brief 27, the defect "none of them has made noise yet". Every ghost speaks, non-verbally and in 3D.
+/// No files: at boot every clip is synthesised into an AudioClip (a formant voice: a Rosenberg glottal
+/// pulse plus breath noise through three cascaded formant resonators, phoneme by phoneme, then the
+/// theme's texture, drive, lowpass and a Schroeder room) over a few frames with a per-frame budget. The
+/// voice of a creature = its theme's timbre (THE table below, one row per bestiary theme) at a pitch from
+/// its size (small = higher) and id. States: idle mutter, march moan, spotted-you intake, held scream,
+/// trapped rattle, kill burst, death gurgle, repelled shriek, and the pleas (help, begging, sobbing,
+/// whimpering, a name called into the dark) that the director spreads across the room, favouring ghosts
+/// out of view so a cry makes you turn. A hard budget: maxVoices sources, a request steals only a farther,
+/// lower one; 100 ghosts never all talk. Logged as "[GOLIATH voice]".
+/// </summary>
+[RequireComponent(typeof(GhostFactory))]
+public class GhostVoices : MonoBehaviour
+{
+    [Header("Budget")]
+    [SerializeField] int maxVoices = 8;
+    [SerializeField] int maxMoans = 3;
+    [SerializeField] int maxPleas = 3;
+    [SerializeField] int sfxSources = 4;
+    [Header("Mix (the kill thud is 0.7: voices sit under it)")]
+    [SerializeField] float master = 0.75f;
+    [SerializeField] float maxDistanceM = 8f;
+    [Header("The director")]
+    [Tooltip("Seconds between pleas (random in the range): the room is inhabited from the first wave.")]
+    [SerializeField] Vector2 pleaGapS = new Vector2(1.1f, 3.0f);
+    [SerializeField] Vector2 moanGapS = new Vector2(0.6f, 1.8f);
+    [SerializeField] Vector2 mutterGapS = new Vector2(2.5f, 5f);
+    [Tooltip("A ghost speaks again only this long after its last line (events like screams excepted).")]
+    [SerializeField] float ambientRestS = 5f;
+    [Header("Synthesis")]
+    [SerializeField] int sampleRate = 24000;
+    [SerializeField] float buildBudgetMs = 3f;
+    [Tooltip("Every spawn is logged for the first this many voices, then a summary every summaryEveryS.")]
+    [SerializeField] int logFirst = 40;
+    [SerializeField] float summaryEveryS = 10f;
+
+    public const int PleaVariants = 5;
+    static readonly string[] PleaNames = { "help", "beg", "sob", "whimper", "call" };
+    static readonly float[] KindPrio = { 1f, 2f, 5f, 8f, 6f, 10f, 9f, 7f, 4f };
+    static readonly float[] KindGain = { 0.45f, 0.6f, 0.6f, 0.95f, 0.75f, 0.95f, 0.8f, 0.9f, 0.85f };
+    // the near distance (full volume inside it), metres: pleas carry across the room
+    static readonly float[] KindNearM = { 0.25f, 0.35f, 0.3f, 0.3f, 0.3f, 0.35f, 0.35f, 0.5f, 0.9f };
+
+    /// <summary>
+    /// THE archetype-to-timbre table (one row per bestiary theme). f0: the theme's speaking pitch, Hz.
+    /// formantK scales the vocal tract (under 1 = a bigger, darker throat). breath: whisper share. fry:
+    /// vocal-fry rattle (irregular, skipped pulses). gurgle: wet bubbles through the voice. crackle: dry
+    /// pops. chatter: teeth. stutter: the voice chopping out. ring: a metallic ring-mod. sub: an octave
+    /// under (hollow). lowpassHz: muffling. reverb: how far into the dark it sounds. trem: shiver rate and
+    /// depth. drive: strain.
+    /// </summary>
+    struct Timbre
+    {
+        public string Theme;
+        public float F0, FormantK, Breath, Fry, Gurgle, Crackle, Chatter, Stutter, Ring, Sub, LowpassHz, Reverb, TremHz, TremDepth, Drive;
+    }
+
+    static readonly Timbre[] Timbres =
+    {
+        //                                   f0   fK    brth  fry   gurg  crak  chat  stut  ring  sub   lp     verb  tHz  tDep  drive
+        T("The Drowned",                    118, 0.90f, 0.30f, 0.15f, 0.85f, 0f,   0f,   0f,   0f,   0.15f, 1700f, 0.40f, 4f,  0.10f, 0.15f), // wet gurgle, underwater
+        T("The Hanged",                     128, 1.05f, 0.30f, 0.85f, 0f,    0.10f, 0f,  0.10f, 0f,  0f,    3600f, 0.22f, 0f,  0f,    0.45f), // dry rattle, a crushed throat
+        T("The Plague-Dead",                114, 0.95f, 0.45f, 0.35f, 0.40f, 0.10f, 0f,  0f,   0f,   0f,    2600f, 0.30f, 3f,  0.10f, 0.30f), // a wet cough in the chest
+        T("The Dismembered",                124, 1.00f, 0.30f, 0.30f, 0.20f, 0f,   0f,   0.60f, 0f,  0f,    3200f, 0.30f, 0f,  0f,    0.35f), // broken, chopping out
+        T("The Buried Alive",               130, 1.00f, 0.40f, 0.25f, 0f,    0.20f, 0f,  0.15f, 0f,  0f,    850f,  0.12f, 9f,  0.30f, 0.30f), // muffled under earth, panicked
+        T("The Burned",                     150, 1.05f, 0.50f, 0.30f, 0f,    0.75f, 0f,  0f,   0f,   0f,    4500f, 0.20f, 0f,  0f,    0.55f), // crackling, strained
+        T("The Starved",                    140, 1.05f, 0.92f, 0.10f, 0f,    0f,   0f,   0f,   0f,   0f,    6000f, 0.48f, 0f,  0f,    0.05f), // a whisper hiss, no breath left
+        T("The Anatomised",                 134, 1.00f, 0.35f, 0.20f, 0.20f, 0f,   0f,   0f,   0.35f, 0f,   3800f, 0.42f, 5f,  0.20f, 0.20f), // clinical, metallic, tremor
+        T("The Frozen",                     162, 1.08f, 0.50f, 0.10f, 0f,    0f,   0.70f, 0f,  0f,   0f,    5200f, 0.50f, 11f, 0.25f, 0.10f), // chattering, shivering, thin
+        T("The Grand Dead",                 72,  0.85f, 0.20f, 0.20f, 0f,    0f,   0f,   0f,   0f,   0.75f, 2200f, 0.72f, 0f,  0f,    0.20f), // a hollow boom in a crypt
+    };
+
+    static Timbre T(string theme, float f0, float fk, float breath, float fry, float gurgle, float crackle, float chatter,
+                    float stutter, float ring, float sub, float lp, float reverb, float tremHz, float tremDepth, float drive) =>
+        new Timbre { Theme = theme, F0 = f0, FormantK = fk, Breath = breath, Fry = fry, Gurgle = gurgle, Crackle = crackle,
+                     Chatter = chatter, Stutter = stutter, Ring = ring, Sub = sub, LowpassHz = lp, Reverb = reverb,
+                     TremHz = tremHz, TremDepth = tremDepth, Drive = drive };
+
+    class Slot
+    {
+        public AudioSource Src;
+        public AudioLowPassFilter Lp;
+        public Ghost G;
+        public VoiceKind Kind;
+        public int Variant;
+        public float Prio;
+        public float EndAt;
+        public bool HasNext;
+        public VoiceKind Next;
+    }
+
+    GhostFactory factory;
+    FlickRecognizer recognizer;
+    readonly List<Slot> slots = new List<Slot>();
+    readonly List<AudioSource> sfx = new List<AudioSource>();
+    AudioClip[,] clips;      // [theme, kind] (kind Plea unused)
+    AudioClip[,] pleas;      // [theme, variant]
+    AudioClip[] sfxClips;
+    bool built;
+    int clipCount;
+    long samples;
+    float nextPlea, nextMoan, nextMutter, nextSummary, nextScale;
+    float roomK = 1f;
+    int logged;
+    readonly int[] played = new int[9];
+    readonly int[] refused = new int[9];
+    int peak;
+    readonly List<Ghost> cand = new List<Ghost>();
+    readonly List<float> candW = new List<float>();
+
+    public bool Built => built;
+
+    void Awake()
+    {
+        factory = GetComponent<GhostFactory>();
+        recognizer = GetComponent<FlickRecognizer>();
+        clips = new AudioClip[Timbres.Length, 9];
+        pleas = new AudioClip[Timbres.Length, PleaVariants];
+        sfxClips = new AudioClip[5];
+        Transform root = new GameObject("Voices").transform;
+        for (int i = 0; i < maxVoices; i++)
+        {
+            var go = new GameObject("Voice " + i);
+            go.transform.SetParent(root, false);
+            var s = go.AddComponent<AudioSource>();
+            Spatial(s);
+            var lp = go.AddComponent<AudioLowPassFilter>();
+            lp.cutoffFrequency = 22000f;
+            lp.enabled = false;
+            slots.Add(new Slot { Src = s, Lp = lp, EndAt = -1f });
+        }
+        for (int i = 0; i < sfxSources; i++)
+        {
+            var go = new GameObject("Sfx " + i);
+            go.transform.SetParent(root, false);
+            var s = go.AddComponent<AudioSource>();
+            Spatial(s);
+            sfx.Add(s);
+        }
+    }
+
+    void Spatial(AudioSource s)
+    {
+        s.playOnAwake = false;
+        s.spatialBlend = 1f;
+        s.dopplerLevel = 0f;
+        s.spread = 0f;
+        s.rolloffMode = AudioRolloffMode.Logarithmic;
+        s.minDistance = 0.3f;
+        s.maxDistance = maxDistanceM;
+    }
+
+    void Start()
+    {
+        if (FindAnyObjectByType<AudioListener>() == null && Camera.main != null)
+        {
+            Camera.main.gameObject.AddComponent<AudioListener>();
+            Debug.Log("[GOLIATH voice] no AudioListener in the scene: added one to the main camera");
+        }
+        StartCoroutine(Build());
+    }
+
+    // ---------------------------------------------------------------- per-creature voice
+
+    /// <summary>At spawn: the creature's theme row and its pitch (small = higher, the id nudges it).</summary>
+    public void Assign(Ghost g, Bestiary.Record rec)
+    {
+        int theme = 0;
+        if (rec != null)
+            for (int i = 0; i < Timbres.Length; i++)
+                if (Timbres[i].Theme == rec.theme) theme = i;
+        g.VoiceTheme = theme;
+        float size = rec != null && rec.size > 0f ? rec.size : 1f;
+        float id = rec != null ? rec.id : 0;
+        float jitter = 0.93f + 0.14f * Frac(id * 0.618034f);
+        g.VoicePitch = Mathf.Clamp(Mathf.Pow(size, -0.42f) * jitter, 0.62f, 1.5f);
+    }
+
+    static float Frac(float x) => x - Mathf.Floor(x);
+
+    /// <summary>Is this one of the broken ones? Brief 29's smug ghosts will answer false here and never plead.</summary>
+    static bool Pleads(Ghost g) => true;
+
+    // ---------------------------------------------------------------- requests
+
+    /// <summary>A ghost says kind. True when it got a voice (a free one, its own lower one, or a farther,
+    /// lower one stolen); false when the budget refused (counted, summarised).</summary>
+    public bool Say(Ghost g, VoiceKind kind, int variant = -1)
+    {
+        if (g == null) return false;
+        AudioClip clip = Clip(g.VoiceTheme, kind, ref variant);
+        if (clip == null)
+        {
+            refused[(int)kind]++;
+            return false;
+        }
+        float now = Time.unscaledTime;
+        Vector3 eye = factory.HeadWorld;
+        float dist = Vector3.Distance(g.Centre, eye);
+        float score = KindPrio[(int)kind] - 0.6f * dist;
+        Slot pick = null;
+        for (int i = 0; i < slots.Count; i++)
+            if (slots[i].G == g && slots[i].EndAt > now) pick = slots[i];
+        if (pick != null)
+        {
+            if (KindPrio[(int)kind] < pick.Prio) return Refuse(kind);
+        }
+        else
+        {
+            if (kind == VoiceKind.Moan && Count(VoiceKind.Moan, now) >= maxMoans) return Refuse(kind);
+            if (kind == VoiceKind.Plea && Count(VoiceKind.Plea, now) >= maxPleas) return Refuse(kind);
+            float worst = float.PositiveInfinity;
+            for (int i = 0; i < slots.Count; i++)
+            {
+                Slot s = slots[i];
+                if (s.EndAt <= now)
+                {
+                    pick = s;
+                    break;
+                }
+                float sd = s.G != null ? Vector3.Distance(s.Src.transform.position, eye) : 0f;
+                float ss = s.Prio - 0.6f * sd;
+                if (ss < worst)
+                {
+                    worst = ss;
+                    pick = s;
+                }
+            }
+            if (pick != null && pick.EndAt > now && score <= worst + 0.5f) return Refuse(kind);
+        }
+        Play(pick, g, kind, variant, clip, now);
+        g.VoiceAt = now;
+        played[(int)kind]++;
+        int busy = Count(null, now);
+        if (busy > peak) peak = busy;
+        if (logged < logFirst)
+        {
+            logged++;
+            Debug.Log($"[GOLIATH voice] t={now:F2}: {Name(kind, variant)} from {g.name} ({Timbres[g.VoiceTheme].Theme}, pitch {g.VoicePitch:F2}) " +
+                      $"{dist:F1} m {Bearing(g.Centre)}, {busy}/{maxVoices} voices");
+        }
+        return true;
+    }
+
+    bool Refuse(VoiceKind kind)
+    {
+        refused[(int)kind]++;
+        return false;
+    }
+
+    /// <summary>KillJuice: the nearest two of the killed burst, then gurgle as they die.</summary>
+    public void Killed(IReadOnlyList<Ghost> killed)
+    {
+        Vector3 eye = factory.HeadWorld;
+        Ghost a = null, b = null;
+        float da = float.PositiveInfinity, db = float.PositiveInfinity;
+        for (int i = 0; i < killed.Count; i++)
+        {
+            float d = (killed[i].transform.position - eye).sqrMagnitude;
+            if (d < da)
+            {
+                b = a; db = da;
+                a = killed[i]; da = d;
+            }
+            else if (d < db)
+            {
+                b = killed[i]; db = d;
+            }
+        }
+        if (a != null) Chain(a);
+        if (b != null) Chain(b);
+    }
+
+    void Chain(Ghost g)
+    {
+        if (!Say(g, VoiceKind.Burst)) return;
+        for (int i = 0; i < slots.Count; i++)
+        {
+            if (slots[i].G != g || slots[i].Kind != VoiceKind.Burst) continue;
+            slots[i].HasNext = true;
+            slots[i].Next = VoiceKind.Death;
+        }
+    }
+
+    /// <summary>A non-voice sound at a world point (the seal's chime, a pop, a bang, the dirt).</summary>
+    public void Play(Sfx s, Vector3 at, float volume = 1f, float pitch = 1f)
+    {
+        AudioClip c = sfxClips[(int)s];
+        if (c == null) return;
+        AudioSource best = sfx[0];
+        float bestLeft = float.PositiveInfinity;
+        for (int i = 0; i < sfx.Count; i++)
+        {
+            AudioSource a = sfx[i];
+            float left = a.isPlaying && a.clip != null ? a.clip.length - a.time : 0f;
+            if (left < bestLeft)
+            {
+                bestLeft = left;
+                best = a;
+            }
+        }
+        best.Stop();
+        best.transform.position = at;
+        best.clip = c;
+        best.pitch = pitch;
+        best.volume = Mathf.Clamp01(volume * master);
+        best.minDistance = s == Sfx.Chime ? 0.5f : 0.4f;
+        best.Play();
+    }
+
+    void Play(Slot s, Ghost g, VoiceKind kind, int variant, AudioClip clip, float now)
+    {
+        s.Src.Stop();
+        s.G = g;
+        s.Kind = kind;
+        s.Variant = variant;
+        s.Prio = KindPrio[(int)kind];
+        s.HasNext = false;
+        s.Src.clip = clip;
+        float pitch = g.VoicePitch * (0.97f + 0.06f * Random.value);
+        s.Src.pitch = pitch;
+        s.Src.volume = Mathf.Clamp01(KindGain[(int)kind] * master);
+        s.Src.minDistance = KindNearM[(int)kind] * roomK;
+        s.Src.maxDistance = maxDistanceM * roomK;
+        s.Src.transform.position = g.Centre;
+        Muffle(s);
+        s.Src.Play();
+        s.EndAt = now + clip.length / Mathf.Max(pitch, 0.1f);
+    }
+
+    void Muffle(Slot s)
+    {
+        float cut = s.G == null ? 22000f : s.G.Entombed ? 650f : s.G.Trapped ? 1600f : 22000f;
+        s.Lp.enabled = cut < 20000f;
+        s.Lp.cutoffFrequency = cut;
+    }
+
+    AudioClip Clip(int theme, VoiceKind kind, ref int variant)
+    {
+        if (!built && clips == null) return null;
+        if (kind == VoiceKind.Plea)
+        {
+            if (variant < 0) variant = Random.Range(0, PleaVariants);
+            return pleas[theme, variant % PleaVariants];
+        }
+        return clips[theme, (int)kind];
+    }
+
+    int Count(VoiceKind? kind, float now)
+    {
+        int n = 0;
+        for (int i = 0; i < slots.Count; i++)
+            if (slots[i].EndAt > now && (kind == null || slots[i].Kind == kind.Value)) n++;
+        return n;
+    }
+
+    static string Name(VoiceKind k, int variant) => k == VoiceKind.Plea ? $"plea ({PleaNames[variant % PleaVariants]})" : k.ToString().ToLowerInvariant();
+
+    string Bearing(Vector3 p)
+    {
+        Transform head = recognizer != null ? recognizer.Head : null;
+        if (head == null) return "";
+        Vector3 d = p - head.position;
+        d.y = 0f;
+        Vector3 f = head.forward;
+        f.y = 0f;
+        float a = Vector3.SignedAngle(f, d, Vector3.up);
+        return Mathf.Abs(a) < 35f ? "ahead" : Mathf.Abs(a) > 135f ? "BEHIND" : a > 0f ? "to the right" : "to the left";
+    }
+
+    // ---------------------------------------------------------------- the director
+
+    void Update()
+    {
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        float now = Time.unscaledTime;
+        for (int i = 0; i < slots.Count; i++)
+        {
+            Slot s = slots[i];
+            if (s.EndAt <= now)
+            {
+                if (s.HasNext && s.G != null)
+                {
+                    s.HasNext = false;
+                    int v = -1;
+                    AudioClip c = Clip(s.G.VoiceTheme, s.Next, ref v);
+                    if (c != null) Play(s, s.G, s.Next, v, c, now);
+                }
+                continue;
+            }
+            if (s.G != null) // a destroyed ghost compares null: its last words stay where it was
+            {
+                s.Src.transform.position = s.G.Centre;
+                Muffle(s);
+            }
+        }
+        if (built)
+        {
+            if (now >= nextScale) RoomScale(now);
+            Direct(now);
+        }
+        if (now >= nextSummary)
+        {
+            nextSummary = now + summaryEveryS;
+            if (built) Summary(now);
+        }
+        FrameCost.Add(FrameCost.Voice, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+    }
+
+    /// <summary>Per-room scale: the near distance and the rolloff follow how far the ghosts come from.</summary>
+    void RoomScale(float now)
+    {
+        nextScale = now + 1f;
+        IReadOnlyList<Ghost> live = factory.Live;
+        Vector3 eye = factory.HeadWorld;
+        float far = 0f;
+        for (int i = 0; i < live.Count; i++) far = Mathf.Max(far, Flat(live[i].transform.position - eye));
+        if (far > 0f) roomK = Mathf.Lerp(roomK, Mathf.Clamp(far / 3f, 0.7f, 1.6f), 0.5f);
+    }
+
+    void Direct(float now)
+    {
+        IReadOnlyList<Ghost> live = factory.Live;
+        if (live.Count == 0) return;
+        Vector3 eye = factory.HeadWorld;
+        Transform head = recognizer != null ? recognizer.Head : null;
+        Vector3 fwd = head != null ? head.forward : Vector3.forward;
+        fwd.y = 0f;
+        fwd = fwd.sqrMagnitude > 1e-6f ? fwd.normalized : Vector3.forward;
+
+        if (now >= nextPlea)
+        {
+            nextPlea = now + Random.Range(pleaGapS.x, pleaGapS.y);
+            cand.Clear();
+            candW.Clear();
+            for (int i = 0; i < live.Count; i++)
+            {
+                Ghost g = live[i];
+                if (!Free(g) || !Pleads(g) || now - g.VoiceAt < ambientRestS) continue;
+                Vector3 d = g.transform.position - eye;
+                float fd = Flat(d);
+                if (fd < 0.7f) continue;
+                float ahead = Vector3.Dot(new Vector3(d.x, 0f, d.z) / fd, fwd);
+                cand.Add(g);
+                candW.Add(ahead < 0.5f ? 3f : 1f); // out of view: you hear it and turn
+            }
+            Ghost p = Weighted();
+            if (p != null) Say(p, VoiceKind.Plea);
+        }
+        if (now >= nextMoan)
+        {
+            nextMoan = now + Random.Range(moanGapS.x, moanGapS.y);
+            Ghost best = null;
+            float bd = float.PositiveInfinity;
+            for (int i = 0; i < live.Count; i++)
+            {
+                Ghost g = live[i];
+                if (!Free(g) || g.Standing || now - g.VoiceAt < ambientRestS) continue;
+                float d = (g.transform.position - eye).sqrMagnitude * (0.6f + Random.value); // the near ones, not always the nearest
+                if (d < bd)
+                {
+                    bd = d;
+                    best = g;
+                }
+            }
+            if (best != null) Say(best, VoiceKind.Moan);
+        }
+        if (now >= nextMutter)
+        {
+            nextMutter = now + Random.Range(mutterGapS.x, mutterGapS.y);
+            cand.Clear();
+            candW.Clear();
+            for (int i = 0; i < live.Count; i++)
+            {
+                Ghost g = live[i];
+                if (!Free(g) || !g.Standing || now - g.VoiceAt < ambientRestS) continue;
+                cand.Add(g);
+                candW.Add(1f);
+            }
+            Ghost m = Weighted();
+            if (m != null) Say(m, VoiceKind.Mutter);
+        }
+    }
+
+    static bool Free(Ghost g) => g != null && g.Alive && !g.Held && !g.Trapped && !g.Entombed && !g.Burrowing;
+
+    Ghost Weighted()
+    {
+        float sum = 0f;
+        for (int i = 0; i < candW.Count; i++) sum += candW[i];
+        if (sum <= 0f) return null;
+        float r = Random.value * sum;
+        for (int i = 0; i < cand.Count; i++)
+        {
+            r -= candW[i];
+            if (r <= 0f) return cand[i];
+        }
+        return cand[cand.Count - 1];
+    }
+
+    void Summary(float now)
+    {
+        var sb = new System.Text.StringBuilder(200);
+        int total = 0;
+        for (int k = 0; k < played.Length; k++)
+        {
+            if (played[k] == 0 && refused[k] == 0) continue;
+            VoiceKind kind = (VoiceKind)k;
+            sb.Append(sb.Length > 0 ? ", " : "").Append(kind.ToString().ToLowerInvariant()).Append(' ').Append(played[k]);
+            if (refused[k] > 0) sb.Append(" (").Append(refused[k]).Append(" refused)");
+            total += played[k];
+            played[k] = 0;
+            refused[k] = 0;
+        }
+        Debug.Log($"[GOLIATH voice] t={now:F2}: last {summaryEveryS:F0} s: {total} voices{(sb.Length > 0 ? ": " + sb : "")}; " +
+                  $"playing {Count(null, now)}/{maxVoices}, peak {peak}, room scale {roomK:F2}, live {factory.Live.Count}");
+        peak = 0;
+    }
+
+    static float Flat(Vector3 v) => Mathf.Sqrt(v.x * v.x + v.z * v.z);
+
+    // ---------------------------------------------------------------- synthesis
+
+    struct Seg
+    {
+        public float Dur, P0, P1, Voice, Breath, Amp, Glide;
+        public Vector3 F;
+    }
+
+    // formants F1, F2, F3 (Hz)
+    static readonly Vector3 A = new Vector3(730, 1090, 2440), E = new Vector3(530, 1840, 2480), I = new Vector3(270, 2290, 3010),
+                            O = new Vector3(570, 840, 2410), U = new Vector3(300, 870, 2240), Uh = new Vector3(500, 1500, 2500),
+                            M = new Vector3(280, 1000, 2300), N = new Vector3(280, 1700, 2600), L = new Vector3(360, 1300, 2700),
+                            R = new Vector3(490, 1350, 1690), S = new Vector3(3000, 5000, 6500), Sh = new Vector3(1800, 2600, 3500);
+
+    /// <summary>A phoneme-by-phoneme script, rendered by Render.</summary>
+    class Script
+    {
+        public readonly List<Seg> Segs = new List<Seg>();
+        public float Tail = 0.5f;
+        public float LowpassHz = 0f;   // 0 = the theme's
+        public float ExtraFry, ExtraGurgle, ExtraDrive, ExtraTremHz, ExtraTremDepth;
+
+        /// <summary>Voiced: dur s, formants, pitch from p0 to p1 (x the theme's f0).</summary>
+        public Script V(float dur, Vector3 f, float p0, float p1, float amp = 1f, float breath = 0.15f, float glide = 0.04f, float voice = 1f)
+        {
+            Segs.Add(new Seg { Dur = dur, F = f, P0 = p0, P1 = p1, Amp = amp, Breath = breath, Glide = glide, Voice = voice });
+            return this;
+        }
+
+        /// <summary>Unvoiced: breath through the formants (h, s, a gasp, a plosive's burst).</summary>
+        public Script H(float dur, Vector3 f, float amp)
+        {
+            float p = Segs.Count > 0 ? Segs[Segs.Count - 1].P1 : 1f;
+            Segs.Add(new Seg { Dur = dur, F = f, P0 = p, P1 = p, Amp = amp, Breath = 1f, Glide = 0.01f, Voice = 0f });
+            return this;
+        }
+
+        public Script Gap(float dur)
+        {
+            float p = Segs.Count > 0 ? Segs[Segs.Count - 1].P1 : 1f;
+            Vector3 f = Segs.Count > 0 ? Segs[Segs.Count - 1].F : Uh;
+            Segs.Add(new Seg { Dur = dur, F = f, P0 = p, P1 = p, Amp = 0f, Breath = 0f, Glide = 0.02f, Voice = 0f });
+            return this;
+        }
+    }
+
+    Script ScriptFor(VoiceKind k, int theme, System.Random r)
+    {
+        var s = new Script();
+        switch (k)
+        {
+            case VoiceKind.Moan: // a slow wrong "oooh-aaah", sagging
+                s.Gap(0.04f).V(0.5f, U, 0.95f, 1.02f, 0.55f, 0.35f, 0.2f).V(0.9f, O, 1.02f, 0.9f, 1f, 0.25f, 0.4f)
+                 .V(0.8f, A, 0.92f, 0.72f, 0.8f, 0.3f, 0.5f).V(0.45f, U, 0.72f, 0.64f, 0.3f, 0.55f, 0.3f);
+                s.Tail = 0.6f;
+                break;
+            case VoiceKind.Mutter: // low half-syllables to itself
+                {
+                    Vector3[] ph = { Uh, M, N, O, Uh };
+                    int n = 4 + r.Next(3);
+                    for (int i = 0; i < n; i++)
+                    {
+                        float p = 0.82f + 0.12f * (float)r.NextDouble();
+                        s.V(0.1f + 0.1f * (float)r.NextDouble(), ph[r.Next(ph.Length)], p, p - 0.05f, 0.5f + 0.3f * (float)r.NextDouble(), 0.35f, 0.03f);
+                        s.Gap(0.04f + 0.12f * (float)r.NextDouble());
+                    }
+                    s.Tail = 0.4f;
+                    break;
+                }
+            case VoiceKind.Spotted: // an ingressive gasp, then a creak
+                s.H(0.15f, U, 0.3f).H(0.15f, O, 0.6f).H(0.16f, A, 1f).Gap(0.03f).V(0.2f, A, 1.3f, 1.05f, 0.7f, 0.5f);
+                s.ExtraFry = 0.4f;
+                s.Tail = 0.4f;
+                break;
+            case VoiceKind.Scream: // dangling: a shaking "aAAAH" that cracks
+                s.V(0.15f, E, 2.0f, 2.4f, 0.6f, 0.4f).V(0.6f, A, 2.5f, 2.85f, 1f, 0.35f, 0.08f).V(0.35f, A, 2.6f, 1.9f, 0.7f, 0.5f, 0.1f);
+                s.ExtraDrive = 0.5f;
+                s.ExtraTremHz = 8f;
+                s.ExtraTremDepth = 0.25f;
+                s.Tail = 0.4f;
+                break;
+            case VoiceKind.Trapped: // panicked "uh! uh! uh!" inside the glass, rattling
+                for (int i = 0; i < 4; i++) s.V(0.09f, Uh, 1.75f - 0.05f * i, 1.5f, 1f, 0.4f, 0.02f).Gap(0.11f + 0.04f * (float)r.NextDouble());
+                s.V(0.25f, U, 1.4f, 1.0f, 0.6f, 0.45f);
+                s.LowpassHz = 1400f;
+                s.ExtraFry = 0.35f;
+                s.Tail = 0.3f;
+                break;
+            case VoiceKind.Burst: // a wet splat and a cut-off squeal
+                s.H(0.04f, A, 1f).V(0.12f, I, 3.2f, 1.6f, 0.8f, 0.6f, 0.02f).H(0.1f, U, 0.4f);
+                s.LowpassHz = 3000f;
+                s.ExtraGurgle = 0.5f;
+                s.Tail = 0.2f;
+                break;
+            case VoiceKind.Death: // the gurgle: a throat filling
+                s.V(0.25f, O, 1.0f, 0.8f, 0.9f, 0.4f).V(0.5f, U, 0.7f, 0.45f, 0.7f, 0.3f, 0.2f).V(0.35f, U, 0.45f, 0.35f, 0.4f, 0.5f);
+                s.ExtraFry = 0.7f;
+                s.ExtraGurgle = 0.6f;
+                s.Tail = 0.35f;
+                break;
+            case VoiceKind.Shriek: // repelled: a thin "eeee!"
+                s.V(0.12f, I, 2.8f, 3.4f, 0.7f, 0.3f).V(0.4f, I, 3.4f, 3.65f, 1f, 0.3f).V(0.25f, E, 3.2f, 2.4f, 0.6f, 0.5f, 0.08f);
+                s.ExtraDrive = 0.3f;
+                s.Tail = 0.3f;
+                break;
+        }
+        return s;
+    }
+
+    Script PleaScript(int variant, int theme, System.Random r)
+    {
+        var s = new Script();
+        switch (variant)
+        {
+            case 0: // "help ... HELP!"
+                s.H(0.07f, E, 0.5f).V(0.2f, E, 1.55f, 1.7f, 0.9f, 0.35f, 0.03f).V(0.07f, L, 1.7f, 1.6f, 0.6f).Gap(0.06f).H(0.025f, A, 0.7f)
+                 .Gap(0.32f)
+                 .H(0.08f, E, 0.6f).V(0.32f, E, 1.95f, 2.25f, 1f, 0.4f, 0.03f).V(0.08f, L, 2.2f, 2.0f, 0.6f).Gap(0.06f).H(0.03f, A, 0.8f);
+                s.Tail = 0.8f;
+                break;
+            case 1: // "pleeease ... pleease"
+                s.H(0.02f, U, 0.6f).V(0.06f, L, 1.45f, 1.45f, 0.5f).V(0.55f, I, 1.5f, 1.2f, 1f, 0.35f, 0.05f).H(0.14f, S, 0.45f)
+                 .Gap(0.25f)
+                 .H(0.02f, U, 0.4f).V(0.05f, L, 1.3f, 1.3f, 0.4f).V(0.6f, I, 1.3f, 1.0f, 0.7f, 0.5f, 0.05f).H(0.12f, S, 0.3f);
+                s.ExtraTremHz = 6f;
+                s.ExtraTremDepth = 0.2f;
+                s.Tail = 0.7f;
+                break;
+            case 2: // sobbing: stuttered gasps, then "uh-huh-huhhh" falling
+                s.H(0.09f, A, 0.5f).Gap(0.05f).H(0.09f, A, 0.6f).Gap(0.05f).H(0.12f, A, 0.8f)
+                 .V(0.22f, Uh, 1.4f, 1.25f, 0.9f, 0.5f).Gap(0.07f).V(0.18f, Uh, 1.3f, 1.15f, 0.8f, 0.5f).Gap(0.07f)
+                 .V(0.45f, U, 1.2f, 0.9f, 0.7f, 0.55f, 0.1f);
+                s.Tail = 0.7f;
+                break;
+            case 3: // whimpering: a nasal "nnnn-ee-nnnn" up and down
+                s.V(0.35f, N, 2.0f, 2.4f, 0.5f, 0.2f).V(0.25f, I, 2.4f, 2.1f, 0.6f, 0.25f).V(0.5f, N, 2.1f, 1.7f, 0.45f, 0.3f, 0.1f);
+                s.ExtraTremHz = 7f;
+                s.ExtraTremDepth = 0.3f;
+                s.Tail = 0.6f;
+                break;
+            default: // a name called into the dark: "Maa-ryyy..." or "Jo-ohhn..."
+                if (theme % 2 == 0)
+                    s.V(0.08f, M, 1.3f, 1.35f, 0.4f).V(0.45f, A, 1.35f, 1.45f, 1f, 0.3f).V(0.1f, R, 1.45f, 1.3f, 0.7f)
+                     .V(0.55f, I, 1.3f, 1.05f, 0.8f, 0.4f, 0.08f);
+                else
+                    s.H(0.05f, Sh, 0.5f).V(0.5f, O, 1.4f, 1.5f, 1f, 0.3f).V(0.35f, U, 1.5f, 1.2f, 0.8f, 0.35f, 0.1f)
+                     .V(0.3f, N, 1.2f, 1.05f, 0.5f, 0.3f);
+                s.Tail = 1.1f;
+                break;
+        }
+        return s;
+    }
+
+    IEnumerator Build()
+    {
+        yield return null; // after the first frame: the scene is up
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var frame = new System.Diagnostics.Stopwatch();
+        int frames = 1;
+        frame.Start();
+        // what the first wave needs first: the pleas and the moans, then the rest
+        var jobs = new List<(int theme, int kind, int variant)>();
+        for (int t = 0; t < Timbres.Length; t++)
+            for (int v = 0; v < PleaVariants; v++) jobs.Add((t, (int)VoiceKind.Plea, v));
+        for (int t = 0; t < Timbres.Length; t++) jobs.Add((t, (int)VoiceKind.Moan, 0));
+        VoiceKind[] rest = { VoiceKind.Spotted, VoiceKind.Scream, VoiceKind.Burst, VoiceKind.Death, VoiceKind.Shriek, VoiceKind.Trapped, VoiceKind.Mutter };
+        for (int t = 0; t < Timbres.Length; t++)
+            foreach (VoiceKind k in rest) jobs.Add((t, (int)k, 0));
+        for (int j = 0; j < 5; j++) jobs.Add((-1, j, 0));
+        built = false;
+        for (int j = 0; j < jobs.Count; j++)
+        {
+            var job = jobs[j];
+            var rnd = new System.Random(2700 + job.theme * 31 + job.kind * 7 + job.variant);
+            float[] data;
+            string nm;
+            if (job.theme < 0)
+            {
+                data = RenderSfx((Sfx)job.kind);
+                nm = "Sfx " + (Sfx)job.kind;
+            }
+            else
+            {
+                Timbre tb = Timbres[job.theme];
+                Script sc = job.kind == (int)VoiceKind.Plea ? PleaScript(job.variant, job.theme, rnd) : ScriptFor((VoiceKind)job.kind, job.theme, rnd);
+                data = Render(sc, tb, rnd);
+                nm = $"{tb.Theme} {(VoiceKind)job.kind}{(job.kind == (int)VoiceKind.Plea ? " " + PleaNames[job.variant] : "")}";
+            }
+            AudioClip clip = AudioClip.Create(nm, data.Length, 1, sampleRate, false);
+            clip.SetData(data, 0);
+            if (job.theme < 0) sfxClips[job.kind] = clip;
+            else if (job.kind == (int)VoiceKind.Plea) pleas[job.theme, job.variant] = clip;
+            else clips[job.theme, job.kind] = clip;
+            clipCount++;
+            samples += data.Length;
+            if (j == Timbres.Length * (PleaVariants + 1) - 1) built = true; // pleas and moans: the director can start
+            if (frame.Elapsed.TotalMilliseconds >= buildBudgetMs)
+            {
+                frames++;
+                yield return null;
+                frame.Restart();
+            }
+        }
+        built = true;
+        Debug.Log($"[GOLIATH voice] bank built: {clipCount} clips ({Timbres.Length} themes x {7 + 1 + PleaVariants} + 5 sfx), " +
+                  $"{samples / (float)sampleRate:F0} s of audio at {sampleRate} Hz ({samples * 4 / 1048576f:F1} MB), " +
+                  $"{watch.ElapsedMilliseconds} ms wall over {frames} frames (budget {buildBudgetMs:F0} ms/frame), {maxVoices} voice sources");
+    }
+
+    /// <summary>One script through one theme's throat, normalised. The formant coefficients are refreshed
+    /// every 16 samples; the reverb is a 4-comb, 2-allpass Schroeder room.</summary>
+    float[] Render(Script sc, Timbre tb, System.Random rnd)
+    {
+        float sr = sampleRate;
+        float dur = 0f;
+        for (int i = 0; i < sc.Segs.Count; i++) dur += sc.Segs[i].Dur;
+        float tail = sc.Tail * (0.4f + tb.Reverb);
+        int n = Mathf.CeilToInt((dur + tail) * sr);
+        var o = new float[n];
+        float fry = Mathf.Clamp01(tb.Fry + sc.ExtraFry);
+        float gurgle = Mathf.Clamp01(tb.Gurgle + sc.ExtraGurgle);
+        float trHz = sc.ExtraTremHz > 0f ? sc.ExtraTremHz : tb.TremHz;
+        float trD = Mathf.Max(sc.ExtraTremDepth, tb.TremDepth);
+        uint seed = (uint)rnd.Next(1, int.MaxValue);
+
+        int seg = 0;
+        float segStart = 0f;
+        Seg cur = sc.Segs[0];
+        float f0 = cur.P0 * tb.F0, amp = 0f, voice = cur.Voice, breath = cur.Breath;
+        Vector3 F = cur.F * tb.FormantK;
+        double phase = 0.0, subPhase = 0.0;
+        float periodMul = 1f, pulseAmp = 1f, gPrev = 0f;
+        float r1a = 0, r1b = 0, r1c = 0, r2a = 0, r2b = 0, r2c = 0, r3a = 0, r3b = 0, r3c = 0;
+        float y11 = 0, y12 = 0, y21 = 0, y22 = 0, y31 = 0, y32 = 0;
+        float aP = 1f - Mathf.Exp(-1f / (0.03f * sr)), aA = 1f - Mathf.Exp(-1f / (0.012f * sr)), aV = 1f - Mathf.Exp(-1f / (0.015f * sr));
+        float bubT = -1f, bubDur = 0f, bubF = 0f, crack = 0f, chatPh = 0f, chat = 0f, gate = 1f, gateT = 0f, gateTarget = 1f;
+        float drift = 0f, driftT = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / sr;
+            while (seg < sc.Segs.Count - 1 && t >= segStart + sc.Segs[seg].Dur)
+            {
+                segStart += sc.Segs[seg].Dur;
+                seg++;
+            }
+            bool over = t >= dur;
+            cur = sc.Segs[seg];
+            float k = over ? 1f : Mathf.Clamp01((t - segStart) / Mathf.Max(cur.Dur, 1e-4f));
+            // slow, wrong: a wandering pitch drift and a little vibrato
+            driftT -= 1f / sr;
+            if (driftT <= 0f)
+            {
+                driftT = 0.12f;
+                drift = Mathf.Lerp(drift, (Rand(ref seed) * 2f - 1f) * 0.035f, 0.5f);
+            }
+            float vib = 0.012f * Mathf.Sin(2f * Mathf.PI * 5.1f * t) + drift;
+            float targetP = Mathf.Lerp(cur.P0, cur.P1, k) * tb.F0 * (1f + vib);
+            f0 += (targetP - f0) * aP;
+            amp += ((over ? 0f : cur.Amp) - amp) * aA;
+            voice += (cur.Voice * (1f - 0.75f * tb.Breath) - voice) * aV;
+            breath += (Mathf.Max(cur.Breath, tb.Breath) - breath) * aV;
+            if ((i & 15) == 0)
+            {
+                float aF = 1f - Mathf.Exp(-16f / (Mathf.Max(cur.Glide, 0.005f) * sr));
+                F += (cur.F * tb.FormantK - F) * aF;
+                Reso(F.x, 80f, sr, out r1a, out r1b, out r1c);
+                Reso(F.y, 100f, sr, out r2a, out r2b, out r2c);
+                Reso(F.z, 150f, sr, out r3a, out r3b, out r3c);
+            }
+            // the glottis: a Rosenberg pulse, differentiated; fry jitters periods and skips pulses
+            phase += f0 * periodMul / sr;
+            if (phase >= 1.0)
+            {
+                phase -= 1.0;
+                periodMul = 1f + fry * 0.3f * (Rand(ref seed) - 0.5f);
+                pulseAmp = Rand(ref seed) < fry * 0.25f ? 0.1f : 1f - fry * 0.3f * Rand(ref seed);
+            }
+            float p = (float)phase;
+            float g = p < 0.45f ? 0.5f * (1f - Mathf.Cos(Mathf.PI * p / 0.45f)) : p < 0.6f ? Mathf.Cos(0.5f * Mathf.PI * (p - 0.45f) / 0.15f) : 0f;
+            float src = (g - gPrev) * (sr / Mathf.Max(f0, 40f)) * 0.08f * pulseAmp;
+            gPrev = g;
+            float noise = Rand(ref seed) * 2f - 1f;
+            float exc = voice * src + breath * noise * 0.32f * (0.6f + 0.4f * g);
+            if (tb.Sub > 0f)
+            {
+                subPhase += 0.5f * f0 / sr;
+                exc += tb.Sub * 0.25f * voice * (float)System.Math.Sin(2.0 * System.Math.PI * subPhase);
+            }
+            // the vocal tract: three formants in cascade
+            float y = r1a * exc + r1b * y11 + r1c * y12; y12 = y11; y11 = y;
+            float z = r2a * y + r2b * y21 + r2c * y22; y22 = y21; y21 = z;
+            float w = r3a * z + r3b * y31 + r3c * y32; y32 = y31; y31 = w;
+            // the theme's texture
+            if (gurgle > 0f)
+            {
+                if (bubT < 0f && Rand(ref seed) < gurgle * 28f / sr)
+                {
+                    bubT = 0f;
+                    bubDur = 0.015f + 0.03f * Rand(ref seed);
+                    bubF = 250f + 500f * Rand(ref seed);
+                }
+                if (bubT >= 0f)
+                {
+                    float bk = bubT / bubDur;
+                    float env = Mathf.Sin(Mathf.PI * bk);
+                    w = w * (1f - 0.55f * gurgle * env) + 0.5f * gurgle * env * amp * Mathf.Sin(2f * Mathf.PI * bubF * (1f + 2.5f * bk) * bubT);
+                    bubT += 1f / sr;
+                    if (bubT >= bubDur) bubT = -1f;
+                }
+            }
+            if (tb.Crackle > 0f)
+            {
+                if (Rand(ref seed) < tb.Crackle * 70f / sr) crack = (Rand(ref seed) < 0.5f ? -1f : 1f) * (0.4f + 0.6f * Rand(ref seed));
+                w += crack * 0.6f * (0.3f + amp);
+                crack *= 0.82f;
+            }
+            if (tb.Chatter > 0f)
+            {
+                chatPh += 13f / sr;
+                if (chatPh >= 1f)
+                {
+                    chatPh -= 1f;
+                    chat = 1f;
+                }
+                w += chat * noise * tb.Chatter * 0.5f * (0.3f + amp);
+                chat *= 0.93f;
+            }
+            if (tb.Stutter > 0f)
+            {
+                gateT -= 1f / sr;
+                if (gateT <= 0f)
+                {
+                    gateT = 0.05f + 0.06f * Rand(ref seed);
+                    gateTarget = Rand(ref seed) < tb.Stutter * 0.45f ? 0.1f : 1f;
+                }
+                gate += (gateTarget - gate) * 0.01f;
+                w *= gate;
+            }
+            if (tb.Ring > 0f) w = w * (1f - tb.Ring) + w * tb.Ring * Mathf.Sin(2f * Mathf.PI * 93f * t) * 1.6f;
+            if (trD > 0f && trHz > 0f) w *= 1f - trD * (0.5f + 0.5f * Mathf.Sin(2f * Mathf.PI * trHz * t));
+            o[i] = w * amp;
+        }
+        Normalise(o, 1f);
+        // strain, muffling, the room
+        float drive = Mathf.Clamp01(tb.Drive + sc.ExtraDrive);
+        if (drive > 0f)
+        {
+            float d = 1f + drive * 4f, nd = 1f / Tanh(d);
+            for (int i = 0; i < n; i++) o[i] = Tanh(o[i] * d) * nd;
+        }
+        float lp = sc.LowpassHz > 0f ? Mathf.Min(sc.LowpassHz, tb.LowpassHz) : tb.LowpassHz;
+        Lowpass(o, lp, sr);
+        Reverb(o, tb.Reverb, tb.Theme == "The Grand Dead" ? 0.86f : 0.78f);
+        Normalise(o, 0.85f);
+        Fade(o, sr);
+        return o;
+    }
+
+    float[] RenderSfx(Sfx s)
+    {
+        float sr = sampleRate;
+        float len = s == Sfx.Chime ? 1.6f : s == Sfx.Pop ? 0.6f : s == Sfx.Bang ? 0.25f : s == Sfx.Dirt ? 0.7f : 0.7f;
+        int n = Mathf.CeilToInt(len * sr);
+        var o = new float[n];
+        uint seed = 27u + (uint)s * 101u;
+        float lpState = 0f, lp2 = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / sr;
+            float noise = Rand(ref seed) * 2f - 1f;
+            float v = 0f;
+            switch (s)
+            {
+                case Sfx.Chime:
+                    {
+                        // a glass bell struck three times rising (root, fifth, octave): the seal is cast
+                        float[] at = { 0f, 0.07f, 0.14f };
+                        float[] root = { 1320f, 1980f, 2640f };
+                        float[] ratio = { 1f, 2.76f, 5.4f, 8.93f };
+                        float[] dec = { 1.4f, 0.8f, 0.45f, 0.25f };
+                        float[] amp = { 1f, 0.5f, 0.28f, 0.14f };
+                        for (int strike = 0; strike < 3; strike++)
+                        {
+                            float tt = t - at[strike];
+                            if (tt < 0f) continue;
+                            for (int p = 0; p < 4; p++)
+                                v += amp[p] * Mathf.Exp(-tt / dec[p] * 3f) * Mathf.Sin(2f * Mathf.PI * root[strike] * ratio[p] * tt) * (1f - 0.25f * strike);
+                        }
+                        v *= 0.35f;
+                        break;
+                    }
+                case Sfx.Pop:
+                    {
+                        // the shell bursting: a crack, a falling squeak, a thump under it, glass sparkle after
+                        float crackEnv = t < 0.008f ? 1f - t / 0.008f : 0f;
+                        float f = Mathf.Lerp(1900f, 700f, Mathf.Clamp01(t / 0.05f));
+                        v = noise * crackEnv * 1.2f + Mathf.Sin(2f * Mathf.PI * f * t) * Mathf.Exp(-t * 45f) * 0.8f
+                            + Mathf.Sin(2f * Mathf.PI * 110f * t) * Mathf.Exp(-t * 22f) * 0.9f;
+                        for (int p = 0; p < 5; p++)
+                        {
+                            float tt = t - 0.02f - 0.035f * p;
+                            if (tt > 0f) v += 0.12f * Mathf.Exp(-tt * 30f) * Mathf.Sin(2f * Mathf.PI * (4200f + 900f * p) * tt);
+                        }
+                        break;
+                    }
+                case Sfx.Bang:
+                    {
+                        // a fist on the inside of the glass: muffled knock, a short glassy ring
+                        lpState += (noise - lpState) * 0.08f;
+                        v = lpState * Mathf.Exp(-t * 90f) * 3f + Mathf.Sin(2f * Mathf.PI * 210f * t) * Mathf.Exp(-t * 35f) * 0.8f
+                            + Mathf.Sin(2f * Mathf.PI * 1150f * t) * Mathf.Exp(-t * 18f) * 0.12f;
+                        break;
+                    }
+                case Sfx.Dirt:
+                    {
+                        // earth sliding: brown noise with grit, swelling and settling
+                        lpState += (noise - lpState) * 0.05f;
+                        lp2 += (lpState - lp2) * 0.2f;
+                        float env = Mathf.Sin(Mathf.PI * Mathf.Clamp01(t / len)) * (0.7f + 0.3f * Mathf.Sin(t * 37f));
+                        float grit = Rand(ref seed) < 0.004f ? (Rand(ref seed) * 2f - 1f) * 2f : 0f;
+                        v = (lp2 * 6f + grit * 0.4f) * env;
+                        break;
+                    }
+                default: // Thump: the grave closing
+                    {
+                        lpState += (noise - lpState) * 0.03f;
+                        v = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(90f, 48f, Mathf.Clamp01(t / 0.3f)) * t) * Mathf.Exp(-t * 7f)
+                            + lpState * Mathf.Exp(-t * 14f) * 4f;
+                        break;
+                    }
+            }
+            o[i] = v;
+        }
+        if (s == Sfx.Chime) Reverb(o, 0.45f, 0.8f);
+        if (s == Sfx.Pop || s == Sfx.Thump) Reverb(o, 0.25f, 0.75f);
+        Normalise(o, 0.9f);
+        Fade(o, sr);
+        return o;
+    }
+
+    /// <summary>A two-pole resonator at f Hz, bandwidth bw (Klatt: unity gain at DC).</summary>
+    static void Reso(float f, float bw, float sr, out float a, out float b, out float c)
+    {
+        f = Mathf.Min(f, sr * 0.45f);
+        float r = Mathf.Exp(-Mathf.PI * bw / sr);
+        b = 2f * r * Mathf.Cos(2f * Mathf.PI * f / sr);
+        c = -r * r;
+        a = 1f - b - c;
+    }
+
+    static void Lowpass(float[] o, float hz, float sr)
+    {
+        if (hz <= 0f || hz >= sr * 0.45f) return;
+        float a = 1f - Mathf.Exp(-2f * Mathf.PI * hz / sr);
+        float s1 = 0f, s2 = 0f;
+        for (int i = 0; i < o.Length; i++)
+        {
+            s1 += (o[i] - s1) * a;
+            s2 += (s1 - s2) * a;
+            o[i] = s2;
+        }
+    }
+
+    void Reverb(float[] o, float mix, float fb)
+    {
+        if (mix <= 0f) return;
+        float k = sampleRate / 24000f;
+        int[] cd = { (int)(709 * k), (int)(887 * k), (int)(983 * k), (int)(1049 * k) };
+        int[] ad = { (int)(241 * k), (int)(83 * k) };
+        var cb = new float[4][];
+        for (int i = 0; i < 4; i++) cb[i] = new float[cd[i]];
+        var ab = new float[2][];
+        for (int i = 0; i < 2; i++) ab[i] = new float[ad[i]];
+        var ci = new int[4];
+        var ai = new int[2];
+        var damp = new float[4];
+        for (int n = 0; n < o.Length; n++)
+        {
+            float x = o[n];
+            float acc = 0f;
+            for (int i = 0; i < 4; i++)
+            {
+                float y = cb[i][ci[i]];
+                damp[i] = y * 0.7f + damp[i] * 0.3f;
+                cb[i][ci[i]] = x + damp[i] * fb;
+                ci[i] = (ci[i] + 1) % cd[i];
+                acc += y;
+            }
+            acc *= 0.25f;
+            for (int i = 0; i < 2; i++)
+            {
+                float bv = ab[i][ai[i]];
+                float y = -0.6f * acc + bv;
+                ab[i][ai[i]] = acc + 0.6f * y;
+                ai[i] = (ai[i] + 1) % ad[i];
+                acc = y;
+            }
+            o[n] = x * (1f - 0.5f * mix) + acc * mix * 1.4f;
+        }
+    }
+
+    static void Normalise(float[] o, float peak)
+    {
+        float m = 1e-6f;
+        for (int i = 0; i < o.Length; i++) m = Mathf.Max(m, Mathf.Abs(o[i]));
+        float g = peak / m;
+        for (int i = 0; i < o.Length; i++) o[i] *= g;
+    }
+
+    static void Fade(float[] o, float sr)
+    {
+        int a = Mathf.Min((int)(0.003f * sr), o.Length / 2), b = Mathf.Min((int)(0.03f * sr), o.Length / 2);
+        for (int i = 0; i < a; i++) o[i] *= i / (float)a;
+        for (int i = 0; i < b; i++) o[o.Length - 1 - i] *= i / (float)b;
+    }
+
+    static float Tanh(float x)
+    {
+        float e = Mathf.Exp(2f * Mathf.Clamp(x, -10f, 10f));
+        return (e - 1f) / (e + 1f);
+    }
+
+    static float Rand(ref uint s)
+    {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        return (s & 0xFFFFFF) / 16777216f;
+    }
+}

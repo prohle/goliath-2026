@@ -712,6 +712,12 @@ public static class GoliathAssembly
         game.AddComponent<HandSmash>();
         game.AddComponent<GhostGear>();
         game.AddComponent<FrameStats>();
+        // Brief 27: the horror layer - the hands' shapes, the voices, the trap circle, the wards, the grave
+        game.AddComponent<HandPose>();
+        game.AddComponent<GhostVoices>();
+        game.AddComponent<TrapCircle>();
+        game.AddComponent<Wards>();
+        game.AddComponent<Grave>();
         SetSerialized(factory, "ghostMaterial", p => p.objectReferenceValue = ghost);
         SetSerialized(factory, "unlitMaterial", p => p.objectReferenceValue = unlit);
         SetSerialized(factory, "vertexColourMaterial", p => p.objectReferenceValue =
@@ -723,7 +729,7 @@ public static class GoliathAssembly
             for (int i = 0; i < glbs.Count; i++) p.GetArrayElementAtIndex(i).objectReferenceValue = glbs[i];
         });
         Done("Game at origin: FlickRecognizer, FlickSweep, GhostFactory, WaveManager, KillJuice, GameManager, " +
-             "RoomScene, GhostGrab, GhostHands, HandSmash, GhostGear, FrameStats; " +
+             "RoomScene, GhostGrab, GhostHands, HandSmash, GhostGear, FrameStats, HandPose, GhostVoices, TrapCircle, Wards, Grave; " +
              "GhostFactory ghostMaterial = M_Ghost, unlitMaterial = M_Unlit, models = " + glbs.Count + " glbs (" +
              CreatureCount(glbs) + " creatures)");
 
@@ -1082,13 +1088,16 @@ public static class GoliathAssembly
         }
 
         var game = GameObject.Find("Game");
-        check("Game has all twelve scripts", () =>
+        check("Game has all seventeen scripts", () =>
             game != null && game.GetComponent<FlickRecognizer>() != null && game.GetComponent<FlickSweep>() != null &&
             game.GetComponent<GhostFactory>() != null && game.GetComponent<WaveManager>() != null &&
             game.GetComponent<KillJuice>() != null && game.GetComponent<GameManager>() != null &&
             game.GetComponent<RoomScene>() != null && game.GetComponent<GhostGrab>() != null &&
             game.GetComponent<GhostHands>() != null && game.GetComponent<HandSmash>() != null &&
-            game.GetComponent<GhostGear>() != null && game.GetComponent<FrameStats>() != null);
+            game.GetComponent<GhostGear>() != null && game.GetComponent<FrameStats>() != null &&
+            game.GetComponent<HandPose>() != null && game.GetComponent<GhostVoices>() != null &&
+            game.GetComponent<TrapCircle>() != null && game.GetComponent<Wards>() != null && game.GetComponent<Grave>() != null);
+        check("GOLIATH/Arcane shader in Resources (the spell, the bubble, the wards)", () => Shader.Find("GOLIATH/Arcane") != null);
         var factory = game != null ? game.GetComponent<GhostFactory>() : null;
         check("GhostFactory ghostMaterial = M_Ghost, unlitMaterial = M_Unlit", () =>
         {

@@ -116,6 +116,7 @@ public class GhostGrab : MonoBehaviour
         public Transform Wrist;
         public readonly Transform[] Curl = new Transform[3];
         public Ghost Held;
+        public Ward Prop; // brief 27: garlic or the cross in the fingers
         public float HeldSince;
         public Vector3 Mid;
         public float Gap;
@@ -149,6 +150,7 @@ public class GhostGrab : MonoBehaviour
     FlickRecognizer recognizer;
     GameManager game;
     GhostGear gear;
+    Wards wards;
     float nextDiscovery;
 
     float GrabRadiusM => grabBaseM + grabPerHeight * factory.GhostHeightM;
@@ -160,6 +162,7 @@ public class GhostGrab : MonoBehaviour
         recognizer = GetComponent<FlickRecognizer>();
         game = GetComponent<GameManager>();
         gear = GetComponent<GhostGear>();
+        wards = GetComponent<Wards>();
     }
 
     void Update()
@@ -241,6 +244,11 @@ public class GhostGrab : MonoBehaviour
         if (!ok)
         {
             if (h.Held != null) Let(h, Vector3.zero); // tracking lost: it drops, unhurt
+            if (h.Prop != null)
+            {
+                wards.Let(h.Prop, Vector3.zero);
+                h.Prop = null;
+            }
             if (h.Pinching && logPinches) Debug.Log($"[GOLIATH grab] {Side(h)} t={Time.unscaledTime:F2}: tracking lost while pinched");
             h.Pinching = false;
             h.TrackedSince = -1f;
@@ -266,9 +274,13 @@ public class GhostGrab : MonoBehaviour
         float gd = float.PositiveInfinity, runnerUp = float.PositiveInfinity;
         // Brief 31: offer anything within the assist radius; whether it may be taken depends on the pinch age.
         Ghost g = gearHot ? null : Nearest(h, mid, GrabRadiusM * assistK, out gd, out runnerUp);
+        // Brief 27: a ward (garlic, the cross) under the pinch, when no ghost is nearer.
+        float wd = float.PositiveInfinity;
+        Ward w = h.Held == null && h.Prop == null && !gearHot && wards != null ? wards.Nearest(mid, out wd) : null;
+        if (w != null && g != null && gd < wd) w = null;
 
         bool byStrength = strength > grabStrength;
-        bool byGap = gap < proximityPinchM && (h.Held != null || g != null);
+        bool byGap = gap < proximityPinchM && (h.Held != null || g != null || w != null || h.Prop != null);
         bool closing = h.Held != null && h.CurlNow < squishCurlM + 0.02f && h.CurlNow < h.CurlAtGrab - closingCurlM;
         if (!h.Pinching && (byStrength || byGap))
         {
@@ -282,6 +294,29 @@ public class GhostGrab : MonoBehaviour
             if (logPinches) LogPinch(h, "end", gap, strength, mid, now, byStrength, byGap);
         }
 
+        if (h.Prop != null)
+        {
+            Grace(h, now);
+            if (!h.Pinching)
+            {
+                wards.Let(h.Prop, Velocity(h));
+                h.Prop = null;
+            }
+            else wards.HoldAt(h.Prop, mid, h.Wrist);
+            return;
+        }
+        if (w != null)
+        {
+            // A ward does not struggle, grumble or die: a fresh pinch on it simply picks it up.
+            Grace(h, now);
+            w.Hover();
+            if (h.Pinching && now - h.PinchedAt <= assistWindowS)
+            {
+                h.Prop = w;
+                wards.Take(w, Side(h));
+            }
+            return;
+        }
         if (h.Held != null)
         {
             Grace(h, now);
@@ -508,7 +543,7 @@ public class GhostGrab : MonoBehaviour
         for (int i = 0; i < live.Count; i++)
         {
             Ghost g = live[i];
-            if (!g.Alive || g.Held || g.Flying || g.Burrowing) continue;
+            if (!g.Alive || g.Held || g.Flying || g.Burrowing || g.Trapped || g.Entombed) continue;
             float d = g.DistanceTo(at);
             if (d < best)
             {
@@ -575,7 +610,7 @@ public class GhostGrab : MonoBehaviour
         for (int i = 0; i < live.Count; i++)
         {
             Ghost g = live[i];
-            if (!g.Alive || g.Flying || g == h.Held) continue;
+            if (!g.Alive || g.Flying || g.Trapped || g.Entombed || g == h.Held) continue;
             if (g.Held && !HeldByOther(h, g)) continue;
             float d = g.DistanceTo(p);
             if (d >= dist)
@@ -606,7 +641,7 @@ public class GhostGrab : MonoBehaviour
         for (int i = 0; i < live.Count; i++)
         {
             Ghost g = live[i];
-            if (!g.Alive || g.Held || g.Flying) continue;
+            if (!g.Alive || g.Held || g.Flying || g.Trapped || g.Entombed) continue;
             float d = g.DistanceTo(p);
             if (d >= dist) continue;
             dist = d;
@@ -650,6 +685,14 @@ public class GhostGrab : MonoBehaviour
         if (s.Count < 2) return Vector3.zero;
         float dt = s[s.Count - 1].T - s[0].T;
         return dt > 1e-4f ? (s[s.Count - 1].Pos - s[0].Pos) / dt : Vector3.zero;
+    }
+
+    /// <summary>Brief 27: this hand is holding a ghost or a ward, or pinching (the spell never draws then).</summary>
+    public bool Busy(OVRHand hand)
+    {
+        for (int i = 0; i < hands.Count; i++)
+            if (hands[i].Hand == hand) return hands[i].Held != null || hands[i].Prop != null || hands[i].Pinching;
+        return false;
     }
 
     /// <summary>Forget the ghost without dropping it (it died, or another hand keeps it).</summary>

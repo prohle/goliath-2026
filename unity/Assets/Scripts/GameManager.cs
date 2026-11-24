@@ -199,9 +199,10 @@ public class GameManager : MonoBehaviour
 
     /// <summary>
     /// Instant kills whatever the hp: HandSmash's squash and fist smash (brief 24), GhostGrab's squish and
-    /// pull-apart (brief 26). Scored like any kill, no bonus; big = the fist's big shake.
+    /// pull-apart (brief 26), the trap bubble's pop and the burial (brief 27). Scored like any kill, no
+    /// bonus; big = the fist's big shake, shakeK scales the shake (the burial's is the biggest).
     /// </summary>
-    public void InstantKills(List<Ghost> hits, bool big)
+    public void InstantKills(List<Ghost> hits, bool big, float shakeK = 1f)
     {
         if (state != State.Playing || hits.Count == 0) return;
         killed.Clear();
@@ -215,7 +216,7 @@ public class GameManager : MonoBehaviour
         waves.Killed(killed.Count);
         score += killed.Count * juice.PointsPerKill;
         popAt = Time.unscaledTime * 1000f;
-        juice.Kill(killed, big);
+        juice.Kill(killed, big, shakeK);
     }
 
     /// <summary>Called by GhostFactory when a ghost reaches the player. Brief 26: an attack, not a

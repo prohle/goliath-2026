@@ -260,6 +260,14 @@ public sealed class WalkLegs
         t[WalkRig.ArmA].localRotation = Quaternion.identity;
     }
 
+    /// <summary>Brief 27: fleeing a ward: both arms thrown up over the head, trembling.</summary>
+    public void ArmsUp(float timeS, float liftDeg)
+    {
+        float j = 6f * Mathf.Sin(timeS * 37f);
+        t[WalkRig.ArmA].localRotation = Quaternion.Euler(-liftDeg + j, 0f, -18f);
+        t[WalkRig.ArmB].localRotation = Quaternion.Euler(-liftDeg - j, 0f, 18f);
+    }
+
     /// <summary>Held, flying or climbing: the legs kick in counter-phase, the knees pump, the arms paw.</summary>
     public void Flail(float timeS, float hz, float hipDeg, float kneeDeg, float armDeg)
     {

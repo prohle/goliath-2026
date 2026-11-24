@@ -31,6 +31,48 @@ Then ONE build, ONE install, ONE report covering all three.
 - `[GOLIATH fps]` must still read 90 with everything live; report the measured frame cost of
   each addition.
 
+## The play-flow trio (the founder's, 24 Nov, after completing their first scan)
+
+> 1. always offer to scan the play area/room before a play
+> 2. allow user to save at any point (for example because they only want to play in a small area
+>    and they dont have to scan everything)
+> 3. the current laser point is forcing the user to raise their hand because the beam is downward,
+>    ensure it go straight out instead.
+
+1. **Offer the scan before every session.** On launch, after passthrough is up, show an in-app
+   pinch prompt (the game's own UI, head-anchored): "Scan the room? — pinch the cog to scan ·
+   grab a ghost to play as-is." A scan exists → the offer stands anyway (rooms change; the
+   founder may have moved a table). Trigger the system Space Setup flow on the scan choice; on
+   return (or early exit), proceed with whatever anchors exist.
+2. **Partial scans are first-class — and BRIEF scans are the advertised path.** Never require a
+   full scan: after any scan (complete or early-exited), accept whatever anchors loaded, log the
+   count, and play. The game only needs the floor, walls, ceiling, and a couple of furniture
+   pieces — a 60-90 second partial scan unlocks the whole habitat system. Say so IN the offer:
+   "Quick scan: floor + nearest furniture (~1 min) is enough — stop whenever you like." The user
+   decides when the scan is good enough ("save at any point" = their choice, not ours); if they
+   stop after the floor alone, the game plays with floor-ring behaviour plus whatever else made
+   it in, and never nags. The scan offer after the first one should read "Re-scan? (optional)"
+   so a completed room never costs another minute.
+3. **No downward beams, ever.** The downward pointer the founder fought is the system UI's hand
+   ray (it extends along the index finger; at natural rest it aims at the floor, forcing a raised
+   hand). Our game's UI never uses pointer rays — audit every line/beam we draw (the trap
+   circle draw, the gear, the glove, any future prompt affordance): everything gesture-based
+   projects STRAIGHT OUT from the hand at natural rest orientation, and all our interactions
+   stay direct-pinch. Keep the player's time inside system flows to the single scan request —
+   every other screen is ours and pinch-direct.
+4. **Boot-to-play must be fast (the founder: "right now, it force the user to stays a little
+   long, is there a way we set that shorter?").** Nothing may gate play:
+   - From app launch to the first grabbable ghost standing in view: **≤ 5 seconds** (Unity XR
+     init + the lure's walk-up; tune `lureDelayS`, the materialise, and the spawn distance so
+     the first ghost is there almost immediately — it can walk toward you while it
+     materialises).
+   - The scan offer NEVER blocks: it sits quietly beside the play field; a grab starts the game
+     with it still up; it folds to the HUD corner after ~10 s of no response.
+   - Never wait on the RoomScene fetch: play instantly with whatever anchors exist (floor-ring
+     fallback is immediate), and reconcile the room data in the background.
+   - The system scan flow only ever runs when the founder pinches to choose it.
+   - Log the measured launch→first-lure time on device in your report.
+
 ## Order of operations
 
 Anchor audit (33) FIRST — correct feet are what the founder's grasp depends on, and the

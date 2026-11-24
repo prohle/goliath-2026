@@ -1,6 +1,32 @@
 using UnityEngine;
 
 /// <summary>
+/// Brief 27: each new system's main-thread cost per frame (Stopwatch ticks, summed by the system,
+/// averaged per frame by FrameStats into the "[GOLIATH fps]" line as "cost voice x ms, trap y ms...").
+/// </summary>
+public static class FrameCost
+{
+    public const int Voice = 0, Trap = 1, Ward = 2, Grave = 3;
+    public static readonly string[] Names = { "voice", "trap", "ward", "grave" };
+    public static readonly long[] Ticks = new long[4];
+    public static readonly long[] Peak = new long[4];
+    static readonly long[] frame = new long[4];
+    static int frameNo = -1;
+
+    public static void Add(int id, long ticks)
+    {
+        if (Time.frameCount != frameNo)
+        {
+            for (int i = 0; i < frame.Length; i++) frame[i] = 0;
+            frameNo = Time.frameCount;
+        }
+        Ticks[id] += ticks;
+        frame[id] += ticks;
+        if (frame[id] > Peak[id]) Peak[id] = frame[id];
+    }
+}
+
+/// <summary>
 /// Brief 26, "high frame rate 90 Hz real": every logEveryS a "[GOLIATH fps]" logcat line with the
 /// measured frame times over that stretch (from Time.unscaledDeltaTime: mean, worst, frames over the
 /// 90 Hz budget + 10%), the runtime's own numbers where it has them (OVRPlugin perf metrics: app CPU
@@ -51,6 +77,9 @@ public class FrameStats : MonoBehaviour
                 }
                 string show = intent.Call<string>("getStringExtra", "goliath_show");
                 if (!string.IsNullOrEmpty(show)) StartCoroutine(Show());
+                // Brief 27: -e goliath_horror 1 runs the off-head ward, trap and grave soaks in turn
+                string horror = intent.Call<string>("getStringExtra", "goliath_horror");
+                if (!string.IsNullOrEmpty(horror)) StartCoroutine(Horror());
             }
         }
         catch (System.Exception e)
@@ -65,6 +94,22 @@ public class FrameStats : MonoBehaviour
         yield return new WaitForSeconds(4f); // the room is read and the head is tracked
         WaveManager w = GetComponent<WaveManager>();
         if (w != null) w.Showcase();
+    }
+
+    /// <summary>Brief 27, off-head: the ward pushes, the trap seals, rises and pops, the grave swallows and
+    /// closes. Each system's soak drives its real code path with a synthetic hand and logs PASSED/FAILED.</summary>
+    System.Collections.IEnumerator Horror()
+    {
+        yield return new WaitForSeconds(9f); // the room, the head, a wave alive, the voice bank built
+        Wards wards = GetComponent<Wards>();
+        if (wards != null) yield return wards.Soak();
+        yield return new WaitForSeconds(2f);
+        TrapCircle trap = GetComponent<TrapCircle>();
+        if (trap != null) yield return trap.Soak();
+        yield return new WaitForSeconds(2f);
+        Grave grave = GetComponent<Grave>();
+        if (grave != null) yield return grave.Soak();
+        Debug.Log("[GOLIATH fps] horror soak done");
     }
 
     void Update()
@@ -102,8 +147,18 @@ public class FrameStats : MonoBehaviour
               $"eye scale {UnityEngine.XR.XRSettings.eyeTextureResolutionScale:F2} " +
               $"({UnityEngine.XR.XRSettings.eyeTextureWidth}x{UnityEngine.XR.XRSettings.eyeTextureHeight})";
 #endif
+        var cost = new System.Text.StringBuilder(96);
+        double tickMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        for (int i = 0; i < FrameCost.Ticks.Length; i++)
+        {
+            cost.Append(i == 0 ? "" : ", ").Append(FrameCost.Names[i]).Append(' ')
+                .Append((FrameCost.Ticks[i] * tickMs / Mathf.Max(frames, 1)).ToString("F3")).Append(" ms (peak ")
+                .Append((FrameCost.Peak[i] * tickMs).ToString("F2")).Append(')');
+            FrameCost.Ticks[i] = 0;
+            FrameCost.Peak[i] = 0;
+        }
         Debug.Log($"[GOLIATH fps] {frames / Mathf.Max(since, 1e-3f):F1} fps over {since:F1} s: mean {mean:F2} ms, worst {worstMs:F2} ms, " +
-                  $"{slow}/{frames} over {1100f / targetHz:F1} ms, live {factory.Live.Count}{ovr}");
+                  $"{slow}/{frames} over {1100f / targetHz:F1} ms, live {factory.Live.Count}, cost {cost}{ovr}");
     }
 
     /// <summary>OVR reports seconds on some runtimes and ms on others; show ms either way.</summary>

@@ -481,6 +481,11 @@ public class GhostFactory : MonoBehaviour
         targetHeightM = Mathf.Clamp(metres, minHeightM, maxHeightM);
     }
     public RoomScene Room => room;
+    /// <summary>Brief 27: the voices, the grave, and the materials the props are drawn with.</summary>
+    public GhostVoices Voices { get; private set; }
+    public Grave Grave { get; private set; }
+    public Material VertexMaterial => vertexShared;
+    public Material VoidMaterial => voidShared;
     /// <summary>The walking floor: the scene's floor plane when read, else the tracking floor (0).</summary>
     public float FloorY => room != null && room.Ready ? room.FloorY : 0f;
     public float MaterialiseMs => materialiseMs;
@@ -609,6 +614,8 @@ public class GhostFactory : MonoBehaviour
         recognizer = GetComponent<FlickRecognizer>();
         game = GetComponent<GameManager>();
         room = GetComponent<RoomScene>();
+        Voices = GetComponent<GhostVoices>();
+        Grave = GetComponent<Grave>();
         horde = new GameObject("Horde").transform;
         targetHeightM = ghostHeightM;
         block = new MaterialPropertyBlock();
@@ -898,6 +905,7 @@ public class GhostFactory : MonoBehaviour
                   $"{Flat(local - HeadLocal):F2} m from the eye, floor {FloorY:F2} ({(room != null ? room.Source : "none")}), " +
                   $"eye {eye.ToString("F2")}, {g.HeightM * 100f:F0} cm, {(legs != null ? "legs" : "rig-less")}");
         g.GrumbleBody = rec != null ? Bestiary.BaseBody(rec.archetype) : crawlerGlb ? "any" : "hood";
+        if (Voices != null) Voices.Assign(g, rec); // brief 27: its theme's throat, its size's pitch
         live.Add(g);
         LastSpawned = g;
         return true;
@@ -921,7 +929,7 @@ public class GhostFactory : MonoBehaviour
         for (int i = 0; i < live.Count; i++)
         {
             Ghost o = live[i];
-            if (o == thrown || !o.Alive || o.Held || already.Contains(o)) continue;
+            if (o == thrown || !o.Alive || o.Held || o.Trapped || o.Entombed || already.Contains(o)) continue;
             if ((o.Centre - c).sqrMagnitude > r2) continue;
             already.Add(o);
             hitBuf.Add(o);
