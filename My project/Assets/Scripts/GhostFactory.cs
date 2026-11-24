@@ -14,15 +14,22 @@ using UnityEngine;
 /// (ghostHeightM, was 5 cm), every distance tuned for 5 cm is x3, every speed x0.5, and the creature
 /// glbs walk on procedural legs (GhostWalk.cs) instead of gliding. Brief 24: 45 cm (ghostHeightM), every
 /// creature distance x3, and the room is walked by raycasts on RoomScene's colliders.
+/// Brief 26: 11 cm (a quarter), and the size is live: GhostGear sets a target, the height eases to it
+/// over ~0.5 s and every body-proportional distance (the *AtRef fields, tuned at referenceHeightM)
+/// re-derives from the live value (SizeK). Room-scale distances (spawn ring, climb height) stay metres;
+/// the player-facing ones (reach, grab, throw hit, fist) are a fixed part plus a share of the height.
+/// Risers: a share of spawns climbs out of the floor through a GraveMound.
 /// </summary>
+/// <summary>A renderer slot's role: Lit (the body), Eye (glowing, unlit), Void (black interiors).</summary>
+public enum SlotRole : byte { Lit, Eye, Void }
+
 public class GhostFactory : MonoBehaviour
 {
-    enum Role { Lit, Eye, Void }
 
     class Model
     {
         public Mesh Mesh;
-        public Role[] Roles;
+        public SlotRole[] Roles;
         public Color[] Imported; // per slot; alpha 0 = unreadable, use the palette
         public string[] SlotNames;
         public float CentreY;    // mesh metres, the hit and particle centre
@@ -48,14 +55,53 @@ public class GhostFactory : MonoBehaviour
 
     [Header("Scale (brief 19: the room-haunt)")]
     [Tooltip("Height in metres of a size-1 ghost. The web soldier is 2.25 units tall, so the body scale " +
-             "(mesh, bob, drift, particles, hit centre) is this / 2.25. Record size multiplies it.")]
-    [SerializeField] float ghostHeightM = 0.45f; // brief 24: 45 cm (brief 23: 15 cm)
+             "(mesh, bob, drift, particles, hit centre) is this / 2.25. Record size multiplies it. " +
+             "Brief 26: 0.11 (a quarter of brief 24's 45 cm); GhostGear changes it live (5-45 cm).")]
+    [SerializeField] float ghostHeightM = 0.11f;
+    [Tooltip("Brief 26: the height every *AtRef distance below was tuned at. SizeK = live height / this.")]
+    [SerializeField] float referenceHeightM = 0.11f;
+    [Tooltip("Brief 26: seconds the live height takes to ease to the gear's new value (SmoothDamp time; settles in ~3x).")]
+    [SerializeField] float resizeSmoothS = 0.15f;
+    [SerializeField] float minHeightM = 0.05f;
+    [SerializeField] float maxHeightM = 0.45f;
 
     [Header("March (room metres; the web's 2 m-ghost numbers no longer apply)")]
     [Tooltip("A 3 m room in about 24 s. Brief 24: kept at 0.125 (not halved again): at 45 cm that is already a slow, heavy stalk, a step every ~1.5 s. Times wave growth, the record's speed (0.45-1.35) and the jitter.")]
     [SerializeField] float marchSpeedMps = 0.125f;
-    [Tooltip("Horizontal distance from the head that costs a life: the ghost is at your feet. Brief 24: 0.45 m (one body height), not 1.5 m: it must stay under arm's reach (~0.7 m) or no ghost could ever be grabbed, squashed or pounded before it scores.")]
-    [SerializeField] float reachM = 0.45f;
+    [Tooltip("Brief 26: the attack distance (horizontal, from the head) is reachBaseM + reachPerHeight x the live height: " +
+             "0.255 m at 11 cm, 0.425 m at 45 cm (brief 24's 0.45). Arriving there is an attack: a life, then a hop back.")]
+    [SerializeField] float reachBaseM = 0.2f;
+    [SerializeField] float reachPerHeight = 0.5f;
+    [Tooltip("Brief 26: seconds between two attacks by the same ghost (divided by the gear's attack speed).")]
+    [SerializeField] float attackCooldownS = 1.5f;
+    [Tooltip("Brief 26: the hop back after an attack: up speed, and the hop covers this many reach distances. " +
+             "Brief 31: a flinch (0.5 m/s, a quarter reach; was 1.2 and 1.2, which read as magnetic repulsion).")]
+    [SerializeField] float recoilUpMps = 0.5f;
+    [SerializeField] float recoilReaches = 0.25f;
+
+    [Header("The player is terrain (brief 31)")]
+    [Tooltip("The capsule climbers latch onto: this radius about the head's vertical axis, floor to eye.")]
+    [SerializeField] float playerRadiusM = 0.13f;
+    [Tooltip("Climbing speed up the player (times the gear's attack speed).")]
+    [SerializeField] float playerClimbMps = 0.18f;
+    [Tooltip("The bite lands at this share of the eye height above the floor (the torso: 1.1 m for a 1.6 m eye).")]
+    [SerializeField] float biteHeightK = 0.68f;
+    [Tooltip("At most this many ghosts on the player at once; the rest wait at waitReachM, watching.")]
+    [SerializeField] int maxClimbers = 4;
+    [SerializeField] float waitReachM = 0.55f;
+    [Tooltip("A ghost walking off furniture within this horizontal distance of the player leaps at them...")]
+    [SerializeField] float leapMaxM = 1.6f;
+    [Tooltip("...when the drop is at least this deep (a table, a seat; not a kerb in the mesh).")]
+    [SerializeField] float leapMinDropM = 0.2f;
+    [Tooltip("A ceiling crawler lets go once it is this close (horizontally) over the player.")]
+    [SerializeField] float dropRadiusM = 0.3f;
+    [Tooltip("The Hanged drop off their rope once the player comes this close (horizontally).")]
+    [SerializeField] float hangDropM = 0.5f;
+    [SerializeField] float hangSwayDeg = 6f;
+    [Tooltip("Falling off a wall, the ceiling or a rope, it turns feet-down at this rate.")]
+    [SerializeField] float flipDegPerS = 540f;
+    [SerializeField] Color ropeColor = new Color32(0x4a, 0x3a, 0x26, 0xff);
+    [SerializeField] float ropeWidthM = 0.004f;
     [SerializeField] float driftAmplitude = 0.15f; // web: waves.ts DRIFT_AMPLITUDE, body units
     [SerializeField] float driftRadPerS = 0.65f; // web: waves.ts DRIFT_RAD_PER_S 1.3, halved (brief 23)
     [Tooltip("web makeMarchGhost: speed * (0.9 + rand * 0.2)")]
@@ -69,18 +115,19 @@ public class GhostFactory : MonoBehaviour
     [SerializeField] float probeIntervalS = 0.1f;
     [Tooltip("Seconds between the downward ground probes (brief 25: every 200 ms).")]
     [SerializeField] float groundProbeS = 0.2f;
-    [Tooltip("How far past the body's front the forward probe looks, metres.")]
-    [SerializeField] float probeAheadM = 0.10f;
+    [Tooltip("How far past the body's front the forward probe looks, metres at referenceHeightM (brief 24: 0.10 at 45 cm).")]
+    [SerializeField] float probeAheadAtRef = 0.025f;
     [Tooltip("Knee height as a share of the body height: the forward probe's height and the biggest rise walked onto.")]
     [SerializeField] float kneeK = 0.25f;
     [Tooltip("Body radius as a share of the body height (a 45 cm soldier is 16 cm wide).")]
     [SerializeField] float bodyRadiusK = 0.18f;
-    [Tooltip("A drop deeper than this under the feet is an edge: the ghost falls.")]
-    [SerializeField] float stepDownM = 0.04f;
-    [Tooltip("The highest top climbed, metres above the current ground; anything higher is walked around. Brief 25: 1.2.")]
-    [SerializeField] float climbMaxM = 1.2f;
-    [Tooltip("The top is probed this far past the face, metres.")]
-    [SerializeField] float topInsetM = 0.06f;
+    [Tooltip("A drop deeper than this under the feet is an edge: the ghost falls. Metres at referenceHeightM (brief 24: 0.04 at 45 cm).")]
+    [SerializeField] float stepDownAtRef = 0.012f;
+    [Tooltip("The highest top climbed, metres above the current ground (room scale, not scaled). Brief 26: 0.8 " +
+             "(tables and couches yes, shelves no; brief 25's 1.2 was for 45 cm bodies).")]
+    [SerializeField] float climbMaxM = 0.8f;
+    [Tooltip("The top is probed this far past the face, metres at referenceHeightM (brief 24: 0.06 at 45 cm).")]
+    [SerializeField] float topInsetAtRef = 0.02f;
     [SerializeField] float climbSpeedMps = 0.15f;
     [Tooltip("Seconds a blocked ghost walks sideways along the obstacle before heading for the player again.")]
     [SerializeField] float detourS = 1.2f;
@@ -109,11 +156,16 @@ public class GhostFactory : MonoBehaviour
 
     [Header("Lift (GhostGrab)")]
     [SerializeField] float struggleHz = 4f;
-    [SerializeField] float struggleAmpM = 0.036f;
+    [Tooltip("Metres at referenceHeightM (brief 24: 0.036 at 45 cm).")]
+    [SerializeField] float struggleAmpAtRef = 0.009f;
     [SerializeField] float struggleDeg = 20f;
     [SerializeField] float gravity = 9.8f;
-    [Tooltip("A thrown ghost damages every other ghost whose centre passes this close, metres. Brief 24: x3.")]
-    [SerializeField] float throwHitRadiusM = 0.27f;
+    [Tooltip("A thrown ghost damages every other ghost whose centre passes within throwHitBaseM + throwHitPerHeight x " +
+             "the live height (0.085 m at 11 cm, 0.255 m at 45 cm; brief 24 0.27).")]
+    [SerializeField] float throwHitBaseM = 0.03f;
+    [SerializeField] float throwHitPerHeight = 0.5f;
+    [Tooltip("Brief 26, pull-apart: at full tension the body is this much longer along the hands' axis (1 = twice).")]
+    [SerializeField] float stretchMax = 0.9f;
     [SerializeField] float throwTumbleDegPerS = 900f;
     [Tooltip("Hit centre height of a size-1 soldier in body units (FlickSweep.hitCentreHeight, web 1.1).")]
     [SerializeField] float centreHeight = 1.1f;
@@ -122,8 +174,8 @@ public class GhostFactory : MonoBehaviour
     [Tooltip("Share of spawns that are the crawler.glb: 12 of the registry's 100 variants were crawlers.")]
     [SerializeField] float crawlerShare = 0.12f;
     [SerializeField] float crawlerSpeedMul = 0.5f;
-    [Tooltip("Crawlers are already low: they stop nearer than the others. Brief 24: 0.30 for 45 cm.")]
-    [SerializeField] float crawlerReachM = 0.30f;
+    [Tooltip("Crawlers are already low: they attack nearer than the others, at this share of the reach.")]
+    [SerializeField] float crawlerReachShare = 0.85f;
     [Tooltip("One reach-and-plant plus one pull, seconds. Brief 23: 0.9 x 2, so the half-speed drag covers the same ground per pull.")]
     [SerializeField] float crawlCycleS = 1.8f;
     [Tooltip("Mesh metres: the planted hands sit this far ahead of the origin (build_bodies.py prints it).")]
@@ -168,8 +220,55 @@ public class GhostFactory : MonoBehaviour
     [SerializeField] Color grabGlowColor = new Color(1f, 0.95f, 0.6f, 1f);
     [Tooltip("One pulse, seconds.")]
     [SerializeField] float grabGlowPulseS = 0.3f;
+    [Tooltip("Brief 26: the pulse's dip (0.3 brief 23); deeper so an 11 cm body still reads as pulsing at 35 cm.")]
+    [SerializeField] float grabGlowPulseDepth = 0.45f;
     [Tooltip("Fade-out once the hand leaves, seconds.")]
     [SerializeField] float grabGlowFadeS = 0.3f;
+
+    [Header("Gaze (brief 26: every free ghost watches the player's eyes)")]
+    [SerializeField] float gazeYawMaxDeg = 50f;
+    [SerializeField] float gazePitchMaxDeg = 60f;
+    [Tooltip("Rig-less bodies pitch the whole body toward the eyes, up to this.")]
+    [SerializeField] float bodyGazeMaxDeg = 20f;
+    [Tooltip("The slow drift between saccades.")]
+    [SerializeField] float gazeDriftDegPerS = 10f;
+    [Tooltip("A saccade: the snap.")]
+    [SerializeField] float saccadeDegPerS = 900f;
+    [Tooltip("Each saccade cocks the head up to this much.")]
+    [SerializeField] float headCockDeg = 14f;
+
+    [Header("Risers (brief 26: a share of spawns climbs out of the floor)")]
+    [Tooltip("The mound bulges this long before the body starts to come up.")]
+    [SerializeField] float riseDelayS = 0.35f;
+    [SerializeField] float riseS = 1.0f;
+    [Tooltip("The restart's fresh board: the old horde sinks under the floor over this.")]
+    [SerializeField] float sinkS = 0.8f;
+    [SerializeField] float riseWobbleDeg = 9f;
+    [Tooltip("Mound radius in body heights.")]
+    [SerializeField] float moundRadiusK = 0.75f;
+    [Tooltip("Mound lip height in body heights.")]
+    [SerializeField] float moundHeightK = 0.12f;
+    [SerializeField] int moundPool = 6;
+
+    [Header("Lures (brief 30: the founder could not find the ghosts for 10 minutes)")]
+    [Tooltip("Before the first grab, the nearest a lure comes (horizontal, from the head). Brief 30: it stops sooner " +
+             "while the player looks level (GhostFactory.LureReachM keeps it in view) and comes on to this as they look down.")]
+    [SerializeField] float lureStandM = 0.3f;
+    [Tooltip("Once it stands, a lure waves for waveBurstS, watches for wavePauseS, and repeats until the first grab.")]
+    [SerializeField] float waveBurstS = 3f;
+    [SerializeField] float wavePauseS = 3f;
+    [Tooltip("Hand waves per second.")]
+    [SerializeField] float waveHz = 2.2f;
+    [Tooltip("The waving arm raised this far from hanging (180 = straight up).")]
+    [SerializeField] float waveLiftDeg = 155f;
+    [Tooltip("The waving arm sweeps side to side this far each way.")]
+    [SerializeField] float waveSwingDeg = 32f;
+    [Tooltip("A small hop on each wave, in body heights; a rig-less body rocks side to side instead of raising an arm.")]
+    [SerializeField] float waveHopK = 0.06f;
+    [SerializeField] float waveRockDeg = 16f;
+    [Tooltip("Brief 30: a lure walks in only while it stays this many degrees inside the bottom edge of the view " +
+             "(the eye's vertical half-FOV less this). Look down at it and it comes on to lureStandM.")]
+    [SerializeField] float lureViewMarginDeg = 14f;
 
     [Header("Death (web juice.ts squashScale)")]
     [SerializeField] float squashInMs = 120f; // web: juice.ts SQUASH_IN_MS
@@ -192,6 +291,7 @@ public class GhostFactory : MonoBehaviour
     static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
     static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
     static readonly int GlowColorId = Shader.PropertyToID("_GlowColor");
+    static readonly int ClipYId = Shader.PropertyToID("_ClipY");
 
     readonly List<Ghost> live = new List<Ghost>();
     readonly Dictionary<string, GameObject> byName = new Dictionary<string, GameObject>();
@@ -207,10 +307,15 @@ public class GhostFactory : MonoBehaviour
     GameManager game;
     RoomScene room;
     readonly List<Ghost> hitBuf = new List<Ghost>();
+    readonly List<GraveMound> mounds = new List<GraveMound>();
+    float targetHeightM;
+    float heightVel;
 
     const float SoldierHeightUnits = 2.25f; // web ghost.ts: hood tip at y 2.25
 
     public static int TriangleCount { get; private set; }
+    /// <summary>Brief 31: the ghost the last successful Spawn made (WaveManager sets its habitat).</summary>
+    public Ghost LastSpawned { get; private set; }
     public IReadOnlyList<Ghost> Live => live;
     public Transform Horde => horde;
     public Material UnlitMaterial => unlitMaterial;
@@ -218,18 +323,174 @@ public class GhostFactory : MonoBehaviour
     public Vector3 HeadForwardLocal { get; private set; } = Vector3.forward;
     public bool HasCrawler => Find("crawler") != null;
     public float CrawlerShare => crawlerShare;
-    public float CrawlerReachM => crawlerReachM;
+    public float CrawlerReachM => ReachM * crawlerReachShare;
+    /// <summary>Brief 26: the eye (HMD centre), world.</summary>
+    public Vector3 HeadWorld { get; private set; } = new Vector3(0f, 1.5f, 0f);
+    /// <summary>Brief 26: the live size-1 ghost height, metres (eases to the gear's target).</summary>
+    public float GhostHeightM => ghostHeightM;
+    public float TargetHeightM => targetHeightM;
+    public float MinHeightM => minHeightM;
+    public float MaxHeightM => maxHeightM;
+    /// <summary>Live height over the reference the *AtRef distances were tuned at.</summary>
+    public float SizeK => ghostHeightM / referenceHeightM;
+    /// <summary>Brief 26, GhostGear: the ghosts' march and attack rate, 0-2x.</summary>
+    public float SpeedMul { get; set; } = 1f;
+    /// <summary>Brief 26: game over. The horde stays where it is, watching; nothing marches or attacks.</summary>
+    public bool Frozen { get; set; }
+    /// <summary>The march multiplier every ghost applies: the gear's speed, 0 while frozen.</summary>
+    public float MarchK => Frozen ? 0f : SpeedMul;
+    public float AttackCooldownS => attackCooldownS / Mathf.Max(SpeedMul, 0.1f);
+    public float RecoilUpMps => recoilUpMps;
+    public float PlayerRadiusM => playerRadiusM;
+    public float PlayerClimbMps => playerClimbMps;
+    /// <summary>Brief 31: metres above the floor where a climber bites (never under 0.5 m).</summary>
+    public float BiteHeightM => Mathf.Max(biteHeightK * (HeadLocal.y - FloorY), 0.5f);
+    public float WaitReachM => waitReachM;
+    public float LeapMaxM => leapMaxM;
+    public float LeapMinDropM => leapMinDropM;
+    public float DropRadiusM => dropRadiusM;
+    public float HangDropM => hangDropM;
+    public float HangSwayDeg => hangSwayDeg;
+    public float FlipDegPerS => flipDegPerS;
+    /// <summary>Brief 31: ghosts on the player right now (counted each frame, plus this frame's new latches).</summary>
+    public int ClimberCount { get; private set; }
+    public bool ClimbSlotFree => ClimberCount < maxClimbers;
+    Material ropeMat;
+
+    /// <summary>Brief 31: take a climbing slot (false when maxClimbers are already on the player).</summary>
+    public bool TryLatch(Ghost g)
+    {
+        if (ClimberCount >= maxClimbers) return false;
+        ClimberCount++;
+        return true;
+    }
+
+    /// <summary>Brief 31: an angle round the player's capsule at least 40 degrees from every other climber
+    /// (the swarm spreads round the giant), starting from where it arrived.</summary>
+    public float SpreadAngle(Ghost self, float a)
+    {
+        const float gap = 0.7f;
+        for (int pass = 0; pass < 8; pass++)
+        {
+            bool moved = false;
+            for (int i = 0; i < live.Count; i++)
+            {
+                Ghost o = live[i];
+                if (o == self || !o.Alive || !o.Latched) continue;
+                float d = Mathf.DeltaAngle(o.LatchAngle * Mathf.Rad2Deg, a * Mathf.Rad2Deg) * Mathf.Deg2Rad;
+                if (Mathf.Abs(d) >= gap) continue;
+                a = o.LatchAngle + (d >= 0f ? gap : -gap);
+                moved = true;
+            }
+            if (!moved) break;
+        }
+        return a;
+    }
+
+    /// <summary>Brief 31: The Hanged's rope, a two-point line in Horde space.</summary>
+    public LineRenderer MakeRope()
+    {
+        if (ropeMat == null)
+        {
+            ropeMat = new Material(unlitMaterial);
+            ropeMat.SetColor(BaseColorId, ropeColor);
+        }
+        var go = new GameObject("Rope");
+        go.transform.SetParent(horde, false);
+        LineRenderer lr = go.AddComponent<LineRenderer>();
+        lr.useWorldSpace = false;
+        lr.positionCount = 2;
+        lr.startWidth = ropeWidthM;
+        lr.endWidth = ropeWidthM;
+        lr.sharedMaterial = ropeMat;
+        lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        lr.receiveShadows = false;
+        return lr;
+    }
+
+    /// <summary>Brief 31: a wall walker's step direction, turned to go round any frame or art on its wall.</summary>
+    public Vector3 AroundArt(Vector3 p, Vector3 wallNormal, Vector3 dir)
+    {
+        if (room == null || !room.ArtAhead(p + dir * (0.6f * ghostHeightM + 0.03f), 0.03f, out Vector3 c)) return dir;
+        Vector3 away = p - c;
+        away -= wallNormal * Vector3.Dot(away, wallNormal);
+        if (away.sqrMagnitude < 1e-8f) away = Vector3.down;
+        away.Normalize();
+        Vector3 tangent = Vector3.Cross(wallNormal, away);
+        if (Vector3.Dot(tangent, dir) < 0f) tangent = -tangent;
+        return (tangent + 0.4f * away).normalized;
+    }
+    /// <summary>The hop back covers recoilReaches x the reach: horizontal speed over the hop's airtime.</summary>
+    public float RecoilHorizontalMps => recoilReaches * ReachM / Mathf.Max(2f * recoilUpMps / gravity, 0.05f);
+    public float StretchMax => stretchMax;
+    public float GazeYawMaxDeg => gazeYawMaxDeg;
+    public float GazePitchMaxDeg => gazePitchMaxDeg;
+    public float BodyGazeMaxDeg => bodyGazeMaxDeg;
+    public float GazeDriftDegPerS => gazeDriftDegPerS;
+    public float SaccadeDegPerS => saccadeDegPerS;
+    public float HeadCockDeg => headCockDeg;
+    public float RiseS => riseS;
+    public float SinkS => sinkS;
+    public float RiseWobbleDeg => riseWobbleDeg;
+    public float LureStandM => lureStandM;
+    public float ViewBottomDegNow => viewHalfFovDeg;
+    public float WaveBurstS => waveBurstS;
+    public float WavePauseS => wavePauseS;
+    public float WaveHz => waveHz;
+    public float WaveLiftDeg => waveLiftDeg;
+    public float WaveSwingDeg => waveSwingDeg;
+    public float WaveHopK => waveHopK;
+    public float WaveRockDeg => waveRockDeg;
+    /// <summary>Brief 30: the game has started (a lure stops luring and becomes a wave 1 ghost).</summary>
+    public bool Playing => game != null && game.IsPlaying;
+    /// <summary>Brief 30: the eye's look direction, world (with its pitch).</summary>
+    public Vector3 HeadForwardWorld { get; private set; } = Vector3.forward;
+    float viewHalfFovDeg = 45f;
+    Camera eyeCam;
+
+    /// <summary>Brief 30: degrees from the view centre down to the bottom edge. Camera.fieldOfView is the
+    /// mono default (60) on the Quest; the left eye's off-axis projection holds the real edge:
+    /// tan(bottom) = (1 - m12) / m11.</summary>
+    static float ViewBottomDeg(Camera c)
+    {
+        if (!c.stereoEnabled) return Mathf.Clamp(c.fieldOfView * 0.5f, 30f, 60f);
+        Matrix4x4 p = c.GetStereoProjectionMatrix(Camera.StereoscopicEye.Left);
+        if (Mathf.Abs(p.m11) < 1e-4f) return 45f;
+        return Mathf.Clamp(Mathf.Atan((1f - p.m12) / p.m11) * Mathf.Rad2Deg, 30f, 60f);
+    }
+
+    /// <summary>
+    /// Brief 30: the nearest horizontal distance from the eye at which a point at height y still shows
+    /// lureViewMarginDeg inside the bottom of the view, for the current gaze pitch; never under lureStandM.
+    /// Looking level from 1.6 m: about 2.4 m. Looking 40 degrees down: lureStandM.
+    /// </summary>
+    public float LureReachM(float y)
+    {
+        float gazeDown = -Mathf.Asin(Mathf.Clamp(HeadForwardWorld.y, -1f, 1f)) * Mathf.Rad2Deg;
+        float allowed = gazeDown + viewHalfFovDeg - lureViewMarginDeg;
+        float drop = HeadWorld.y - y;
+        if (allowed >= 89f || drop <= 0f) return lureStandM;
+        if (allowed <= 1f) return 3f;
+        return Mathf.Max(lureStandM, drop / Mathf.Tan(allowed * Mathf.Deg2Rad));
+    }
+    public float ThrowHitRadiusM => throwHitBaseM + throwHitPerHeight * ghostHeightM;
+
+    /// <summary>Brief 26, GhostGear: ease every ghost to this size-1 height (clamped 5-45 cm).</summary>
+    public void SetTargetHeight(float metres)
+    {
+        targetHeightM = Mathf.Clamp(metres, minHeightM, maxHeightM);
+    }
     public RoomScene Room => room;
     /// <summary>The walking floor: the scene's floor plane when read, else the tracking floor (0).</summary>
     public float FloorY => room != null && room.Ready ? room.FloorY : 0f;
     public float MaterialiseMs => materialiseMs;
     public float ProbeIntervalS => probeIntervalS;
     public float GroundProbeS => groundProbeS;
-    public float ProbeAheadM => probeAheadM;
+    public float ProbeAheadM => probeAheadAtRef * SizeK;
     public float KneeK => kneeK;
     public float BodyRadiusK => bodyRadiusK;
-    public float StepDownM => stepDownM;
-    public float TopInsetM => topInsetM;
+    public float StepDownM => stepDownAtRef * SizeK;
+    public float TopInsetM => topInsetAtRef * SizeK;
     public float ClimbSpeedMps => climbSpeedMps;
     public float DetourS => detourS;
     public float StepDownK => stepDownK;
@@ -246,7 +507,7 @@ public class GhostFactory : MonoBehaviour
     public float LabelSpeedK(SurfaceLabel l) => l == SurfaceLabel.Couch ? couchSpeedK : l == SurfaceLabel.Table ? tableSpeedK : 1f;
     public float LabelSinkY(SurfaceLabel l) => l == SurfaceLabel.Couch ? couchSinkY : 1f;
     /// <summary>After a climb: walk this far onto the top before the ground probe runs (centre past the lip).</summary>
-    public float MountM(float bodyHeight) => 2f * bodyRadiusK * bodyHeight + topInsetM;
+    public float MountM(float bodyHeight) => 2f * bodyRadiusK * bodyHeight + TopInsetM;
 
     const float RayUp = 0.02f;
 
@@ -293,10 +554,10 @@ public class GhostFactory : MonoBehaviour
             return false;
         if (hit.normal.y < 0.7f) return false;
         top = hit.point.y;
-        return top > ground + stepDownM && top <= ground + climbMaxM;
+        return top > ground + StepDownM && top <= ground + climbMaxM;
     }
     public float StruggleHz => struggleHz;
-    public float StruggleAmpM => struggleAmpM;
+    public float StruggleAmpM => struggleAmpAtRef * SizeK;
     public float StruggleDeg => struggleDeg;
     public float Gravity => gravity;
     public float ThrowTumbleDegPerS => throwTumbleDegPerS;
@@ -310,7 +571,7 @@ public class GhostFactory : MonoBehaviour
     public float CrawlCreep => crawlCreep;
     /// <summary>Metres per web body unit: ghostHeightM / 2.25 (0.0222 at 5 cm).</summary>
     public float WorldScale => ghostHeightM / SoldierHeightUnits;
-    public float ReachM => reachM;
+    public float ReachM => reachBaseM + reachPerHeight * ghostHeightM;
     public float DriftAmplitude => driftAmplitude;
     public float DriftRadPerS => driftRadPerS;
     public float StepRate => stepRate;
@@ -327,6 +588,7 @@ public class GhostFactory : MonoBehaviour
     public float FlailArmDeg => flailArmDeg;
     public float GrabGlowPulseS => grabGlowPulseS;
     public float GrabGlowFadeS => grabGlowFadeS;
+    public float GrabGlowPulseDepth => grabGlowPulseDepth;
     public WalkLegs.Gait Gait => new WalkLegs.Gait
     {
         StanceShare = stanceShare,
@@ -348,6 +610,7 @@ public class GhostFactory : MonoBehaviour
         game = GetComponent<GameManager>();
         room = GetComponent<RoomScene>();
         horde = new GameObject("Horde").transform;
+        targetHeightM = ghostHeightM;
         block = new MaterialPropertyBlock();
         foreach (GameObject m in models)
             if (m != null) byName[m.name.ToLowerInvariant()] = m;
@@ -357,7 +620,7 @@ public class GhostFactory : MonoBehaviour
         soldier = new Model
         {
             Mesh = mesh,
-            Roles = new[] { Role.Lit, Role.Void },
+            Roles = new[] { SlotRole.Lit, SlotRole.Void },
             Imported = new[] { Color.clear, Color.clear },
             SlotNames = new[] { "Body", "Void" },
             CentreY = 1.1f, // web main.ts rebuildHash: y = 1.1 * size
@@ -375,6 +638,11 @@ public class GhostFactory : MonoBehaviour
         }
         litShared = new Material(ghostMaterial);
         litShared.EnableKeyword("_EMISSION");
+        // Brief 31: opaque flesh on the URP/Lit fallback too. It stays a transparent-surface material
+        // (the opaque variant may be stripped from the build) but writes depth, so its own limbs and far
+        // side never blend through; Paint keeps its alpha at 1 while alive.
+        litShared.SetFloat("_ZWrite", 1f);
+        litShared.renderQueue = 2450;
         glowShared = new Material(unlitMaterial);
         voidShared = new Material(unlitMaterial);
         if (vertexColourMaterial != null) vertexShared = new Material(vertexColourMaterial);
@@ -382,14 +650,26 @@ public class GhostFactory : MonoBehaviour
 
         int creatures = 0;
         for (int id = 1; id <= 100; id++) if (Find(id.ToString("000")) != null) creatures++;
+        Debug.Log($"GhostFactory: lures stay {lureViewMarginDeg:F0} deg inside the bottom of the view");
         Debug.Log($"GhostFactory: bestiary {Bestiary.Count} records, {creatures} creature glbs, " +
                   $"{models.Count - creatures} other glbs linked; missing creatures use their base body.");
     }
 
     void Update()
     {
+        int climbers = 0;
+        for (int i = 0; i < live.Count; i++)
+            if (live[i].Alive && live[i].Latched) climbers++;
+        ClimberCount = climbers;
+        if (Mathf.Abs(ghostHeightM - targetHeightM) > 1e-5f)
+            ghostHeightM = Mathf.SmoothDamp(ghostHeightM, targetHeightM, ref heightVel, resizeSmoothS, Mathf.Infinity, Time.unscaledDeltaTime);
+        else heightVel = 0f;
         if (recognizer != null && recognizer.Head != null)
         {
+            HeadWorld = recognizer.Head.position;
+            HeadForwardWorld = recognizer.Head.forward;
+            if (eyeCam == null) eyeCam = recognizer.Head.GetComponent<Camera>();
+            if (eyeCam != null) viewHalfFovDeg = ViewBottomDeg(eyeCam);
             HeadLocal = horde.InverseTransformPoint(recognizer.Head.position);
             Vector3 fwd = horde.InverseTransformDirection(recognizer.Head.forward);
             fwd.y = 0f;
@@ -415,7 +695,7 @@ public class GhostFactory : MonoBehaviour
             m = new Model
             {
                 Mesh = mesh,
-                Roles = new Role[n],
+                Roles = new SlotRole[n],
                 Imported = new Color[n],
                 SlotNames = new string[n],
                 CentreY = mesh.bounds.center.y,
@@ -432,7 +712,7 @@ public class GhostFactory : MonoBehaviour
                 Material im = i < imported.Length ? imported[i] : null;
                 string name = im != null ? im.name.ToLowerInvariant() : "body";
                 m.SlotNames[i] = name;
-                m.Roles[i] = name.Contains("void") ? Role.Void : name.Contains("eye") ? Role.Eye : Role.Lit;
+                m.Roles[i] = name.Contains("void") ? SlotRole.Void : name.Contains("eye") ? SlotRole.Eye : SlotRole.Lit;
                 m.Imported[i] = ImportedColor(im);
             }
         }
@@ -458,16 +738,75 @@ public class GhostFactory : MonoBehaviour
     }
 
     /// <summary>A base-body slot, or an unreadable creature slot, coloured from the record's palette.</summary>
-    Color PaletteColor(Bestiary.Record rec, Role role, string slot)
+    Color PaletteColor(Bestiary.Record rec, SlotRole role, string slot)
     {
         Bestiary.Palette p = rec != null ? rec.palette : null;
-        if (role == Role.Void) return Color.black;
-        if (p == null) return role == Role.Eye ? new Color(0.85f, 1f, 0.92f, 1f) : bodyColor;
-        if (role == Role.Eye) return Bestiary.Hex(p.fluid, Color.white);
+        if (role == SlotRole.Void) return Color.black;
+        if (p == null) return role == SlotRole.Eye ? new Color(0.85f, 1f, 0.92f, 1f) : bodyColor;
+        if (role == SlotRole.Eye) return Bestiary.Hex(p.fluid, Color.white);
         if (slot.Contains("accent")) return Bestiary.Hex(p.bone, bodyColor);
         if (slot.Contains("bone")) return Bestiary.Hex(p.bone, bodyColor);
         if (slot.Contains("raw") || slot.Contains("wet")) return Bestiary.Hex(p.accent, bodyColor);
         return Bestiary.Hex(p.body, bodyColor);
+    }
+
+    Model ModelFor(Bestiary.Record rec, bool crawlerGlb)
+    {
+        if (crawlerGlb) return Load(Find("crawler"));
+        if (rec != null) return Load(Find(rec.id.ToString("000"))) ?? Load(Find(Bestiary.BaseBody(rec.archetype)));
+        return null;
+    }
+
+    /// <summary>Brief 26: only a vertex-colour creature can rise (the shader clips its body at the floor).</summary>
+    public bool CanRise(Bestiary.Record rec, bool crawlerGlb)
+    {
+        Model m = ModelFor(rec, crawlerGlb);
+        return m != null && m.Creature && m.VertexColours && vertexShared != null;
+    }
+
+    /// <summary>
+    /// Brief 26: an open floor point for a riser, between minM and maxM (horizontal) from the player: a
+    /// raycast down from above lands on the walking floor itself (not a table top, not a hole). False after
+    /// a few misses (the caller spawns from an edge instead).
+    /// </summary>
+    public bool TryPickFloor(Vector3 player, Func<float> r, float minM, float maxM, Vector3 avoid, bool hasAvoid,
+                             out Vector3 point)
+    {
+        point = default;
+        float best = -1f;
+        float floor = FloorY;
+        for (int i = 0; i < 6; i++)
+        {
+            float a = r() * Mathf.PI * 2f;
+            float d = Mathf.Lerp(minM, maxM, r());
+            Vector3 p = new Vector3(player.x + Mathf.Cos(a) * d, floor + 1.5f, player.z + Mathf.Sin(a) * d);
+            RoomSurface g = GroundSurface(p);
+            if (Mathf.Abs(g.Point.y - floor) > 0.03f || g.Normal.y < 0.9f) continue;
+            if (g.Label != SurfaceLabel.Floor && g.Label != SurfaceLabel.None) continue;
+            float score = hasAvoid ? Flat(g.Point - avoid) : 1f;
+            if (score <= best) continue;
+            best = score;
+            point = g.Point;
+        }
+        return best >= 0f;
+    }
+
+    static float Flat(Vector3 v) => Mathf.Sqrt(v.x * v.x + v.z * v.z);
+
+    /// <summary>Brief 26: a dirt mound bulges at a riser's hole (pooled, moundPool at once).</summary>
+    void PlayMound(Vector3 at, float bodyHeight)
+    {
+        GraveMound m = null;
+        for (int i = 0; i < mounds.Count; i++)
+            if (!mounds[i].Playing) { m = mounds[i]; break; }
+        if (m == null)
+        {
+            if (mounds.Count >= moundPool) return;
+            if (vertexShared == null) return;
+            m = GraveMound.Create(horde, vertexShared, voidShared);
+            mounds.Add(m);
+        }
+        m.Play(at, moundRadiusK * bodyHeight, moundHeightK * bodyHeight, riseDelayS, riseS);
     }
 
     /// <summary>
@@ -476,13 +815,11 @@ public class GhostFactory : MonoBehaviour
     /// False when over capacity (web: it never existed).
     /// </summary>
     public bool Spawn(Vector3 local, float waveSpeedMul, Bestiary.Record rec, bool crawlerGlb, Func<float> rnd,
-                      Vector3 spawnUp = default)
+                      Vector3 spawnUp = default, bool rise = false, bool lure = false, string source = "edge")
     {
         if (live.Count >= capacity) return false;
-        Model model = null;
+        Model model = ModelFor(rec, crawlerGlb);
         bool fromGlb = true;
-        if (crawlerGlb) model = Load(Find("crawler"));
-        else if (rec != null) model = Load(Find(rec.id.ToString("000"))) ?? Load(Find(Bestiary.BaseBody(rec.archetype)));
         if (model == null)
         {
             model = soldier;
@@ -528,13 +865,13 @@ public class GhostFactory : MonoBehaviour
         bool vc = model.Creature && model.VertexColours && vertexShared != null;
         for (int i = 0; i < n; i++)
         {
-            Role role = model.Roles[i];
-            slots[i] = role == Role.Lit ? (vc ? vertexShared : litShared) : role == Role.Eye ? glowShared : voidShared;
-            Color c = vc && role == Role.Lit ? Color.white // the palette is in the vertex colours
-                : model.Creature && model.Imported[i].a > 0f && role != Role.Void
+            SlotRole role = model.Roles[i];
+            slots[i] = role == SlotRole.Lit ? (vc ? vertexShared : litShared) : role == SlotRole.Eye ? glowShared : voidShared;
+            Color c = vc && role == SlotRole.Lit ? Color.white // the palette is in the vertex colours
+                : model.Creature && model.Imported[i].a > 0f && role != SlotRole.Void
                 ? model.Imported[i]
                 : PaletteColor(rec, role, model.SlotNames[i]);
-            c.a = role == Role.Lit ? opacity : 1f;
+            c.a = role == SlotRole.Lit ? opacity : 1f;
             colours[i] = c;
         }
         mr.sharedMaterials = slots;
@@ -545,11 +882,24 @@ public class GhostFactory : MonoBehaviour
         if (crawlerGlb) speed *= crawlerSpeedMul;
         float heightK = model.CentreY * meshK / soldier.CentreY;
         g.Init(this, bodyGo.transform, mr, colours, local, speed, rnd() * Mathf.PI * 2f, rnd() * 10f,
-               crawls, hp, size, meshK, heightK, legs);
+               crawls, hp, size, meshK, heightK, legs, model.Roles, vc);
         g.Sprinter = !crawls && rec != null && rec.speed >= sprinterMinSpeed;
-        g.SpawnOn(spawnUp);
+        g.Lure = lure;
+        if (rise && vc)
+        {
+            g.Rise(local.y, riseDelayS);
+            PlayMound(local, g.HeightM);
+            source = "riser";
+        }
+        else g.SpawnOn(spawnUp);
+        // Brief 30: where every ghost appears, against the floor the app believes in and the eye.
+        Vector3 eye = HeadWorld;
+        Debug.Log($"[GOLIATH spawn] {root.name} ({source}{(lure ? ", lure" : "")}) at {local.ToString("F2")}, " +
+                  $"{Flat(local - HeadLocal):F2} m from the eye, floor {FloorY:F2} ({(room != null ? room.Source : "none")}), " +
+                  $"eye {eye.ToString("F2")}, {g.HeightM * 100f:F0} cm, {(legs != null ? "legs" : "rig-less")}");
         g.GrumbleBody = rec != null ? Bestiary.BaseBody(rec.archetype) : crawlerGlb ? "any" : "hood";
         live.Add(g);
+        LastSpawned = g;
         return true;
     }
 
@@ -562,12 +912,12 @@ public class GhostFactory : MonoBehaviour
     }
 
     /// <summary>A thrown ghost in flight: every other live ghost its centre passes within
-    /// throwHitRadiusM of takes 1 damage, once per throw.</summary>
+    /// ThrowHitRadiusM of takes 1 damage, once per throw.</summary>
     public void ThrowSweep(Ghost thrown, HashSet<Ghost> already)
     {
         hitBuf.Clear();
         Vector3 c = thrown.Centre;
-        float r2 = throwHitRadiusM * throwHitRadiusM;
+        float r2 = ThrowHitRadiusM * ThrowHitRadiusM;
         for (int i = 0; i < live.Count; i++)
         {
             Ghost o = live[i];
@@ -581,7 +931,7 @@ public class GhostFactory : MonoBehaviour
 
     void Damage(List<Ghost> hits)
     {
-        if (game != null) game.FlickKills(hits);
+        if (game != null) game.DamageKills(hits);
         else foreach (Ghost h in hits) h.Hit();
     }
 
@@ -590,16 +940,20 @@ public class GhostFactory : MonoBehaviour
     /// blends to white (a hit that did not kill), glowK is the grab indicator's rim glow (brief 23).
     /// Lit slots glow with their own colour.
     /// </summary>
-    public void Paint(Renderer r, Color[] colours, float alphaK, float flashK, float glowK = 0f)
+    public void Paint(Renderer r, Color[] colours, SlotRole[] roles, float alphaK, float flashK, float glowK,
+                      float clipY, float eyeA, float voidA)
     {
         Color glow = grabGlowColor * glowK;
         glow.a = 1f;
         for (int i = 0; i < colours.Length; i++)
         {
+            SlotRole role = roles != null && i < roles.Length ? roles[i] : SlotRole.Lit;
+            float slotA = role == SlotRole.Eye ? eyeA : role == SlotRole.Void ? voidA : 1f;
             Color c = Color.Lerp(colours[i], Color.white, flashK);
-            c.a = colours[i].a * alphaK;
+            c.a = colours[i].a * alphaK * slotA;
             block.Clear();
             block.SetColor(BaseColorId, c);
+            block.SetFloat(ClipYId, clipY);
             Color e = (flashK > 0f ? Color.Lerp(colours[i], Color.white, flashK) : colours[i]) *
                       (emissiveIntensity + flashK);
             e += glow; // URP/Lit slots: the glow as emission; the vertex-colour shader adds it as a rim
@@ -610,10 +964,11 @@ public class GhostFactory : MonoBehaviour
         }
     }
 
-    public void Reached(Ghost g)
+    /// <summary>Brief 26: a ghost arrived at the player. True when that was an attack (a life lost):
+    /// the ghost hops back. False (not playing, frozen): it stands there and watches.</summary>
+    public bool Reached(Ghost g)
     {
-        if (game != null) game.GhostReached(g);
-        else g.Kill();
+        return game != null && game.GhostReached(g);
     }
 
     public void Release(Ghost g)
@@ -622,10 +977,17 @@ public class GhostFactory : MonoBehaviour
         Destroy(g.gameObject);
     }
 
-    /// <summary>Every live ghost plays its death; no score.</summary>
-    public void KillAll()
+    /// <summary>Brief 26, the restart's fresh board: every live ghost but keep sinks under the floor,
+    /// rippling outward from the player (nearest first, up to 0.5 s later); no score, no mass pop.</summary>
+    public void Dismiss(Ghost keep)
     {
-        for (int i = 0; i < live.Count; i++) live[i].Kill();
+        for (int i = 0; i < live.Count; i++)
+        {
+            Ghost g = live[i];
+            if (g == keep || !g.Alive) continue;
+            float d = Flat(g.transform.position - HeadWorld);
+            g.Sink(Mathf.Clamp01(d / 3f) * 0.5f);
+        }
     }
 
     /// <summary>web juice.ts squashScale. False once the ghost has popped out of existence.</summary>

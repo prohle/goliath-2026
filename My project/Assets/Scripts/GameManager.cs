@@ -1,14 +1,20 @@
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.XR;
 
 /// <summary>
-/// Score, wave counter, three lives, the red vignette, game over and restart. No menus: the HUD shows
-/// "Flick." until the very first flick, which starts the game; after that the bottom stays empty for
-/// good (brief 23). The corner holds the score, the wave and three hearts, nothing else; after game
-/// over the hearts are empty and a flick restarts once restartLockMs has passed.
-/// A ghost that reaches GHOST_REACH_DIST (horizontal, from the head) costs a life and dies unscored.
+/// Score, wave counter, three lives, the red vignette, game over and restart. No menus. Brief 26: the
+/// bare air flick does nothing; the game starts on the first successful grab. Before it, the lure
+/// (WaveManager.Lure) puts a few ghosts on the board and the HUD says "Grab one."; after it the bottom
+/// stays empty for good. The corner holds the score, the wave and three hearts, nothing else.
+/// A ghost that reaches the player (GhostFactory.ReachM) attacks: a life and the vignette; it hops back
+/// and lives on (brief 26: ghosts die only by throw, squash, squish or pull-apart). On the third life the
+/// horde stays where it is, frozen and watching, waves stop, and the centre says "GAME OVER - grab a
+/// ghost to restart"; grabbing one (after restartLockMs) restarts: the rest sink under the floor and the
+/// one in the hand becomes wave 1's first ghost. Nothing is ever mass-deleted.
 /// Also applies the Quest display settings (90 Hz, eye-buffer scale, foveation, sharpening) on device.
 /// </summary>
 [RequireComponent(typeof(FlickRecognizer), typeof(GhostFactory), typeof(WaveManager))]
@@ -22,9 +28,14 @@ public class GameManager : MonoBehaviour
     [SerializeField] int startLives = 3;
     [Tooltip("design.md juice table: life lost = red vignette 0.3 s")]
     [SerializeField] float vignetteMs = 300f;
-    [Tooltip("Unity-only. A flick restarts only this long after game over (same length as the web WAVE_PAUSE_MS).")]
+    [Tooltip("A grab restarts only this long after game over (same length as the web WAVE_PAUSE_MS).")]
     [SerializeField] float restartLockMs = 2000f;
-    [SerializeField] string prompt = "Flick.";
+    [SerializeField] string prompt = "Grab one.";
+    [SerializeField] string gameOverText = "GAME OVER \u2014 grab a ghost to restart";
+    [Tooltip("Brief 31: shown (top centre, small) while the room could not be read, instead of a silent floor-ring fallback.")]
+    [SerializeField] string noScanText = "no room scan \u2014 floor only";
+    [Tooltip("Brief 31: one attack log line per ghost per this many seconds (they flooded logcat and rotated the buffer).")]
+    [SerializeField] float attackLogEveryS = 2f;
 
     [Header("HUD (web index.html, px on the virtual web screen)")]
     [Tooltip("Unity-only. Metres in front of the eyes for the head-locked HUD.")]
@@ -58,9 +69,19 @@ public class GameManager : MonoBehaviour
     TextMeshPro scoreText;
     TextMeshPro waveText;
     TextMeshPro messageText;
+    TextMeshPro centreText;
+    TextMeshPro roomText;
+    RoomScene room;
+    bool shownNoScan;
+    int attacksUnlogged;
+    int shownScore = -1;
+    int shownWave = -1;
+    int shownLives = -1;
+    State shownState = (State)(-1);
+    bool shownPrompt;
     readonly List<Material> heartMats = new List<Material>();
     readonly List<MeshRenderer> hearts = new List<MeshRenderer>();
-    bool everFlicked;
+    bool everGrabbed;
     Material vignetteMat;
     MeshRenderer vignetteRenderer;
     readonly List<Ghost> killed = new List<Ghost>();
@@ -82,17 +103,13 @@ public class GameManager : MonoBehaviour
         factory = GetComponent<GhostFactory>();
         waves = GetComponent<WaveManager>();
         juice = GetComponent<KillJuice>();
+        room = GetComponent<RoomScene>();
         QuestDisplaySetup();
     }
 
-    void OnEnable()
+    void Start()
     {
-        recognizer.OnFlick += OnFlick;
-    }
-
-    void OnDisable()
-    {
-        recognizer.OnFlick -= OnFlick;
+        waves.Lure(); // something to grab before the first game
     }
 
     void QuestDisplaySetup()
@@ -106,37 +123,68 @@ public class GameManager : MonoBehaviour
         // Low keeps a mild periphery saving; dynamic off stops it climbing back to High under load.
         OVRManager.foveatedRenderingLevel = OVRManager.FoveatedRenderingLevel.Low;
         OVRManager.useDynamicFoveatedRendering = false;
-        XRSettings.eyeTextureResolutionScale = eyeTextureScale;
+        // Brief 30: XRSettings.eyeTextureResolutionScale never stuck: URP writes the XR display's scale from
+        // the pipeline asset's renderScale every frame (UniversalRenderPipeline: XRSystem.SetRenderScale(
+        // cameraData.renderScale)). The asset's renderScale is the knob; in XR it sizes the eye buffers
+        // directly (no intermediate texture, no extra blit).
+        if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp) urp.renderScale = eyeTextureScale;
+        else XRSettings.eyeTextureResolutionScale = eyeTextureScale;
         if (OVRManager.instance != null) OVRManager.instance.sharpenType = OVRPlugin.LayerSharpenType.Quality;
         if (OVRManager.display != null) OVRManager.display.displayFrequency = displayHz;
-        Debug.Log($"GameManager: display {displayHz} Hz, eye texture scale {XRSettings.eyeTextureResolutionScale}, " +
-                  $"{XRSettings.eyeTextureWidth}x{XRSettings.eyeTextureHeight}, foveation {OVRManager.foveatedRenderingLevel}, " +
-                  $"dynamic {OVRManager.useDynamicFoveatedRendering}, sharpen Quality");
+        Debug.Log($"GameManager: display {displayHz} Hz, render scale {eyeTextureScale} (URP asset; the eye buffers follow on the first frame), " +
+                  $"foveation {OVRManager.foveatedRenderingLevel}, dynamic {OVRManager.useDynamicFoveatedRendering}, sharpen Quality");
 #endif
     }
 
-    void OnFlick(Flick f)
+    /// <summary>
+    /// Brief 26, GhostGrab: a pinch closed on g. The first grab starts the game with the lure adopted
+    /// into wave 1; after game over (and restartLockMs) a grab restarts with a fresh board: every other
+    /// ghost sinks under the floor, g stays in the hand as wave 1's first.
+    /// </summary>
+    public void OnGrab(Ghost g)
     {
         float now = Time.unscaledTime * 1000f;
-        everFlicked = true; // the prompt has done its job
-        if (state == State.Ready || (state == State.Over && now - overAt >= restartLockMs)) StartGame();
+        everGrabbed = true; // the prompt has done its job
+        if (state == State.Ready)
+        {
+            Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: first grab ({g.name}): start, {factory.Live.Count} on the board adopted");
+            StartGame(factory.Live.Count);
+        }
+        else if (state == State.Over && now - overAt >= restartLockMs)
+        {
+            Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: grab after game over ({g.name}): restart, the others sink");
+            factory.Dismiss(g);
+            StartGame(1);
+        }
     }
 
-    void StartGame()
+    /// <summary>Brief 26, the perf soak (FrameStats, adb intent extra goliath_soak): play from wave n with
+    /// lives that never run out, so a full wave stays alive with nobody in the headset.</summary>
+    public void Soak(int wave)
     {
-        factory.KillAll();
+        everGrabbed = true;
+        soak = true;
+        StartGame(0);
+        waves.BeginAt(wave);
+        Debug.Log($"[GOLIATH fps] soak: wave {wave}, {waves.Remaining} ghosts, lives never run out");
+    }
+
+    bool soak;
+
+    void StartGame(int adopt)
+    {
         score = 0;
         lives = startLives;
         state = State.Playing;
-        waves.Begin();
+        factory.Frozen = false;
+        waves.Begin(adopt);
     }
 
     /// <summary>
-    /// Called by FlickSweep with the ghosts the flick hit, on the classification frame, and by
-    /// GhostFactory when a lifted ghost lands (dropped or thrown) or a thrown one hits others. Each takes 1
-    /// damage (product.md: 1 flick = 1 damage); the ones it killed score and get the juice.
+    /// Called by GhostFactory when a thrown ghost lands, or hits others in flight. Each takes 1 damage;
+    /// the ones it killed score and get the juice. Brief 26: the flick no longer calls this.
     /// </summary>
-    public void FlickKills(List<Ghost> hits)
+    public void DamageKills(List<Ghost> hits)
     {
         if (state != State.Playing || hits.Count == 0) return;
         killed.Clear();
@@ -150,9 +198,8 @@ public class GameManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Brief 24, HandSmash: the squash (an open hand pushed down onto ghosts) and the fist smash (a fist
-    /// pounded onto the ground) kill outright whatever their hp. Scored like flick kills, no bonus;
-    /// big = the fist's big shake.
+    /// Instant kills whatever the hp: HandSmash's squash and fist smash (brief 24), GhostGrab's squish and
+    /// pull-apart (brief 26). Scored like any kill, no bonus; big = the fist's big shake.
     /// </summary>
     public void InstantKills(List<Ghost> hits, bool big)
     {
@@ -171,17 +218,25 @@ public class GameManager : MonoBehaviour
         juice.Kill(killed, big);
     }
 
-    /// <summary>Called by GhostFactory when a ghost reaches the player.</summary>
-    public void GhostReached(Ghost g)
+    /// <summary>Called by GhostFactory when a ghost reaches the player. Brief 26: an attack, not a
+    /// death. True when it cost a life (the ghost hops back); false outside play (it stands and watches).</summary>
+    public bool GhostReached(Ghost g)
     {
-        if (!g.Alive) return;
-        g.Kill();
-        if (state != State.Playing) return;
-        waves.Killed();
-        lives--;
+        if (!g.Alive || state != State.Playing) return false;
+        if (!soak) lives--;
         vignetteAt = Time.unscaledTime * 1000f;
         juice.LifeLost();
+        float t = Time.unscaledTime;
+        if (t - g.AttackLogAt >= attackLogEveryS || lives <= 0)
+        {
+            g.AttackLogAt = t;
+            Debug.Log($"[GOLIATH game] t={t:F2}: {g.name} attacked {g.Where}, lives {lives}" +
+                      (attacksUnlogged > 0 ? $" ({attacksUnlogged} more attacks unlogged since the last line)" : ""));
+            attacksUnlogged = 0;
+        }
+        else attacksUnlogged++;
         if (lives <= 0) GameOver();
+        return true;
     }
 
     void GameOver()
@@ -189,7 +244,9 @@ public class GameManager : MonoBehaviour
         state = State.Over;
         overAt = Time.unscaledTime * 1000f;
         waves.Stop();
-        factory.KillAll();
+        factory.Frozen = true; // the horde stays, watching
+        Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: GAME OVER, score {score}, wave {waves.Wave}, " +
+                  $"{factory.Live.Count} ghosts stay frozen");
     }
 
     void Update()
@@ -198,17 +255,47 @@ public class GameManager : MonoBehaviour
         if (!hudBuilt) return;
         float now = Time.unscaledTime * 1000f;
 
-        bool playing = state == State.Playing;
-        scoreText.gameObject.SetActive(state != State.Ready);
-        waveText.gameObject.SetActive(playing);
-        scoreText.text = score.ToString();
-        scoreText.transform.localScale = Vector3.one * juice.PopScale(now - popAt);
-        waveText.text = "WAVE " + waves.Wave;
-        messageText.text = everFlicked ? "" : prompt;
-        for (int i = 0; i < heartMats.Count; i++)
+        // Brief 26: text and hearts only when they change (a TMP text set every frame rebuilt the mesh and
+        // allocated a string each frame).
+        if (state != shownState)
         {
-            heartMats[i].SetColor("_BaseColor", i < lives ? heartColor : heartLostColor);
-            hearts[i].enabled = state != State.Ready;
+            shownState = state;
+            scoreText.gameObject.SetActive(state != State.Ready);
+            waveText.gameObject.SetActive(state == State.Playing);
+            centreText.text = state == State.Over ? gameOverText : "";
+            for (int i = 0; i < hearts.Count; i++) hearts[i].enabled = state != State.Ready;
+        }
+        if (score != shownScore)
+        {
+            shownScore = score;
+            scoreText.SetText("{0}", score);
+        }
+        if (waves.Wave != shownWave)
+        {
+            shownWave = waves.Wave;
+            waveText.SetText("WAVE {0}", waves.Wave);
+        }
+        float pop = juice.PopScale(now - popAt);
+        if (scoreText.transform.localScale.x != pop) scoreText.transform.localScale = Vector3.one * pop;
+        bool showPrompt = !everGrabbed;
+        if (showPrompt != shownPrompt || messageText.text.Length == 0 && showPrompt)
+        {
+            shownPrompt = showPrompt;
+            messageText.text = showPrompt ? prompt : "";
+        }
+        if (lives != shownLives)
+        {
+            shownLives = lives;
+            for (int i = 0; i < heartMats.Count; i++)
+                heartMats[i].SetColor("_BaseColor", i < lives ? heartColor : heartLostColor);
+        }
+
+        bool noScan = room != null && room.NoScan;
+        if (noScan != shownNoScan)
+        {
+            shownNoScan = noScan;
+            roomText.text = noScan ? noScanText : "";
+            Debug.Log(noScan ? $"[GOLIATH game] HUD: {noScanText} ({room.NoScanWhy})" : "[GOLIATH game] HUD: room scan read");
         }
 
         float v = now - vignetteAt;
@@ -241,6 +328,14 @@ public class GameManager : MonoBehaviour
         messageText = juice.MakeText("HUD Message", head, messageColor, TextAlignmentOptions.Bottom, new Vector2(0.5f, 0f));
         messageText.fontSize = juice.FontSizeFor(messageFontPx, d);
         messageText.transform.localPosition = new Vector3(0f, -(halfH - messageBottomPx) * m, d);
+
+        centreText = juice.MakeText("HUD Centre", head, messageColor, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
+        centreText.fontSize = juice.FontSizeFor(messageFontPx, d);
+        centreText.transform.localPosition = new Vector3(0f, 0f, d);
+
+        roomText = juice.MakeText("HUD Room", head, hudColor, TextAlignmentOptions.Top, new Vector2(0.5f, 1f));
+        roomText.fontSize = juice.FontSizeFor(hudFontPx, d);
+        roomText.transform.localPosition = new Vector3(0f, (halfH - hudTopPx) * m, d);
 
         // Lives: three hearts right-aligned under the wave counter.
         float hy = (halfH - hudTopPx - hudFontPx * 2.8f - heartPx * 0.5f) * m;

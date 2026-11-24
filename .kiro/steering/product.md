@@ -6,16 +6,18 @@
 
 ## What this is
 
-You are the giant. Endless ghost armies crawl out of your real room and march on you. You kill them
-by flicking your finger. The chimera is the entry: many models, many engines, one ghost. Two artifacts:
+You are the giant. Endless ghost armies crawl out of your real room (and up through its floor) and
+march on you. You pick them up and kill them with your hands. The chimera is the entry: many models,
+many engines, one ghost. Two artifacts:
 
-- **Quest 3 (the truth):** MR passthrough, hand tracking, the flick is your actual finger. Demoed by
-  in-game recordings.
-- **Web (the door):** three.js, same loop, mouse/touch flick. The URL judges play in ten seconds.
+- **Quest 3 (the truth):** MR passthrough, hand tracking, no controllers. All new work is here.
+  Demoed by in-game recordings. Must hold a real 90 Hz with a full wave alive (measured, logged).
+- **Web (the door):** three.js, mouse/touch flick. **Frozen** (founder, 2026-11-22): no further web
+  work; it stays the playable URL at its current state and keeps its own older rules.
 
 ## The pitch
 
-> Your room is under siege by the ghost army of the dead — and you are the giant. Flick.
+> Your room is under siege by the ghost army of the dead — and you are the giant. Grab one.
 
 ## What it must never do
 
@@ -25,20 +27,32 @@ by flicking your finger. The chimera is the entry: many models, many engines, on
   design. The bestiary is the spec; the build implements it, never the reverse.
 - **Gross beats cute.** Blood, exposed bone, wounds, decay - gothic and alive. The comedy stays in
   the grumbles and the deaths, not in the design.
-- **Three verbs only:** the flick (1 damage, fast stroke), the fist smash (instant kill in a radius,
-  3 s cooldown), and the lift (a slow drag on a ghost grabs it; it dangles and argues; release drops
-  it for 1 damage). No fourth verb ever.
+- **A grab never kills** (founder, brief 26). Pinch, hold, carry and a plain release are harmless.
+  On the Quest, ghosts die only by: **throw** (released fast: 1 damage on landing), **squash** (an
+  open hand pushed down onto it), **squish** (crushed in the hand that holds it), **pull-apart** (two
+  hands hold it and tear), the **fist smash** (a fist pounded on the ground, radius, 3 s cooldown),
+  and, from brief 27, the trap and the burial. **The bare air flick is not a kill** - it draws a
+  trail, nothing more. No other way to kill.
+- **Ghosts are individuals.** Each comes from its own corner of the room (never the same edge twice
+  in a row), some rise out of the floor through a dirt mound, each hesitates on its own clock, and
+  every free ghost watches the player's eyes (look down at the floor: the ghost there looks up).
+- **Arriving is an attack, never a death.** A ghost that reaches the player costs a life and hops
+  back. On the third life the horde stays, frozen and watching; a grab restarts. Never a mass delete.
 - **Three repel items, no more:** garlic, cross, grave - each an AoE knockback with its own cooldown,
   dropped at the cursor. They push, they never kill.
 - **Ghosts argue when lifted.** Their lines are a frozen haiku corpus, spoken through the browser's
   own speech synthesis - no audio files, no licences, no live model in the game.
-- **Never build menus, levels or story.** One start button, endless waves, one score.
-- **Never let the flick feel weak.** A kill squashes, shakes, thuds, and scores within 50 ms of the
-  flick ending. If juice is missing, the game is not done.
+- **Never build menus, levels or story.** No start button: the first grab starts. Endless waves,
+  one score. The one allowed control is **the gear**: an in-world cog on the left wrist, pinch it
+  for two sliders (ghost size 5-45 cm, default 11 cm; attack speed 0-2x). No screens, no overlays.
+- **Never let a kill feel weak.** A kill squashes, shakes, thuds, and scores within 50 ms of the
+  gesture. If juice is missing, the game is not done.
 - **Never claim the web build is the MR build.** The video shows the Quest footage; the URL is labelled
   as the playable equivalent.
 - **No third-party assets without a redistribution-compatible licence recorded in THIRD_PARTY_NOTICES.**
 
 ## Voice
 
-One sentence of setup, then noise: "Flick." No lore text on screen beyond the score and the wave.
+One sentence of setup, then noise: "Grab one." No lore text on screen beyond the score, the wave and
+"GAME OVER — grab a ghost to restart". Ghosts are 11 cm by default and held near the face: every
+detail must read at 30-40 cm.

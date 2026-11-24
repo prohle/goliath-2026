@@ -146,6 +146,15 @@ public class RoomScene : MonoBehaviour
     readonly List<int> nearBuf = new List<int>();
     State state = State.WaitingPermission;
     float nextPoll;
+    // brief 31: the whole room is habitat (walls, frames on them, the ceiling); the permission is asked at runtime
+    readonly List<Wall> wallList = new List<Wall>();
+    readonly List<ScenePlane> art = new List<ScenePlane>();
+    bool haveCeiling;
+    float ceilingY;
+    bool asked;
+    bool denied;
+    bool setupAsked;
+    float askAt = -1f;
     float locateDeadline;
     int pendingLocates;
     Transform colliderRoot;
@@ -187,6 +196,12 @@ public class RoomScene : MonoBehaviour
     /// <summary>"mesh", "boxes" or "ring": for the log and the report.</summary>
     public string Source => Ready ? (meshMode ? "mesh" : "boxes") : "ring";
     public bool MeshMode => Ready && meshMode;
+    /// <summary>Brief 31: the HUD's "no room scan - floor only": the permission was refused, or the scene
+    /// model could not be read (ring fallback).</summary>
+    public bool NoScan => denied || state == State.Failed;
+    public string NoScanWhy { get; private set; } = "";
+    public int WallCount => wallList.Count;
+    public bool HasCeiling => haveCeiling;
 
     void Update()
     {
@@ -195,12 +210,51 @@ public class RoomScene : MonoBehaviour
             case State.WaitingPermission:
                 if (Time.unscaledTime < nextPoll) return;
                 nextPoll = Time.unscaledTime + permissionPollS;
-                if (OVRPermissionsRequester.IsPermissionGranted(OVRPermissionsRequester.Permission.Scene)) Fetch();
+                if (OVRPermissionsRequester.IsPermissionGranted(OVRPermissionsRequester.Permission.Scene))
+                {
+                    if (denied) Debug.Log("RoomScene: spatial data permission granted after all; reading the room.");
+                    denied = false;
+                    Fetch();
+                    return;
+                }
+                if (askAt < 0f) askAt = Time.unscaledTime + 1.5f; // OVRManager's own startup request goes first
+                if (!asked && Time.unscaledTime >= askAt) Ask();
                 return;
             case State.Locating:
                 if (pendingLocates <= 0 || Time.unscaledTime > locateDeadline) Build();
                 return;
         }
+    }
+
+    /// <summary>Brief 31: every clean install resets the spatial-data permission. Ask for it at runtime
+    /// (once per launch); a refusal is logged and shown on the HUD instead of a silent ring fallback.</summary>
+    void Ask()
+    {
+        asked = true;
+        Debug.Log("RoomScene: spatial data (USE_SCENE) not granted; requesting it at runtime.");
+#if UNITY_ANDROID && !UNITY_EDITOR
+        try
+        {
+            var cb = new UnityEngine.Android.PermissionCallbacks();
+            cb.PermissionGranted += id => Debug.Log("RoomScene: " + id + " granted.");
+            cb.PermissionDenied += id => Refused(id + " denied");
+            cb.PermissionRequestDismissed += id => Refused(id + " request dismissed");
+            UnityEngine.Android.Permission.RequestUserPermission(OVRPermissionsRequester.ScenePermission, cb);
+        }
+        catch (Exception e)
+        {
+            Refused("request threw " + e.Message);
+        }
+#else
+        Refused("not on a headset");
+#endif
+    }
+
+    void Refused(string why)
+    {
+        denied = true;
+        NoScanWhy = why;
+        Debug.Log("RoomScene: " + why + ". No room scan: floor only (the HUD says so). A later grant reads the room.");
     }
 
     void Fetch()
@@ -214,6 +268,11 @@ public class RoomScene : MonoBehaviour
             };
             OVRAnchor.FetchAnchorsAsync(anchors, options).ContinueWith(result =>
             {
+                if (result.Success && anchors.Count == 0 && !setupAsked)
+                {
+                    RequestSetup();
+                    return;
+                }
                 if (!result.Success || anchors.Count == 0)
                 {
                     Fail("no scene anchors (fetch " + result.Status + ", " + anchors.Count +
@@ -242,9 +301,33 @@ public class RoomScene : MonoBehaviour
         }
     }
 
+    /// <summary>Brief 31: the founder's room returned no scene anchors at all (permission granted, fetch
+    /// fine, Space Setup never run or cleared), so every session fell back to the floor ring. Ask the
+    /// system for Space Setup once per launch; when it returns (done or cancelled) the room is fetched again.</summary>
+    void RequestSetup()
+    {
+        setupAsked = true;
+        Debug.Log("RoomScene: the scene model is empty (0 anchors): requesting Space Setup so the room is scanned.");
+        try
+        {
+            OVRScene.RequestSpaceSetup().ContinueWith(ok =>
+            {
+                Debug.Log($"RoomScene: Space Setup returned ({(ok ? "completed or cancelled" : "failed to start")}); fetching the room again.");
+                anchors.Clear();
+                state = State.WaitingPermission;
+                nextPoll = 0f;
+            });
+        }
+        catch (Exception e)
+        {
+            Fail("Space Setup request threw " + e.Message);
+        }
+    }
+
     void Fail(string why)
     {
         state = State.Failed;
+        NoScanWhy = why;
         Debug.Log("RoomScene: " + why + ". Spawning from the floor ring around the player instead.");
     }
 
@@ -369,7 +452,17 @@ public class RoomScene : MonoBehaviour
             haveFloor = true;
         }
 
+        // brief 31: the ceiling, the lowest down-facing horizontal plane over head height
+        haveCeiling = false;
+        foreach (ScenePlane pl in planes)
+        {
+            if (pl.Normal.y > -0.9f || pl.Pos.y < FloorY + ceilingMinM) continue;
+            if (!haveCeiling || pl.Pos.y < ceilingY) ceilingY = pl.Pos.y;
+            haveCeiling = true;
+        }
+
         var walls = new List<Wall>();
+        art.Clear();
         Vector3 roomCentre = Vector3.zero;
         int centreN = 0;
         foreach (ScenePlane pl in planes)
@@ -392,7 +485,11 @@ public class RoomScene : MonoBehaviour
                     lo = Mathf.Min(lo, c.y);
                     hi = Mathf.Max(hi, c.y);
                 }
-                if (hi - lo < wallMinHeightM) continue; // a window, a picture, a screen
+                if (hi - lo < wallMinHeightM)
+                {
+                    art.Add(pl); // a window, a picture, a screen: wall walkers go round it (brief 31)
+                    continue;
+                }
                 // the two lowest corners are the seam
                 var sorted = new List<Vector3>(pl.Corners);
                 sorted.Sort((x, y) => x.y.CompareTo(y.y));
@@ -409,6 +506,8 @@ public class RoomScene : MonoBehaviour
         }
         foreach (var v in volumes) AddObstacle(v.pos, v.rot, v.b.center, v.b.extents, v.label);
 
+        wallList.Clear();
+        wallList.AddRange(walls);
         // spawn edges: floor-wall seams, wall-wall corners, furniture feet and tops
         edges.Clear();
         foreach (Wall w in walls)
@@ -458,7 +557,8 @@ public class RoomScene : MonoBehaviour
         if (!meshMode) BuildColliders(walls);
         Debug.Log($"RoomScene: {anchors.Count} anchors -> {planes.Count} planes, {volumes.Count} volumes, " +
                   $"{meshes.Count} room meshes; floor y {FloorY:F2}{(haveFloor ? "" : " (none found, using 0)")}, " +
-                  $"{walls.Count} walls, {obstacles.Count} labelled obstacles.");
+                  $"{walls.Count} walls, {art.Count} frames/art, {obstacles.Count} labelled obstacles, " +
+                  $"ceiling {(haveCeiling ? ceilingY.ToString("F2") : "none in the scene model")}.");
         Debug.Log(meshMode
             ? $"RoomScene: MODE mesh. Terrain = the scene mesh's MeshCollider on layer {MeshLayer}, no boxes; " +
               $"{edges.Count} spawn edges from the mesh's walkable boundaries (the box model had {boxEdges})."
@@ -681,7 +781,8 @@ public class RoomScene : MonoBehaviour
         float bestArea = float.MaxValue;
         foreach (Obstacle o in obstacles)
         {
-            if (o.Label == SurfaceLabel.None || c.y > o.Top + 0.06f || c.y < FloorY - 0.05f) continue;
+            // furniture labels start above the floor: the floor around a couch's foot stays floor
+            if (o.Label == SurfaceLabel.None || c.y > o.Top + 0.06f || c.y < FloorY + 0.04f) continue;
             if (!o.Contains(c.x, c.z, 0.05f)) continue;
             float area = o.Hu * o.Hv;
             if (area < bestArea)
@@ -851,13 +952,18 @@ public class RoomScene : MonoBehaviour
     /// <summary>
     /// A spawn point on a random edge: with nearShare odds an edge within nearM of the player
     /// (horizontally), else any edge; never closer than minM. False when no edge qualifies.
+    /// Brief 26: never the edge of the previous spawn (lastEdge) when another qualifies, and of `candidates`
+    /// valid draws the one farthest from the previous spawn point wins, so consecutive ghosts come from
+    /// different corners of the room.
     /// </summary>
-    public bool TryPickSpawn(Vector3 player, Func<float> r, float nearShare, float nearM, float minM,
-                             out Vector3 point, out Vector3 normal, out Vector3 up)
+    public bool TryPickSpawn(Vector3 player, Func<float> r, float nearShare, float nearM, float minM, int candidates,
+                             Vector3 last, bool hasLast, int lastEdge,
+                             out Vector3 point, out Vector3 normal, out Vector3 up, out int edgeIndex)
     {
         point = default;
         normal = Vector3.forward;
         up = Vector3.up;
+        edgeIndex = -1;
         if (!Ready) return false;
         bool wantNear = r() < nearShare;
         nearBuf.Clear();
@@ -869,18 +975,148 @@ public class RoomScene : MonoBehaviour
         }
         if (nearBuf.Count == 0 && wantNear)
             for (int i = 0; i < edges.Count; i++) nearBuf.Add(i);
+        if (nearBuf.Count > 1) nearBuf.Remove(lastEdge);
         if (nearBuf.Count == 0) return false;
 
-        for (int attempt = 0; attempt < 8; attempt++)
+        float best = -1f;
+        int found = 0;
+        int want = Mathf.Max(candidates, 1);
+        for (int attempt = 0; attempt < 8 + 2 * want && found < want; attempt++)
         {
-            SpawnEdge e = edges[nearBuf[Mathf.Min((int)(r() * nearBuf.Count), nearBuf.Count - 1)]];
+            int ei = nearBuf[Mathf.Min((int)(r() * nearBuf.Count), nearBuf.Count - 1)];
+            SpawnEdge e = edges[ei];
             float t = r();
             Vector3 p = e.At(t);
             float d = FlatDist(p, player);
             if (d < minM || (wantNear && d > nearM && attempt < 7)) continue;
+            found++;
+            float score = hasLast ? FlatDist(p, last) : 1f;
+            if (score <= best) continue;
+            best = score;
             point = p;
             normal = e.Normal;
-            if (e.Up.sqrMagnitude > 1e-6f) up = e.Up;
+            up = e.Up.sqrMagnitude > 1e-6f ? e.Up : Vector3.up;
+            edgeIndex = ei;
+        }
+        return found > 0;
+    }
+
+    // --- brief 31: the whole room as habitat ------------------------------------------------------------
+
+    /// <summary>The ceiling over p: a raycast up onto the room (a down-facing hit), else the scene model's
+    /// ceiling plane. False when neither (no ceiling to hang from or crawl on).</summary>
+    public bool CeilingAt(Vector3 p, out float y)
+    {
+        y = 0f;
+        if (!Ready) return false;
+        Vector3 from = new Vector3(p.x, FloorY + 1.2f, p.z);
+        if (Physics.Raycast(from, Vector3.up, out RaycastHit hit, 3.5f, Mask, QueryTriggerInteraction.Ignore) &&
+            hit.normal.y < -0.5f && hit.point.y > FloorY + ceilingMinM)
+        {
+            y = hit.point.y;
+            return true;
+        }
+        if (!haveCeiling) return false;
+        y = ceilingY;
+        return true;
+    }
+
+    /// <summary>A point ON a wall (on its plane, feet against it) between minM and maxM from the player
+    /// (horizontally), at a height from 0.45 m up to maxY, never on a frame. normal: into the room.</summary>
+    public bool TryPickWall(Vector3 player, Func<float> r, float minM, float maxM, float maxY,
+                            out Vector3 point, out Vector3 normal)
+    {
+        point = default;
+        normal = Vector3.forward;
+        if (!Ready || wallList.Count == 0) return false;
+        for (int attempt = 0; attempt < 12; attempt++)
+        {
+            Wall w = wallList[Mathf.Min((int)(r() * wallList.Count), wallList.Count - 1)];
+            Vector3 seam = Vector3.Lerp(w.A, w.B, Mathf.Lerp(0.1f, 0.9f, r()));
+            float d = FlatDist(seam, player);
+            if (d < minM || d > maxM) continue;
+            float top = Mathf.Min(FloorY + w.Height - 0.15f, maxY);
+            if (top < FloorY + 0.45f) continue;
+            Vector3 p = new Vector3(seam.x, Mathf.Lerp(FloorY + 0.45f, top, r()), seam.z) + w.Normal * 0.005f;
+            if (ArtAhead(p, 0.04f, out _)) continue;
+            point = p;
+            normal = w.Normal;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Where the gaze ray from eye along fwd meets a wall plane (inside its seam's span and height),
+    /// for the showcase. False when it meets none within 4 m.</summary>
+    public bool GazeOnWall(Vector3 eye, Vector3 fwd, out Vector3 point, out Vector3 normal, out Vector3 along)
+    {
+        point = default;
+        normal = Vector3.forward;
+        along = Vector3.right;
+        float best = 4f;
+        bool found = false;
+        foreach (Wall w in wallList)
+        {
+            float den = Vector3.Dot(fwd, -w.Normal);
+            if (den < 0.2f) continue;
+            float t = Vector3.Dot(w.A - eye, -w.Normal) / den;
+            if (t <= 0.2f || t >= best) continue;
+            Vector3 p = eye + fwd * t;
+            Vector3 ab = w.B - w.A;
+            float u = Vector3.Dot(new Vector3(p.x - w.A.x, 0f, p.z - w.A.z), ab) / Mathf.Max(ab.sqrMagnitude, 1e-6f);
+            if (u < 0.02f || u > 0.98f || p.y < FloorY + 0.2f || p.y > FloorY + w.Height - 0.1f) continue;
+            best = t;
+            point = p + w.Normal * 0.005f;
+            normal = w.Normal;
+            along = ab.normalized;
+            found = true;
+        }
+        return found;
+    }
+
+    /// <summary>A point ON a furniture top (the mesh's top lips and seats, or the boxes' top corners),
+    /// between minM and maxM from the player and, when fwd is set, within maxAngleDeg of it.</summary>
+    public bool TryPickTop(Vector3 player, Vector3 fwd, float maxAngleDeg, float minM, float maxM, Func<float> r,
+                           out Vector3 point, out Vector3 up)
+    {
+        point = default;
+        up = Vector3.up;
+        if (!Ready) return false;
+        nearBuf.Clear();
+        float cosMax = Mathf.Cos(maxAngleDeg * Mathf.Deg2Rad);
+        for (int i = 0; i < edges.Count; i++)
+        {
+            SpawnEdge e = edges[i];
+            if (e.Kind != "furniture-top" && e.Kind != "top-back") continue;
+            Vector3 p = e.At(0.5f);
+            float d = FlatDist(p, player);
+            if (d < minM || d > maxM) continue;
+            if (fwd.sqrMagnitude > 0f)
+            {
+                Vector3 to = new Vector3(p.x - player.x, 0f, p.z - player.z) / Mathf.Max(d, 1e-4f);
+                if (Vector3.Dot(to, fwd) < cosMax) continue;
+            }
+            nearBuf.Add(i);
+        }
+        if (nearBuf.Count == 0) return false;
+        SpawnEdge pick = edges[nearBuf[Mathf.Min((int)(r() * nearBuf.Count), nearBuf.Count - 1)]];
+        point = pick.At(Mathf.Lerp(0.2f, 0.8f, r()));
+        up = pick.Up.sqrMagnitude > 1e-6f ? pick.Up : Vector3.up;
+        return true;
+    }
+
+    /// <summary>True when p lies on (within 12 cm of the plane of) a frame, window or picture, padded; c is its centre.</summary>
+    public bool ArtAhead(Vector3 p, float pad, out Vector3 c)
+    {
+        c = default;
+        for (int i = 0; i < art.Count; i++)
+        {
+            ScenePlane a = art[i];
+            Vector3 l = Quaternion.Inverse(a.Rot) * (p - a.Pos);
+            if (Mathf.Abs(l.z) > 0.12f) continue;
+            Rect rc = a.Rect;
+            if (l.x < rc.xMin - pad || l.x > rc.xMax + pad || l.y < rc.yMin - pad || l.y > rc.yMax + pad) continue;
+            c = a.Pos + a.Rot * new Vector3(rc.center.x, rc.center.y, 0f);
             return true;
         }
         return false;

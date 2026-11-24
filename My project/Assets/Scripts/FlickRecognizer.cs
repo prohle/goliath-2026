@@ -195,7 +195,8 @@ public class FlickRecognizer : MonoBehaviour
             SpeedPxPerMs = speed,
         };
         s.Clear(); // web: one flick, one sweep
-        Debug.Log($"[GOLIATH flick] t={Time.unscaledTime:F2}: {net * 100f:F1} cm at {speedMps:F2} m/s over {duration:F0} ms");
+        // Brief 26: a stroke is decoration (the trail), never a kill.
+        Debug.Log($"[GOLIATH stroke] t={Time.unscaledTime:F2}: {net * 100f:F1} cm at {speedMps:F2} m/s over {duration:F0} ms (trail only)");
         OnFlick?.Invoke(flick);
     }
 

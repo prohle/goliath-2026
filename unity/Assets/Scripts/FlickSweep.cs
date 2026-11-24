@@ -1,10 +1,9 @@
-using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// On every Flick: capsule-test every live ghost against the stroke on the virtual web screen and
-/// kill the hits in the same call (web flick.ts sweepCapsule, main.ts rebuildHash). Draws the arc
-/// trail (web main.ts drawTrail) at the fingertip's depth.
+/// Brief 26: the bare air flick kills nothing. A reach toward a ghost classified as a flick and swept the
+/// whole ring of ghosts round the player (the "all of them disappear" of the V25 playtest). This only
+/// draws the arc trail (web main.ts drawTrail) at the fingertip's depth, as decoration.
 /// </summary>
 [RequireComponent(typeof(FlickRecognizer))]
 public class FlickSweep : MonoBehaviour
@@ -29,11 +28,9 @@ public class FlickSweep : MonoBehaviour
 
     FlickRecognizer recognizer;
     GhostFactory factory;
-    GameManager game;
     LineRenderer trail;
     Material trailMat;
     float trailAt = -1f;
-    readonly List<Ghost> hits = new List<Ghost>();
     readonly Vector3[] trailPts = new Vector3[TrailPoints];
 
     public float HitCentreHeight => hitCentreHeight;
@@ -42,7 +39,6 @@ public class FlickSweep : MonoBehaviour
     {
         recognizer = GetComponent<FlickRecognizer>();
         factory = GetComponent<GhostFactory>();
-        game = GetComponent<GameManager>();
     }
 
     void Start()
@@ -72,30 +68,7 @@ public class FlickSweep : MonoBehaviour
 
     void Sweep(Flick f)
     {
-        ShowTrail(f);
-        if (game == null || !game.IsPlaying) return;
-        hits.Clear();
-        float k = recognizer.PxPerUnitAt1;
-        float scale = factory.WorldScale;
-        IReadOnlyList<Ghost> live = factory.Live;
-        for (int i = 0; i < live.Count; i++)
-        {
-            Ghost g = live[i];
-            if (!g.Alive) continue;
-            Vector3 centre = g.transform.position + Vector3.up * (hitCentreHeight * scale * g.HeightK);
-            if (!recognizer.Project(centre, out Vector2 p, out float depth)) continue;
-            float r = hitRadiusM * g.Size * k / depth; // radius per ghost size, as web main.ts
-            if (DistToSegment(p, f.StartPx, f.EndPx) <= r + marginPx) hits.Add(g);
-        }
-        if (hits.Count > 0) game.FlickKills(hits); // same frame as classification
-    }
-
-    static float DistToSegment(Vector2 p, Vector2 a, Vector2 b)
-    {
-        Vector2 d = b - a;
-        float len2 = d.sqrMagnitude;
-        float t = len2 > 0f ? Mathf.Clamp01(Vector2.Dot(p - a, d) / len2) : 0f;
-        return Vector2.Distance(p, a + t * d);
+        ShowTrail(f); // brief 26: decoration only, never a kill
     }
 
     void ShowTrail(Flick f)

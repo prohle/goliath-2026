@@ -70,6 +70,19 @@ public class KillJuice : MonoBehaviour
     [SerializeField] float popNoiseS = 0.008f;
     [SerializeField] float popNoiseGain = 0.5f;
 
+    [Header("Bursts (brief 31: one chunky pop per burst, never a popcorn string)")]
+    [Tooltip("Kills within this long of the last one join its burst: no new sound, the label counts them up.")]
+    [SerializeField] float burstWindowS = 0.1f;
+    [Tooltip("A burst never runs longer than this (then the next kill pops again).")]
+    [SerializeField] float burstMaxS = 0.35f;
+    [Tooltip("The pop's pitch drops this much per extra ghost in the call that opens the burst (a deeper, chunkier pop).")]
+    [SerializeField] float burstPitchStep = 0.07f;
+    [SerializeField] float burstPitchMin = 0.6f;
+
+    [Header("The bite (brief 31: a climber reaches the torso)")]
+    [SerializeField] float squealS = 0.2f;
+    [SerializeField] float squealGain = 0.45f;
+
     class Label
     {
         public TextMeshPro Text;
@@ -93,6 +106,11 @@ public class KillJuice : MonoBehaviour
     float shakeAt = -1e9f;
     bool shakeMulti;
     readonly List<Label> labels = new List<Label>();
+    AudioClip squeal;
+    float burstStart = -1e9f;
+    float burstLast = -1e9f;
+    int burstCount;
+    Label burstLabel;
 
     public int PointsPerKill => pointsPerKill;
     public int MultiKill => multiKill;
@@ -107,6 +125,7 @@ public class KillJuice : MonoBehaviour
         sweep = GetComponent<FlickSweep>();
         thud = MakeThud("Thud", thudHz, thudGain);
         thudMulti = MakeThud("ThudMulti", thudHz * thudMultiRatio, thudGainMulti);
+        squeal = MakeSqueal();
     }
 
     void Start()
@@ -144,18 +163,64 @@ public class KillJuice : MonoBehaviour
         float h = sweep != null ? sweep.HitCentreHeight : 1.1f;
         for (int i = 0; i < killed.Count; i++)
             SpawnParticles(killed[i].transform.position + Vector3.up * (h * s * killed[i].HeightK), killed[i].Size);
-        shakeAt = Time.unscaledTime;
+        float now = Time.unscaledTime;
+        shakeAt = now;
         shakeMulti = multi || big;
+        // Brief 31: a kill inside a running burst joins it: no second pop, the burst's label counts up.
+        bool joins = now - burstLast <= burstWindowS && now - burstStart <= burstMaxS;
+        burstLast = now;
+        if (joins)
+        {
+            burstCount += killed.Count;
+            bool bm = burstCount >= multiKill;
+            if (burstLabel != null && burstLabel.Text != null)
+            {
+                int bp = burstCount * pointsPerKill;
+                burstLabel.Text.text = bm ? $"+{bp} BANISHED" : $"+{bp}";
+                burstLabel.Color = bm ? labelColorMulti : labelColor;
+            }
+            Debug.Log($"[GOLIATH juice] t={now:F2}: {killed.Count} kill(s) join the burst ({burstCount} in {(now - burstStart) * 1000f:F0} ms), one pop");
+            return;
+        }
+        burstStart = now;
+        burstCount = killed.Count;
+        source.pitch = Mathf.Max(burstPitchMin, 1f - burstPitchStep * (killed.Count - 1));
         source.PlayOneShot(multi ? thudMulti : thud);
         int pts = killed.Count * pointsPerKill;
         string label = multi ? $"+{pts} BANISHED" : $"+{pts}";
-        FloatLabel(label, killed[0].transform.position + Vector3.up * (h * s), multi);
+        burstLabel = FloatLabel(label, killed[0].transform.position + Vector3.up * (h * s), multi);
     }
 
-    /// <summary>The bass hit on a life lost: the deep multi-kill thud (web has no separate sound yet).</summary>
+    /// <summary>Brief 31: the bite on a life lost: a short squeal (not a kill's pop, so attacks never read as popcorn).</summary>
     public void LifeLost()
     {
-        source.PlayOneShot(thudMulti);
+        source.pitch = 1f;
+        source.PlayOneShot(squeal);
+    }
+
+    /// <summary>A squeal as PCM: a reedy tone sweeping up then down with a fast vibrato and a rasp of
+    /// noise, squealS long. Seeded, no files.</summary>
+    AudioClip MakeSqueal()
+    {
+        int sr = AudioSettings.outputSampleRate > 0 ? AudioSettings.outputSampleRate : 48000;
+        int n = Mathf.CeilToInt(squealS * sr);
+        float[] data = new float[n];
+        double phase = 0.0;
+        System.Random noise = new System.Random(31);
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)sr;
+            float k = t / squealS;
+            float f = Mathf.Lerp(900f, 1700f, Mathf.Sin(Mathf.PI * Mathf.Min(k * 1.6f, 1f))) * (1f + 0.04f * Mathf.Sin(2f * Mathf.PI * 38f * t));
+            phase += 2.0 * System.Math.PI * f / sr;
+            float env = Mathf.Min(k / 0.08f, 1f) * Mathf.Pow(1f - k, 1.5f);
+            float tone = (float)System.Math.Sin(phase) + 0.35f * (float)System.Math.Sin(2.0 * phase) + 0.15f * (float)System.Math.Sin(3.0 * phase);
+            float rasp = ((float)noise.NextDouble() * 2f - 1f) * 0.25f;
+            data[i] = Mathf.Clamp((tone * 0.6f + rasp) * env * squealGain, -1f, 1f);
+        }
+        AudioClip clip = AudioClip.Create("Squeal", n, 1, sr, false);
+        clip.SetData(data, 0);
+        return clip;
     }
 
     /// <summary>web juice.ts popScale: 1 -> popPeak -> 1 over popMs.</summary>
@@ -207,10 +272,10 @@ public class KillJuice : MonoBehaviour
         }
     }
 
-    void FloatLabel(string text, Vector3 at, bool multi)
+    Label FloatLabel(string text, Vector3 at, bool multi)
     {
         Transform head = recognizer.Head;
-        if (head == null) return;
+        if (head == null) return null;
         float depth = Mathf.Max(Vector3.Distance(head.position, at), 0.1f);
         float px = multi ? labelPxMulti : labelPx;
         TextMeshPro t = MakeText("Kill Label", null, multi ? labelColorMulti : labelColor,
@@ -218,14 +283,16 @@ public class KillJuice : MonoBehaviour
         t.fontSize = FontSizeFor(px, depth);
         t.text = text;
         t.transform.SetPositionAndRotation(at, head.rotation);
-        labels.Add(new Label
+        var l = new Label
         {
             Text = t,
             Origin = at,
             Height = px * depth / recognizer.PxPerUnitAt1,
             At = Time.unscaledTime,
             Color = multi ? labelColorMulti : labelColor,
-        });
+        };
+        labels.Add(l);
+        return l;
     }
 
     void Update()

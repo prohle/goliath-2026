@@ -6,6 +6,11 @@
 // per object), so only the nearest surface shades; before it, ZWrite Off let the limbs under the
 // garments and the far side of the torso blend through each other. _GlowColor is the grab indicator:
 // a rim plus a flat lift, not multiplied by the vertex colour, so it reads on dark flesh too.
+// Brief 31 ("i still see through them"): the body is OPAQUE (Geometry queue, ZWrite On, no blending,
+// alpha 1 out). The transparent queue's alpha blending let the passthrough underlay through; the
+// depth prepass is gone (an opaque pass writes its own depth). Fades are a dither clip on _BaseColor.a.
+// Brief 26: _ClipY cuts everything below a world height (default -1000 = off), so a riser climbs out
+// of the floor line and a dismissed ghost sinks under it instead of popping.
 Shader "GOLIATH/Ghost Vertex Colour"
 {
     Properties
@@ -13,10 +18,11 @@ Shader "GOLIATH/Ghost Vertex Colour"
         _BaseColor("Base Colour", Color) = (1, 1, 1, 1)
         [HDR] _EmissionColor("Emission", Color) = (0, 0, 0, 1)
         _GlowColor("Grab Glow", Color) = (0, 0, 0, 1)
+        _ClipY("Clip Below World Y", Float) = -1000
     }
     SubShader
     {
-        Tags { "RenderType" = "Transparent" "Queue" = "Transparent" "RenderPipeline" = "UniversalPipeline" "IgnoreProjector" = "True" }
+        Tags { "RenderType" = "Opaque" "Queue" = "Geometry" "RenderPipeline" = "UniversalPipeline" "IgnoreProjector" = "True" }
 
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
@@ -24,56 +30,16 @@ Shader "GOLIATH/Ghost Vertex Colour"
             half4 _BaseColor;
             half4 _EmissionColor;
             half4 _GlowColor;
+            float _ClipY;
         CBUFFER_END
         ENDHLSL
 
         Pass
         {
-            Name "DepthPrepass"
-            Tags { "LightMode" = "SRPDefaultUnlit" }
-            ZWrite On
-            ColorMask 0
-            Cull Back
-
-            HLSLPROGRAM
-            #pragma vertex vert
-            #pragma fragment frag
-            #pragma multi_compile_instancing
-
-            struct Attributes
-            {
-                float4 positionOS : POSITION;
-                UNITY_VERTEX_INPUT_INSTANCE_ID
-            };
-
-            struct Varyings
-            {
-                float4 positionCS : SV_POSITION;
-                UNITY_VERTEX_OUTPUT_STEREO
-            };
-
-            Varyings vert(Attributes v)
-            {
-                Varyings o;
-                UNITY_SETUP_INSTANCE_ID(v);
-                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
-                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
-                return o;
-            }
-
-            half4 frag(Varyings i) : SV_Target
-            {
-                return 0;
-            }
-            ENDHLSL
-        }
-
-        Pass
-        {
             Name "ForwardLit"
             Tags { "LightMode" = "UniversalForward" }
-            Blend SrcAlpha OneMinusSrcAlpha
-            ZWrite Off
+            Blend Off
+            ZWrite On
             ZTest LEqual
             Cull Back
 
@@ -115,6 +81,12 @@ Shader "GOLIATH/Ghost Vertex Colour"
             half4 frag(Varyings i) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+                clip(i.positionWS.y - _ClipY); // brief 26: a riser below the floor line is not drawn
+                // Brief 31: opaque flesh. The fade (death, mound) is a screen-door dither, never blending,
+                // so a living body writes alpha 1 and fully occludes the passthrough behind it.
+                float2 px = floor(i.positionCS.xy);
+                half dither = frac(52.9829189 * frac(dot(px, float2(0.06711056, 0.00583715))));
+                clip(_BaseColor.a - 0.999h * dither - 0.0005h);
                 half3 n = normalize(i.normalWS);
                 Light light = GetMainLight();
                 half3 albedo = _BaseColor.rgb * i.color.rgb;
@@ -123,7 +95,7 @@ Shader "GOLIATH/Ghost Vertex Colour"
                 half3 view = GetWorldSpaceNormalizeViewDir(i.positionWS);
                 half rim = pow(1.0h - saturate(dot(n, view)), 2.0h);
                 c += _GlowColor.rgb * (0.35h + 1.2h * rim);
-                return half4(c, _BaseColor.a);
+                return half4(c, 1.0h); // brief 31: the eye buffer alpha is the passthrough mask: always 1
             }
             ENDHLSL
         }

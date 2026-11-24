@@ -13,6 +13,19 @@ using UnityEngine;
 /// furniture foot or top), 70% within 2 m of the player. No scene model: a floor ring around the head,
 /// 70% at 1-2 m and 30% at 2-3 m. Note: the room pick draws from the wave's generator too, so a wave
 /// repeats exactly only in the same room.
+/// Brief 26: individuals from everywhere. Consecutive spawns never come off the same room edge, and of
+/// spreadCandidates draws the one farthest from the previous spawn wins (the ring: the farthest angle),
+/// so the horde arrives from all corners, never as a column. riserShare of spawns climb out of an open
+/// floor point instead (GhostFactory.TryPickFloor, a vertex-colour creature only). Before the first
+/// game, Lure puts lureCount ghosts on the board (they walk up and stand, watching; they never attack)
+/// so there is something to grab: the first grab starts the game and Begin adopts them into wave 1.
+/// Brief 30: the lures appear where the head looks (lureMinM-lureMaxM ahead, fanned), stop at
+/// GhostFactory.LureStandM and wave; every spawn logs its source, position and the floor it stands on.
+/// Brief 31: the whole room is the habitat. Per theme (the bestiary's strata): crawlers spawn ON walls
+/// (eye level when the player looks sideways) or the ceiling (upside down); The Hanged hang from the
+/// ceiling on a rope at head height; The Starved also scale walls; The Anatomised perch on furniture
+/// tops like specimens; The Buried Alive rise from the floor; The Drowned stay on the floor; the rest
+/// land on a furniture top topShare of the time. One lure of three stands on a top in view.
 /// </summary>
 [RequireComponent(typeof(GhostFactory))]
 public class WaveManager : MonoBehaviour
@@ -31,13 +44,45 @@ public class WaveManager : MonoBehaviour
     [Tooltip("Share of spawns from an edge within nearM of the player; the rest from anywhere.")]
     [SerializeField] float nearShare = 0.7f;
     [SerializeField] float nearM = 2f;
-    [Tooltip("Never spawn closer than this to the player (horizontal metres).")]
-    [SerializeField] float minSpawnM = 0.6f;
-    [Tooltip("Fallback ring (no scene model): near spawns at 1-2 m, the rest at 2-3 m, on the floor.")]
-    [SerializeField] float ringMinM = 1f;
-    [SerializeField] float ringMaxM = 3f;
+    [Tooltip("Never spawn closer than this to the player (horizontal metres). Brief 26: 0.5 (twice the 11 cm reach).")]
+    [SerializeField] float minSpawnM = 0.5f;
+    [Tooltip("Fallback ring (no scene model): near spawns at 0.8-nearM, the rest out to ringMaxM, on the floor. Brief 26: 0.8-2.4 (was 1-3 for 45 cm).")]
+    [SerializeField] float ringMinM = 0.8f;
+    [SerializeField] float ringMaxM = 2.4f;
+
+    [Header("Individuals (brief 26)")]
+    [Tooltip("Spawn points drawn per spawn; the one farthest from the previous spawn wins.")]
+    [SerializeField] int spreadCandidates = 4;
+    [Tooltip("Share of spawns that rise out of the floor instead of an edge.")]
+    [SerializeField] float riserShare = 0.15f;
+    [SerializeField] float riserMinM = 0.7f;
+    [SerializeField] float riserMaxM = 2.0f;
+    [Tooltip("Before the first game: this many ghosts come to stand and watch, so there is one to grab.")]
+    [SerializeField] int lureCount = 3;
+    [SerializeField] float lureDelayS = 2f;
+    [SerializeField] float lureEveryS = 0.9f;
+    [Tooltip("Brief 30: lures appear where the player is looking, this far ahead (horizontal metres) on the floor.")]
+    [SerializeField] float lureMinM = 0.7f;
+    [SerializeField] float lureMaxM = 1.2f;
+    [Tooltip("Brief 30: the lures fan out across the gaze, this many degrees apart.")]
+    [SerializeField] float lureFanDeg = 20f;
     [Tooltip("Ring fallback only: crawlers come from this arc in front of where the head looks.")]
     [SerializeField] float crawlerFrontArcDeg = 60f;
+
+    [Header("Habitats (brief 31: floor, furniture, walls, ceiling)")]
+    [Tooltip("Share of ordinary spawns (and one lure in three) that land ON a furniture top.")]
+    [SerializeField] float topShare = 0.3f;
+    [SerializeField] float anatomisedTopShare = 0.8f;
+    [SerializeField] float buriedRiserShare = 0.7f;
+    [Tooltip("Crawlers: this share on a wall, then ceilingShare on the ceiling; the rest from the floor edges.")]
+    [SerializeField] float crawlerWallShare = 0.45f;
+    [SerializeField] float crawlerCeilingShare = 0.3f;
+    [SerializeField] float starvedWallShare = 0.35f;
+    [SerializeField] float hangedHangShare = 0.7f;
+    [Tooltip("Wall walkers stay at their height this long (s, plus up to as much again) before coming down.")]
+    [SerializeField] float wallLingerS = 6f;
+    [SerializeField] float ceilingLingerS = 10f;
+    [SerializeField] float hangMaxS = 14f;
 
     GhostFactory factory;
     RoomScene room;
@@ -50,6 +95,14 @@ public class WaveManager : MonoBehaviour
     int alive;
     float clock;
     float pause;
+    Vector3 lastSpawn;
+    bool hasLast;
+    int lastEdge = -1;
+    float lastAngle;
+    int lureLeft;
+    float lureClock;
+    readonly Mulberry32 lureRnd = new Mulberry32(1000);
+    int risers;
 
     public int Wave { get; private set; }
     public bool Running { get; private set; }
@@ -62,14 +115,32 @@ public class WaveManager : MonoBehaviour
         room = GetComponent<RoomScene>();
     }
 
-    public void Begin()
+    /// <summary>Start wave 1. adopt: ghosts already on the board (the lure, or the one in the hand on a
+    /// restart) that count as wave 1's first spawns.</summary>
+    public void Begin(int adopt = 0)
     {
         Wave = 0;
-        cursor = 0;
-        alive = 0;
         pause = 0f;
+        lureLeft = 0;
         Running = true;
         NextWave();
+        spawned = Mathf.Min(adopt, size);
+        alive = adopt;
+    }
+
+    /// <summary>Brief 26, the perf soak (FrameStats): start straight at wave n.</summary>
+    public void BeginAt(int n)
+    {
+        Begin();
+        Wave = Mathf.Max(n, 1) - 1;
+        NextWave();
+    }
+
+    /// <summary>Brief 26: before the first game, lureCount ghosts walk up and stand there.</summary>
+    public void Lure()
+    {
+        lureLeft = lureCount;
+        lureClock = -lureDelayS;
     }
 
     public void Stop()
@@ -96,7 +167,16 @@ public class WaveManager : MonoBehaviour
 
     void Update()
     {
-        if (!Running) return;
+        if (!Running)
+        {
+            if (lureLeft <= 0) return;
+            lureClock += Mathf.Min(Time.deltaTime, 0.05f);
+            if (lureClock < 0f) return;
+            lureClock -= lureEveryS;
+            lureLeft--;
+            SpawnLure(lureCount - 1 - lureLeft);
+            return;
+        }
         float dtMs = Mathf.Min(Time.deltaTime * 1000f, 50f); // web main loop caps dt at 50 ms
         if (pause > 0f)
         {
@@ -109,14 +189,173 @@ public class WaveManager : MonoBehaviour
         {
             spawned++;
             alive++;
-            SpawnOne();
+            if (!SpawnOne(rnd.Next, Mathf.Pow(speedGrowth, Wave - 1))) Killed(); // over capacity: never existed
         }
         if (spawned == size && alive <= 0) pause = wavePauseMs;
     }
 
-    void SpawnOne()
+    /// <summary>
+    /// Brief 30: lure i of lureCount (the founder found none in 10 minutes: they came from anywhere in the
+    /// ring and stood at his feet). It appears lureMinM-lureMaxM ahead of where the head looks, the three
+    /// fanned across the gaze (centre, left, right), on the floor (or whatever the room has there), walks up
+    /// to GhostFactory.LureStandM and waves. An upright creature: crawlers cannot wave, so they are skipped.
+    /// </summary>
+    void SpawnLure(int i)
     {
-        Func<float> r = rnd.Next;
+        Bestiary.Record[] all = Bestiary.Records;
+        Bestiary.Record rec = null;
+        for (int tries = 0; tries < 6 && all.Length > 0; tries++)
+        {
+            rec = all[cursor % all.Length];
+            cursor = (cursor + 1) % all.Length;
+            if (rec.archetype != "crawler") break;
+        }
+        Vector3 head = factory.HeadLocal;
+        Vector3 fwd = factory.HeadForwardLocal;
+        float side = i == 0 ? 0f : (i % 2 == 1 ? -1f : 1f) * ((i + 1) / 2);
+        Vector3 dir = Quaternion.Euler(0f, side * lureFanDeg, 0f) * fwd;
+        // Brief 31: the second lure stands on a furniture top in view when there is one, waving from it.
+        if (i == 1 && room != null && room.TryPickTop(head, fwd, 35f, 0.4f, 2.2f, lureRnd.Next, out Vector3 top, out Vector3 topUp) &&
+            factory.Spawn(top, 1f, rec, false, lureRnd.Next, topUp, false, true, "gaze furniture"))
+        {
+            factory.LastSpawned.PerchFor(1e5f);
+            lastSpawn = top;
+            hasLast = true;
+            return;
+        }
+        // Far end of the range, so all three are in view (0.7 m from a standing eye is under the view's bottom
+        // edge); they walk in as the player looks down (GhostFactory.LureReachM).
+        float d = Mathf.Lerp(Mathf.Lerp(lureMinM, lureMaxM, 0.8f), lureMaxM, lureRnd.Next());
+        float floor = factory.FloorY;
+        Vector3 p = new Vector3(head.x + dir.x * d, floor, head.z + dir.z * d);
+        RoomSurface g = factory.GroundSurface(new Vector3(p.x, floor + 1.5f, p.z));
+        if (g.Point.y < head.y - 0.3f) p.y = g.Point.y; // a table top in reach is fine; a ceiling hit is not
+        lastSpawn = p;
+        hasLast = true;
+        factory.Spawn(p, 1f, rec, false, lureRnd.Next, g.Normal, false, true, "gaze");
+    }
+
+    /// <summary>
+    /// Brief 31: the theme's habitat, when the room has one: a wall, the ceiling, a rope, a furniture top.
+    /// False: the ordinary floor spawn (edge, riser or ring) follows.
+    /// </summary>
+    bool Habitat(bool crawlerBody, string theme, Bestiary.Record rec, bool crawl, Func<float> r, float speedMul)
+    {
+        if (room == null || !room.Ready) return false;
+        Vector3 head = factory.HeadLocal;
+        float u = r();
+        string kind = "";
+        if (crawlerBody) kind = u < crawlerWallShare ? "wall" : u < crawlerWallShare + crawlerCeilingShare ? "ceiling" : "";
+        else if (theme == "The Hanged") kind = u < hangedHangShare ? "hang" : u < hangedHangShare + topShare * 0.5f ? "top" : "";
+        else if (theme == "The Starved") kind = u < starvedWallShare ? "wall" : u < starvedWallShare + topShare ? "top" : "";
+        else if (theme == "The Anatomised") kind = u < anatomisedTopShare ? "top" : "";
+        else if (theme == "The Drowned" || theme == "The Buried Alive") kind = ""; // low and wet; out of the floor
+        else kind = u < topShare ? "top" : "";
+        return kind.Length > 0 && SpawnIn(kind, rec, crawl, r, speedMul, head, Vector3.zero, 0f);
+    }
+
+    /// <summary>Brief 31: one ghost in a habitat. at: a fixed point (the showcase), else picked. linger: 0 = the default.</summary>
+    bool SpawnIn(string kind, Bestiary.Record rec, bool crawl, Func<float> r, float speedMul, Vector3 head, Vector3 at, float linger,
+                 Vector3 wallNormal = default)
+    {
+        Vector3 p = at, n = wallNormal, up = Vector3.up;
+        bool fixedAt = at != Vector3.zero;
+        float y;
+        switch (kind)
+        {
+            case "wall":
+                if (!fixedAt && !room.TryPickWall(head, r, 0.6f, 3f, head.y + 0.25f, out p, out n)) return false;
+                if (!factory.Spawn(p, speedMul, rec, crawl, r, n, false, false, "wall")) return false;
+                factory.LastSpawned.OnWall(n, linger > 0f ? linger : wallLingerS * (1f + r()));
+                break;
+            case "ceiling":
+                if (!fixedAt) p = Around(head, r, 0.8f, 2f);
+                if (!room.CeilingAt(p, out y)) return false;
+                p.y = y;
+                if (!factory.Spawn(p, speedMul, rec, crawl, r, Vector3.down, false, false, "ceiling")) return false;
+                factory.LastSpawned.OnCeiling(linger > 0f ? linger : ceilingLingerS * (1f + 0.8f * r()));
+                break;
+            case "hang":
+                if (!fixedAt) p = Around(head, r, 0.75f, 1.6f);
+                if (!room.CeilingAt(p, out y)) return false;
+                // upside down by the feet: the body hangs from feet to crown around the eye's height
+                float feet = Mathf.Min(head.y + 0.5f * factory.GhostHeightM * (rec != null && rec.size > 0f ? rec.size : 1f), y - 0.1f);
+                Vector3 anchor = new Vector3(p.x, y, p.z);
+                p.y = feet;
+                if (!factory.Spawn(p, speedMul, rec, crawl, r, Vector3.up, false, false, "rope")) return false;
+                factory.LastSpawned.HangFrom(anchor, y - feet, linger > 0f ? linger : hangMaxS * (1f + 0.6f * r()));
+                break;
+            case "top":
+                if (!fixedAt && !room.TryPickTop(head, Vector3.zero, 180f, minSpawnM, 2.6f, r, out p, out up)) return false;
+                if (!factory.Spawn(p, speedMul, rec, crawl, r, up, false, false, "furniture")) return false;
+                bool specimen = rec != null && rec.theme == "The Anatomised";
+                factory.LastSpawned.PerchFor(linger > 0f ? linger : (specimen ? 4f + 6f * r() : 1.5f + 3f * r()));
+                break;
+            default:
+                return false;
+        }
+        lastSpawn = p;
+        hasLast = true;
+        lastAngle = Mathf.Atan2(p.z - head.z, p.x - head.x);
+        return true;
+    }
+
+    static Vector3 Around(Vector3 head, Func<float> r, float minM, float maxM)
+    {
+        float a = r() * Mathf.PI * 2f;
+        float d = Mathf.Lerp(minM, maxM, r());
+        return new Vector3(head.x + Mathf.Cos(a) * d, head.y, head.z + Mathf.Sin(a) * d);
+    }
+
+    /// <summary>
+    /// Brief 31, the off-head proof (FrameStats, adb extra goliath_show): where the headset looks, one
+    /// specimen on a furniture top, two on the wall the gaze meets, one of The Hanged on its rope 0.9 m
+    /// ahead and a crawler on the ceiling over the gaze point, each staying put for a minute.
+    /// </summary>
+    public void Showcase()
+    {
+        if (room == null || !room.Ready)
+        {
+            Debug.Log("[GOLIATH show] no room scan: nothing to show on furniture, walls or the ceiling");
+            return;
+        }
+        var sr = new Mulberry32(31);
+        Func<float> r = sr.Next;
+        Vector3 head = factory.HeadLocal;
+        Vector3 fwd = factory.HeadForwardLocal;
+        Vector3 look = factory.HeadForwardWorld;
+        string got = "";
+        if (room.TryPickTop(head, fwd, 40f, 0.3f, 2.5f, r, out Vector3 top, out _) && SpawnIn("top", Theme("The Anatomised"), false, r, 1f, head, top, 60f))
+            got += " furniture";
+        if (room.GazeOnWall(factory.HeadWorld, look, out Vector3 wp, out Vector3 wn, out Vector3 along))
+        {
+            if (SpawnIn("wall", Theme("The Starved"), false, r, 1f, head, wp + along * 0.15f, 60f, wn)) got += " wall";
+            if (SpawnIn("wall", Crawler(), Crawler() == null, r, 1f, head, wp - along * 0.15f + Vector3.up * 0.1f, 60f, wn)) got += " wall";
+        }
+        if (SpawnIn("hang", Theme("The Hanged"), false, r, 1f, head, head + fwd * 0.9f, 60f)) got += " rope";
+        if (SpawnIn("ceiling", Crawler(), Crawler() == null, r, 1f, head, head + fwd * 1.0f, 60f)) got += " ceiling";
+        Debug.Log($"[GOLIATH show] placed:{(got.Length > 0 ? got : " nothing")} (walls {room.WallCount}, ceiling {room.HasCeiling})");
+    }
+
+    static Bestiary.Record Theme(string theme)
+    {
+        foreach (Bestiary.Record rec in Bestiary.Records)
+            if (rec.theme == theme && rec.archetype != "crawler") return rec;
+        return null;
+    }
+
+    static Bestiary.Record Crawler()
+    {
+        foreach (Bestiary.Record rec in Bestiary.Records)
+            if (rec.archetype == "crawler") return rec;
+        return null;
+    }
+
+    /// <summary>One ghost from the next bestiary record: a riser (riserShare) out of an open floor point,
+    /// else off a room edge (never the last one, the farthest of spreadCandidates from the last spawn),
+    /// else the ring (the farthest angle). False when over capacity.</summary>
+    bool SpawnOne(Func<float> r, float speedMul)
+    {
         bool crawl = factory.HasCrawler && r() < factory.CrawlerShare;
         Bestiary.Record rec = null;
         Bestiary.Record[] all = Bestiary.Records;
@@ -129,26 +368,56 @@ public class WaveManager : MonoBehaviour
         Vector3 head = factory.HeadLocal;
         Vector3 p = default;
         Vector3 up = Vector3.up;
-        bool fromRoom = room != null && room.TryPickSpawn(head, r, nearShare, nearM, minSpawnM, out p, out _, out up);
-        if (!fromRoom)
+        string theme = rec != null ? rec.theme : "";
+        if (Habitat(front, theme, rec, crawl, r, speedMul)) return true;
+        float riseShare = theme == "The Buried Alive" ? buriedRiserShare : riserShare;
+        bool wantRise = r() < riseShare && factory.CanRise(rec, crawl);
+        bool rise = wantRise && factory.TryPickFloor(head, r, riserMinM, riserMaxM, lastSpawn, hasLast, out p);
+        bool fromRoom = false;
+        if (!rise)
+        {
+            int edge = -1;
+            fromRoom = room != null && room.TryPickSpawn(head, r, nearShare, nearM, minSpawnM, spreadCandidates,
+                                                          lastSpawn, hasLast, lastEdge, out p, out _, out up, out edge);
+            if (fromRoom) lastEdge = edge;
+        }
+        if (!rise && !fromRoom)
         {
             Vector3 fwd = factory.HeadForwardLocal;
-            float a = front
-                ? Mathf.Atan2(fwd.z, fwd.x) + (r() - 0.5f) * crawlerFrontArcDeg * Mathf.Deg2Rad
-                : r() * Mathf.PI * 2f;
+            float a = 0f;
+            float bestGap = -1f;
+            for (int c = 0; c < Mathf.Max(spreadCandidates, 1); c++)
+            {
+                float ca = front
+                    ? Mathf.Atan2(fwd.z, fwd.x) + (r() - 0.5f) * crawlerFrontArcDeg * Mathf.Deg2Rad
+                    : r() * Mathf.PI * 2f;
+                float gap = hasLast ? Mathf.Abs(Mathf.DeltaAngle(ca * Mathf.Rad2Deg, lastAngle * Mathf.Rad2Deg)) : 0f;
+                if (gap <= bestGap) continue;
+                bestGap = gap;
+                a = ca;
+            }
+            lastAngle = a;
             float mid = Mathf.Clamp(nearM, ringMinM, ringMaxM);
             float radius = r() < nearShare ? Mathf.Lerp(ringMinM, mid, r()) : Mathf.Lerp(mid, ringMaxM, r());
             p = new Vector3(head.x + Mathf.Cos(a) * radius, factory.FloorY, head.z + Mathf.Sin(a) * radius);
         }
+        else
+        {
+            lastAngle = Mathf.Atan2(p.z - head.z, p.x - head.x);
+        }
+        lastSpawn = p;
+        hasLast = true;
+        if (rise) risers++;
         if (!loggedSource || fromRoom != lastFromRoom)
         {
             loggedSource = true;
             lastFromRoom = fromRoom;
             Debug.Log("WaveManager: spawning from " + (fromRoom
                 ? (room.MeshMode ? "the room mesh's boundary edges (mode mesh)" : "the room's scene edges (mode boxes)")
-                : "the floor ring (mode ring)") + ".");
+                : "the floor ring (mode ring)") + $"; risers so far {risers}.");
         }
-        if (!factory.Spawn(p, Mathf.Pow(speedGrowth, Wave - 1), rec, crawl, r, up)) Killed(); // over capacity: never existed
+        return factory.Spawn(p, speedMul, rec, crawl, r, up, rise, false,
+                             fromRoom ? (room.MeshMode ? "mesh edge" : "box edge") : "ring");
     }
 }
 

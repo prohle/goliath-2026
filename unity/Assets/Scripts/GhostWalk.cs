@@ -4,17 +4,21 @@ using UnityEngine;
 /// Brief 23: legs, not gliding. The creature glbs are one rig-less mesh each, so the rig is guessed
 /// from build_creatures.py's proportions (hips at 0.47 of the height, knees 0.25, ankles 0.06, shoulders
 /// 0.765) and the mesh itself (leg spacing from the knee band, shoulder width from the chest band), then
-/// skinned at runtime: 9 bones (body, per side thigh/shin/foot, per side arm), soft weights across the
-/// hip, knee and ankle bands so the joints bend instead of tearing. One skinned copy per glb, shared.
+/// skinned at runtime: 10 bones (body, per side thigh/shin/foot, per side arm, the head), soft weights
+/// across the hip, knee, ankle and neck bands so the joints bend instead of tearing. Brief 26: the head
+/// bone (pivot on the neck at neckK of the height) turns the head toward the player's eyes. One skinned copy per glb, shared.
 /// Built once per glb on first spawn; null when the mesh is not CPU-readable (the ghost then keeps the
 /// old bob-and-lean).
 /// </summary>
 public sealed class WalkRig
 {
-    public const int BoneCount = 9;
-    public const int Body = 0, ThighA = 1, ShinA = 2, FootA = 3, ThighB = 4, ShinB = 5, FootB = 6, ArmA = 7, ArmB = 8;
+    public const int BoneCount = 10;
+    public const int Body = 0, ThighA = 1, ShinA = 2, FootA = 3, ThighB = 4, ShinB = 5, FootB = 6, ArmA = 7, ArmB = 8, Head = 9;
 
     const float HipK = 0.47f, KneeK = 0.25f, AnkleK = 0.06f, ShoulderK = 0.765f;
+    // Brief 26: the neck band. Above neckHi the vertex follows the head fully; the blend over the band
+    // twists the neck instead of shearing the collar.
+    const float NeckLoK = 0.78f, NeckHiK = 0.85f, NeckPivotK = 0.80f;
 
     public Mesh Mesh;
     /// <summary>Bone pivots in mesh space (Body is the origin).</summary>
@@ -62,6 +66,7 @@ public sealed class WalkRig
         rig.Pivot[FootB] = new Vector3(legX, ankleY, 0f);
         rig.Pivot[ArmA] = new Vector3(-shoulderX, shoulderY, 0f);
         rig.Pivot[ArmB] = new Vector3(shoulderX, shoulderY, 0f);
+        rig.Pivot[Head] = new Vector3(0f, NeckPivotK * h, 0f);
         rig.ThighLen = hipY - kneeY;
         rig.ShinLen = kneeY - ankleY;
         rig.LegLength = rig.ThighLen + rig.ShinLen;
@@ -69,6 +74,8 @@ public sealed class WalkRig
         rig.ShinRest = Vector3.down;
 
         var weights = new BoneWeight[v.Length];
+        int[] bi = new int[6];
+        float[] wi = new float[6];
         for (int i = 0; i < v.Length; i++)
         {
             float x = v[i].x, y = v[i].y, ax = Mathf.Abs(x);
@@ -79,14 +86,20 @@ public sealed class WalkRig
             // Legs: below the hip band, not the strip between the legs (a robe's middle stays put).
             float leg = (1f - Smooth(hipY - 0.05f * h, hipY + 0.02f * h, y)) * Smooth(0.2f * legX, 0.7f * legX, ax);
             leg *= 1f - arm;
+            float head = Smooth(NeckLoK * h, NeckHiK * h, y) * (1f - arm);
             float shin = 1f - Smooth(kneeY - 0.04f * h, kneeY + 0.04f * h, y);
             float foot = 1f - Smooth(ankleY - 0.01f * h, ankleY + 0.03f * h, y);
             float wFoot = leg * foot;
             float wShin = leg * shin * (1f - foot);
             float wThigh = leg * (1f - shin);
-            float wBody = Mathf.Max(0f, 1f - leg - arm);
-            weights[i] = Pack(Body, wBody, a ? ThighA : ThighB, wThigh, a ? ShinA : ShinB, wShin,
-                              a ? FootA : FootB, wFoot, a ? ArmA : ArmB, arm);
+            float wBody = Mathf.Max(0f, 1f - leg - arm - head);
+            bi[0] = Body; wi[0] = wBody;
+            bi[1] = a ? ThighA : ThighB; wi[1] = wThigh;
+            bi[2] = a ? ShinA : ShinB; wi[2] = wShin;
+            bi[3] = a ? FootA : FootB; wi[3] = wFoot;
+            bi[4] = a ? ArmA : ArmB; wi[4] = arm;
+            bi[5] = Head; wi[5] = head;
+            weights[i] = Pack(bi, wi);
         }
 
         Mesh m = Object.Instantiate(src);
@@ -105,12 +118,10 @@ public sealed class WalkRig
         return t * t * (3f - 2f * t);
     }
 
-    /// <summary>The four heaviest of five (bone, weight) pairs, normalised, heaviest first.</summary>
-    static BoneWeight Pack(int b0, float w0, int b1, float w1, int b2, float w2, int b3, float w3, int b4, float w4)
+    /// <summary>The four heaviest of the (bone, weight) pairs, normalised, heaviest first. Sorts in place.</summary>
+    static BoneWeight Pack(int[] bi, float[] wi)
     {
-        int[] bi = { b0, b1, b2, b3, b4 };
-        float[] wi = { w0, w1, w2, w3, w4 };
-        for (int i = 1; i < 5; i++)
+        for (int i = 1; i < bi.Length; i++)
             for (int j = i; j > 0 && wi[j] > wi[j - 1]; j--)
             {
                 (wi[j], wi[j - 1]) = (wi[j - 1], wi[j]);
@@ -167,7 +178,11 @@ public sealed class WalkLegs
         t[WalkRig.FootB] = Make("FootB", t[WalkRig.ShinB], rig.Pivot[WalkRig.FootB] - rig.Pivot[WalkRig.ShinB]);
         t[WalkRig.ArmA] = Make("ArmA", body, rig.Pivot[WalkRig.ArmA]);
         t[WalkRig.ArmB] = Make("ArmB", body, rig.Pivot[WalkRig.ArmB]);
+        t[WalkRig.Head] = Make("Head", body, rig.Pivot[WalkRig.Head]);
     }
+
+    /// <summary>The head bone (brief 26: it turns to watch the player's eyes).</summary>
+    public Transform Head => t[WalkRig.Head];
 
     static Transform Make(string name, Transform parent, Vector3 local)
     {
@@ -234,6 +249,15 @@ public sealed class WalkLegs
         float swing = g.ArmSwingDeg * Mathf.Cos(2f * Mathf.PI * u); // arm A back while leg A is forward
         t[WalkRig.ArmA].localRotation = Quaternion.Euler(swing, 0f, 0f);
         t[WalkRig.ArmB].localRotation = Quaternion.Euler(-swing, 0f, 0f);
+    }
+
+    /// <summary>Brief 30: a lure waving. Arm B (the creature's right) raised liftDeg from hanging, a little
+    /// toward the player, swept sideways by sweep (-1..1) x swingDeg; arm A hangs still.</summary>
+    public void Wave(float sweep, float liftDeg, float swingDeg)
+    {
+        t[WalkRig.ArmB].localRotation = Quaternion.AngleAxis(swingDeg * sweep, Vector3.forward) *
+                                        Quaternion.AngleAxis(-liftDeg, Vector3.right);
+        t[WalkRig.ArmA].localRotation = Quaternion.identity;
     }
 
     /// <summary>Held, flying or climbing: the legs kick in counter-phase, the knees pump, the arms paw.</summary>

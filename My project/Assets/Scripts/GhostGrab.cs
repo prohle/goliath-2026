@@ -1,62 +1,109 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 
 /// <summary>
-/// The lift, on the real hand (brief 19). Per tracked hand, from the OVRSkeleton thumb and index tips:
+/// The lift, on the real hand (brief 19; brief 26 rules). Per tracked hand, from the OVRSkeleton tips:
 /// - pinch point = the thumb and index tips' midpoint;
-/// - grab (brief 24): the headset's own index pinch strength over grabStrength (0.8), and a live,
-///   free ghost's body axis within grabRadiusM (15 cm) of the pinch point -> that ghost (the nearest) is held;
+/// - pinch closed (brief 26): the headset's index pinch strength over grabStrength (0.8) OR the tips
+///   closer than proximityPinchM (2 cm) with a ghost in grab radius (tracking reads a low strength at close
+///   range and odd angles). Open again: strength under releaseStrength AND the tips over
+///   proximityReleaseM apart AND the hand is not closing into a fist round the ghost. Both signals are
+///   logged on every edge;
+/// - grab: a pinch closed with a live ghost's body axis within the grab radius (grabBaseM + grabPerHeight
+///   x the live ghost height: brief 31, 7.75 cm at 11 cm) -> the nearest TO THE PINCH POINT is held.
+///   Brief 31, the magnetic assist: for assistWindowS after the pinch closes, a free ghost within
+///   assistK x the grab radius snaps to the pinch point (the grab always lands under tracking jitter).
+///   The winner and the runner-up distance are logged. The first grab starts the game, a grab after
+///   game over restarts it (GameManager.OnGrab);
+/// - a grab never kills (brief 26). Holding, carrying and a plain release (under throwSpeedMps) are all
+///   harmless; a release over throwSpeedMps is a throw: 1 damage on landing (GhostFactory.Landed);
+/// - squish: held at least squishMinHoldS, then the hand crushes it for squishHoldS: the fingers close
+///   into a fist round it (the mean middle/ring/little tip-to-wrist distance under squishCurlM and
+///   squishCurlDropM tighter than at the grab) AND they got there fast (brief 31: at least
+///   squishRateM of closure within squishRateS). Brief 31: the pinch-squeeze path is gone. A relaxed
+///   pinch drifts under 1 cm within seconds of holding an 11 cm ghost, and that drift squished held
+///   ghosts after 4-5 s. A stable or settling hold never squishes: only a deliberate, fast fist does;
+/// - pull apart: the other hand PINCHES the same held ghost (its pinch closed, its pinch point in that
+///   ghost's plain grab radius, no assist; a hand merely nearby never arms the tear). Both holding, it hangs between them and stretches with the separation; past
+///   max(pullApartK x its height, the separation at the second grab + half its height) it tears;
 /// - indicator: a free hand's pinch point in range of a ghost makes it pulse (Ghost.MarkGrabbable);
-/// - flick vs grab (brief 24): a hand in range moving under the flick speed, pinching or holding pauses
-///   its flicks for flickGraceS (0.5 s): close and slow is a grab, never a kill;
-/// - hold: the ghost dangles at the pinch point and struggles (Ghost.Struggle); a TextMeshPro bubble
-///   above it, facing the eye, says a "lifted" grumble, then a new "held" one every lineEveryS;
-/// - release: strength under releaseStrength (0.4), or tracking lost. The pinch point's speed over the
-///   last velocityWindowS decides: over throwSpeedMps (0.5 m/s) it is thrown with that velocity, else
-///   dropped. It takes 1 damage when it lands if thrown or held at least minHoldForDamageS (a grab and
-///   an instant let-go sets it down unhurt); a thrown one also damages each ghost it passes
-///   (GhostFactory.ThrowSweep).
-/// Hands are discovered like FlickRecognizer's: any OVRSkeleton with an OVRHand on the same object.
-/// Every pinch start and end is logged with its strength ("[GOLIATH grab]" in logcat), and the fingertip
-/// positions once a second for the first 5 s of tracking.
+/// - hold: the ghost dangles at the pinch point and struggles; a bubble above it says a "lifted"
+///   grumble, then a new "held" one every lineEveryS;
+/// - the gear (GhostGear) owns a pinch near its controls: no grab there.
+/// Squish and pull-apart are instant kills through GameManager.InstantKills. Logged as "[GOLIATH grab]".
 /// </summary>
 [RequireComponent(typeof(GhostFactory), typeof(KillJuice))]
 public class GhostGrab : MonoBehaviour
 {
-    [Header("Pinch (brief 24: the headset's own pinch, not ours)")]
+    [Header("Pinch (brief 24: the headset's own pinch; brief 26: or the tips' own gap)")]
     [Tooltip("OVRHand index pinch strength that closes the grab.")]
     [SerializeField] float grabStrength = 0.8f;
     [Tooltip("Strength under which it opens again (hysteresis).")]
     [SerializeField] float releaseStrength = 0.4f;
-    [Tooltip("Pinch point to the ghost's body axis (ankle to crown), metres. Brief 24: 15 cm for 45 cm ghosts.")]
-    [SerializeField] float grabRadiusM = 0.15f;
+    [Tooltip("Brief 26: thumb-index tip gap under which it is a pinch whatever the strength reads (with a ghost in range).")]
+    [SerializeField] float proximityPinchM = 0.02f;
+    [Tooltip("Brief 26: the tips must also be this far apart before a pinch opens.")]
+    [SerializeField] float proximityReleaseM = 0.035f;
+    [Tooltip("Brief 31: grab radius = grabBaseM + grabPerHeight x the live ghost height (7.75 cm at 11 cm, 16 cm at 45 cm; brief 26's 3 cm base was too tight under tracking jitter).")]
+    [SerializeField] float grabBaseM = 0.05f;
+    [SerializeField] float grabPerHeight = 0.25f;
+    [Tooltip("Brief 31, the magnetic assist: a pinch that closes within this many grab radii of a free ghost snaps it to the pinch point.")]
+    [SerializeField] float assistK = 2f;
+    [Tooltip("Brief 31: the assist only works this long after the pinch closes (a held-shut pinch drifting past a ghost uses the plain radius).")]
+    [SerializeField] float assistWindowS = 0.25f;
 
-    [Header("Flick vs grab (brief 24)")]
-    [Tooltip("A hand in grab range under the flick speed, pinching or holding pauses its flicks this long.")]
+    [Header("Flick vs grab (brief 24; brief 26: the flick no longer kills, this only quiets the trail)")]
     [SerializeField] float flickGraceS = 0.5f;
-    [Tooltip("A release sooner than this after the grab sets the ghost down unhurt: a grab alone does no damage.")]
-    [SerializeField] float minHoldForDamageS = 0.35f;
+
+    [Header("Squish (brief 26)")]
+    [SerializeField] float squishMinHoldS = 0.3f;
+    [Tooltip("The crush must last this long.")]
+    [SerializeField] float squishHoldS = 0.1f;
+    [Tooltip("Fist crush: mean middle/ring/little tip-to-wrist distance under this (an open hand is ~17 cm)...")]
+    [SerializeField] float squishCurlM = 0.10f;
+    [Tooltip("...and this much tighter than at the grab.")]
+    [SerializeField] float squishCurlDropM = 0.025f;
+    [Tooltip("Brief 31: ...and the curl closed at least this much within squishRateS (a crush, not a settling grip).")]
+    [SerializeField] float squishRateM = 0.02f;
+    [SerializeField] float squishRateS = 0.25f;
+    [Tooltip("While the hand closes this much tighter than at the grab, the pinch never opens (a fist on the way).")]
+    [SerializeField] float closingCurlM = 0.015f;
+
+    [Header("Pull apart (brief 26)")]
+    [Tooltip("Tears once the hands are this many ghost heights apart (and half a height past where they took hold).")]
+    [SerializeField] float pullApartK = 1.5f;
 
     [Header("Debug (brief 23)")]
     [SerializeField] bool logPinches = true;
     [SerializeField] float logTipsForS = 5f;
+    [Tooltip("While held: gap, curl and strength every this many seconds (squish tuning).")]
+    [SerializeField] float logHoldEveryS = 0.5f;
 
     [Header("Release")]
-    [SerializeField] float throwSpeedMps = 0.5f;
+    [Tooltip("Brief 26: 0.8 (0.5): a let-go while the hand drifts is a drop, harmless; a throw is deliberate.")]
+    [SerializeField] float throwSpeedMps = 0.8f;
     [SerializeField] float velocityWindowS = 0.06f;
 
     [Header("Speech bubble")]
     [SerializeField] float lineEveryS = 1.5f;
-    [Tooltip("Text height in virtual web-screen px at its distance (KillJuice.FontSizeFor). Brief 24: 22 -> 32.")]
+    [Tooltip("Text height in virtual web-screen px at its distance (KillJuice.FontSizeFor): constant angular size, so it reads at 30-40 cm.")]
     [SerializeField] float bubblePx = 32f;
-    [SerializeField] float bubbleGapM = 0.10f;
+    [Tooltip("Brief 26: gap above the crown, metres at the 11 cm reference (brief 24: 0.10 at 45 cm).")]
+    [SerializeField] float bubbleGapAtRef = 0.025f;
     [SerializeField] Color bubbleColor = new Color32(0xe6, 0xff, 0xf0, 0xff); // the HUD message colour
 
     struct Sample
     {
         public Vector3 Pos;
+        public float T;
+    }
+
+    struct CurlSample
+    {
+        public float Curl;
         public float T;
     }
 
@@ -66,13 +113,28 @@ public class GhostGrab : MonoBehaviour
         public OVRSkeleton Skeleton;
         public Transform Thumb;
         public Transform Index;
+        public Transform Wrist;
+        public readonly Transform[] Curl = new Transform[3];
         public Ghost Held;
         public float HeldSince;
+        public Vector3 Mid;
+        public float Gap;
+        public float CurlNow;
+        public float CurlAtGrab;
+        public float GapSum;
+        public int GapN;
+        public float SquishSince = -1f;
+        public float PullSep0;
+        public float NextHoldLog;
         public TextMeshPro Bubble;
         public List<string> Lines;
         public int Line;
         public float NextLineAt;
         public bool Pinching;
+        public float PinchedAt = -1f;
+        public float GapMin;
+        public float GapMax;
+        public readonly List<CurlSample> CurlHist = new List<CurlSample>();
         public float TrackedSince = -1f;
         public float NextTipLog;
         public bool BonesLogged;
@@ -81,16 +143,23 @@ public class GhostGrab : MonoBehaviour
     }
 
     readonly List<HandState> hands = new List<HandState>();
+    readonly List<Ghost> killBuf = new List<Ghost>();
     GhostFactory factory;
     KillJuice juice;
     FlickRecognizer recognizer;
+    GameManager game;
+    GhostGear gear;
     float nextDiscovery;
+
+    float GrabRadiusM => grabBaseM + grabPerHeight * factory.GhostHeightM;
 
     void Awake()
     {
         factory = GetComponent<GhostFactory>();
         juice = GetComponent<KillJuice>();
         recognizer = GetComponent<FlickRecognizer>();
+        game = GetComponent<GameManager>();
+        gear = GetComponent<GhostGear>();
     }
 
     void Update()
@@ -107,7 +176,9 @@ public class GhostGrab : MonoBehaviour
     {
         foreach (OVRSkeleton skel in FindObjectsByType<OVRSkeleton>(FindObjectsSortMode.None))
         {
-            HandState h = hands.Find(x => x.Skeleton == skel);
+            HandState h = null;
+            for (int i = 0; i < hands.Count; i++)
+                if (hands[i].Skeleton == skel) h = hands[i];
             if (h == null)
             {
                 OVRHand hand = skel.GetComponent<OVRHand>();
@@ -115,13 +186,17 @@ public class GhostGrab : MonoBehaviour
                 h = new HandState { Hand = hand, Skeleton = skel };
                 hands.Add(h);
             }
-            if (h.Thumb == null) h.Thumb = Bone(skel, "ThumbTip");
-            if (h.Index == null) h.Index = Bone(skel, "IndexTip");
+            if (h.Thumb == null) h.Thumb = HandBones.Find(skel, "ThumbTip");
+            if (h.Index == null) h.Index = HandBones.IndexTip(skel);
+            if (h.Wrist == null) h.Wrist = HandBones.Wrist(skel);
+            if (h.Curl[0] == null) h.Curl[0] = HandBones.MiddleTip(skel);
+            if (h.Curl[1] == null) h.Curl[1] = HandBones.RingTip(skel);
+            if (h.Curl[2] == null) h.Curl[2] = HandBones.LittleTip(skel);
             if (!logPinches) continue;
             if (h.Thumb != null && h.Index != null && !h.BonesLogged)
             {
                 h.BonesLogged = true;
-                Debug.Log($"[GOLIATH grab] {Side(h)}: fingertip bones found: {h.Thumb.name}, {h.Index.name}");
+                Debug.Log($"[GOLIATH grab] {Side(h)}: fingertip bones found: {h.Thumb.name}, {h.Index.name}, wrist {(h.Wrist != null)}");
             }
             else if ((h.Thumb == null || h.Index == null) && Time.unscaledTime >= h.NextMissingLog)
             {
@@ -134,25 +209,38 @@ public class GhostGrab : MonoBehaviour
 
     static string Side(HandState h) => h.Skeleton != null ? h.Skeleton.GetSkeletonType().ToString() : "hand";
 
-    /// <summary>OVRSkeleton names bone objects by label (Hand_ThumbTip / XRHand_ThumbTip, ...).</summary>
-    static Transform Bone(OVRSkeleton skel, string label)
+    /// <summary>Mean middle/ring/little tip-to-wrist distance (an open hand ~17 cm, a fist ~8 cm).
+    /// Large when the bones are missing, so a missing bone never reads as a fist.</summary>
+    static float CurlOf(HandState h)
     {
-        if (!skel.IsInitialized || skel.Bones == null) return null;
-        foreach (OVRBone bone in skel.Bones)
+        if (h.Wrist == null) return 1f;
+        float sum = 0f;
+        int n = 0;
+        for (int i = 0; i < h.Curl.Length; i++)
         {
-            if (bone == null || bone.Transform == null) continue;
-            if (bone.Transform.name.IndexOf(label, StringComparison.OrdinalIgnoreCase) >= 0) return bone.Transform;
+            if (h.Curl[i] == null) continue;
+            sum += Vector3.Distance(h.Curl[i].position, h.Wrist.position);
+            n++;
         }
+        return n >= 2 ? sum / n : 1f;
+    }
+
+    /// <summary>The other hand holding the same ghost, if any.</summary>
+    HandState Partner(HandState h)
+    {
+        if (h.Held == null) return null;
+        for (int i = 0; i < hands.Count; i++)
+            if (hands[i] != h && hands[i].Held == h.Held) return hands[i];
         return null;
     }
 
     void Track(HandState h)
     {
         bool ok = h.Thumb != null && h.Index != null && h.Hand != null && h.Hand.IsTracked;
-        if (h.Held != null && !h.Held.Alive) Let(h, Vector3.zero);
+        if (h.Held != null && !h.Held.Alive) Detach(h);
         if (!ok)
         {
-            if (h.Held != null) Let(h, Vector3.zero); // tracking lost: it drops
+            if (h.Held != null) Let(h, Vector3.zero); // tracking lost: it drops, unhurt
             if (h.Pinching && logPinches) Debug.Log($"[GOLIATH grab] {Side(h)} t={Time.unscaledTime:F2}: tracking lost while pinched");
             h.Pinching = false;
             h.TrackedSince = -1f;
@@ -161,26 +249,37 @@ public class GhostGrab : MonoBehaviour
         }
         Vector3 thumb = h.Thumb.position;
         Vector3 index = h.Index.position;
-        float pinch = Vector3.Distance(thumb, index);
+        float gap = Vector3.Distance(thumb, index);
         Vector3 mid = 0.5f * (thumb + index);
+        h.Mid = mid;
+        h.Gap = gap;
+        h.CurlNow = CurlOf(h);
         float now = Time.unscaledTime;
         h.Samples.Add(new Sample { Pos = mid, T = now });
         while (h.Samples.Count > 2 && now - h.Samples[0].T > velocityWindowS) h.Samples.RemoveAt(0);
+        h.CurlHist.Add(new CurlSample { Curl = h.CurlNow, T = now });
+        while (h.CurlHist.Count > 2 && now - h.CurlHist[0].T > squishRateS) h.CurlHist.RemoveAt(0);
 
         float strength = h.Hand.GetFingerPinchStrength(OVRHand.HandFinger.Index);
-        bool closed = strength > grabStrength;
-        bool open = strength < releaseStrength;
-        if (logPinches) LogTips(h, thumb, index, pinch, now);
+        if (logPinches) LogTips(h, thumb, index, gap, now);
+        bool gearHot = gear != null && h.Held == null && gear.Hot(mid);
+        float gd = float.PositiveInfinity, runnerUp = float.PositiveInfinity;
+        // Brief 31: offer anything within the assist radius; whether it may be taken depends on the pinch age.
+        Ghost g = gearHot ? null : Nearest(h, mid, GrabRadiusM * assistK, out gd, out runnerUp);
 
-        if (!h.Pinching && closed)
+        bool byStrength = strength > grabStrength;
+        bool byGap = gap < proximityPinchM && (h.Held != null || g != null);
+        bool closing = h.Held != null && h.CurlNow < squishCurlM + 0.02f && h.CurlNow < h.CurlAtGrab - closingCurlM;
+        if (!h.Pinching && (byStrength || byGap))
         {
             h.Pinching = true;
-            if (logPinches) LogPinch(h, "start", pinch, strength, mid, now);
+            h.PinchedAt = now;
+            if (logPinches) LogPinch(h, "start", gap, strength, mid, now, byStrength, byGap);
         }
-        else if (h.Pinching && open)
+        else if (h.Pinching && strength < releaseStrength && gap > proximityReleaseM && !closing)
         {
             h.Pinching = false;
-            if (logPinches) LogPinch(h, "end", pinch, strength, mid, now);
+            if (logPinches) LogPinch(h, "end", gap, strength, mid, now, byStrength, byGap);
         }
 
         if (h.Held != null)
@@ -191,36 +290,311 @@ public class GhostGrab : MonoBehaviour
                 Let(h, Velocity(h));
                 return;
             }
-            h.Held.HoldAt(mid);
-            Speak(h);
+            Hold(h, now, strength);
             return;
         }
-        Ghost g = Nearest(mid, out float gd);
         if (g == null)
         {
             if (h.Pinching) Grace(h, now);
             return;
         }
-        g.MarkGrabbable(); // the pulse: it is in reach
-        // Brief 24: close and slow (reaching, hovering, pinching) means grab, not flick.
+        // Brief 31: a fresh pinch takes anything in the assist radius (the snap); an older one, or a second
+        // hand on a held ghost (the pull-apart), only the plain grab radius.
+        bool fresh = h.Pinching && now - h.PinchedAt <= assistWindowS;
+        bool inReach = gd <= GrabRadiusM;
+        bool takeable = g.Held ? inReach : inReach || fresh || !h.Pinching;
+        if (!takeable)
+        {
+            if (h.Pinching) Grace(h, now);
+            return;
+        }
+        if (!g.Held) g.MarkGrabbable(); // the pulse: a pinch now would take it
+        // Brief 24: close and slow (reaching, hovering, pinching) quiets the flick trail.
         if (h.Pinching || Velocity(h).magnitude < (recognizer != null ? recognizer.MinSpeedMps : 1.5f)) Grace(h, now);
         if (!h.Pinching) return;
-        if (logPinches) Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: GRAB {g.name} at {gd * 100f:F1} cm, strength {strength:F2}");
-        g.Grab(mid);
+        Take(h, g, gd, runnerUp, !inReach, strength, byStrength, byGap, now);
+    }
+
+    void Take(HandState h, Ghost g, float gd, float runnerUp, bool assisted, float strength, bool byStrength, bool byGap, float now)
+    {
+        bool second = g.Held; // Nearest only offers a held ghost when the other hand holds it
         h.Held = g;
         h.HeldSince = now;
+        h.CurlAtGrab = h.CurlNow;
+        h.GapSum = 0f;
+        h.GapN = 0;
+        h.GapMin = h.Gap;
+        h.GapMax = h.Gap;
+        h.SquishSince = -1f;
+        h.NextHoldLog = now + logHoldEveryS;
+        string by = byStrength && byGap ? "strength+gap" : byStrength ? "strength" : "gap";
+        if (second)
+        {
+            HandState o = Partner(h);
+            h.PullSep0 = o != null ? Vector3.Distance(h.Mid, o.Mid) : 0f;
+            if (logPinches) Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: SECOND HAND on {g.name} at {gd * 100f:F1} cm " +
+                                      $"(by {by}, strength {strength:F2}, gap {h.Gap * 100f:F1} cm), hands {h.PullSep0 * 100f:F1} cm apart, " +
+                                      $"tears at {PopSep(g, h.PullSep0) * 100f:F1} cm");
+            return;
+        }
+        if (logPinches) Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: GRAB {g.name} at {gd * 100f:F1} cm " +
+                                  $"(radius {GrabRadiusM * 100f:F1} cm, assist {GrabRadiusM * assistK * 100f:F1} cm, {(assisted ? "SNAPPED by the assist" : "in reach")}), " +
+                                  $"runner-up {(float.IsInfinity(runnerUp) ? "none" : (runnerUp * 100f).ToString("F1") + " cm")}, " +
+                                  $"{g.Where}, by {by}, strength {strength:F2}, gap {h.Gap * 100f:F1} cm, curl {h.CurlNow * 100f:F1} cm");
+        g.Grab(h.Mid);
         h.Lines = Grumbles.For(g.GrumbleBody, "held");
         h.Line = h.Lines.Count > 0 ? UnityEngine.Random.Range(0, h.Lines.Count) : 0;
         h.NextLineAt = now + lineEveryS;
         ShowBubble(h, Grumbles.Pick(g.GrumbleBody, "lifted", UnityEngine.Random.value));
         Speak(h);
+        if (game != null) game.OnGrab(g);
     }
 
-    /// <summary>The nearest live ghost not already held or flying, body axis within grabRadiusM.</summary>
-    Ghost Nearest(Vector3 p, out float dist)
+    float PopSep(Ghost g, float sep0) => Mathf.Max(pullApartK * g.HeightM, sep0 + 0.5f * g.HeightM);
+
+    /// <summary>Every held frame: follow the hand (or both hands), watch for the squish and the tear.</summary>
+    void Hold(HandState h, float now, float strength)
     {
-        Ghost best = NearestAny(p, out dist);
-        return dist <= grabRadiusM ? best : null;
+        Ghost g = h.Held;
+        float heldFor = now - h.HeldSince;
+        if (heldFor >= 0.1f && heldFor <= 0.4f)
+        {
+            h.GapSum += h.Gap;
+            h.GapN++;
+        }
+        h.GapMin = Mathf.Min(h.GapMin, h.Gap);
+        h.GapMax = Mathf.Max(h.GapMax, h.Gap);
+        float closing = CurlClosing(h);
+        if (logPinches && now >= h.NextHoldLog)
+        {
+            h.NextHoldLog = now + logHoldEveryS;
+            // Brief 31: the gap drifts as it will (min/max over the hold); only the fist path can squish.
+            Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: holding {g.name} {heldFor:F1} s, gap {h.Gap * 100f:F1} cm " +
+                      $"(baseline {(h.GapN > 0 ? h.GapSum / h.GapN * 100f : -1f):F1}, drift {h.GapMin * 100f:F1}-{h.GapMax * 100f:F1}, no squish by gap), " +
+                      $"curl {h.CurlNow * 100f:F1} cm (at grab {h.CurlAtGrab * 100f:F1}, closed {closing * 100f:F1} cm in {squishRateS:F2} s; " +
+                      $"squish needs <{squishCurlM * 100f:F0}, -{squishCurlDropM * 100f:F1} and {squishRateM * 100f:F0} cm fast), " +
+                      $"strength {strength:F2}, tension {g.Tension:F2}");
+        }
+
+        HandState o = Partner(h);
+        if (o != null)
+        {
+            // The hand that took hold first drives the pair; the other's pinch point is last frame's or this one's.
+            HandState first = h.HeldSince <= o.HeldSince ? h : o;
+            HandState second = first == h ? o : h;
+            if (first == h)
+            {
+                float sep = Vector3.Distance(h.Mid, o.Mid);
+                float sep0 = second.PullSep0;
+                float pop = PopSep(g, sep0);
+                float tension = Mathf.Clamp01((sep - sep0) / Mathf.Max(pop - sep0, 1e-3f));
+                g.StretchAt(0.5f * (h.Mid + o.Mid), o.Mid - h.Mid, tension);
+                if (sep >= pop)
+                {
+                    Debug.Log($"[GOLIATH grab] t={now:F2}: PULL APART {g.name}: hands {sep * 100f:F1} cm apart " +
+                              $"(took hold {sep0 * 100f:F1}, tears at {pop * 100f:F1})");
+                    KillHeld(g);
+                    return;
+                }
+            }
+        }
+        else g.HoldAt(h.Mid);
+
+        if (heldFor >= squishMinHoldS)
+        {
+            // Brief 31: the fist crush is the only squish. It arms only on a FAST close (squishRateM within
+            // squishRateS) into a fist, then must hold for squishHoldS. A fist reached slowly, a settling
+            // grip and any pinch-gap drift never arm it.
+            bool fist = h.CurlNow < squishCurlM && h.CurlNow < h.CurlAtGrab - squishCurlDropM;
+            if (!fist) h.SquishSince = -1f;
+            else if (h.SquishSince < 0f && closing >= squishRateM) h.SquishSince = now;
+            if (fist && h.SquishSince >= 0f && now - h.SquishSince >= squishHoldS)
+            {
+                Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: SQUISH {g.name} by fist after {heldFor:F1} s held: " +
+                          $"curl {h.CurlNow * 100f:F1} cm (at grab {h.CurlAtGrab * 100f:F1}, closed {closing * 100f:F1} cm in {squishRateS:F2} s), " +
+                          $"gap {h.Gap * 100f:F1} cm");
+                KillHeld(g);
+                return;
+            }
+        }
+        if (h.Bubble != null && h.Bubble.gameObject.activeSelf) Speak(h);
+    }
+
+    /// <summary>
+    /// Brief 31, the off-head hold soak (adb extra goliath_hold N): a synthetic hand takes the ghost
+    /// nearest a point 35 cm ahead of the eye and runs the real Hold() for N seconds while carrying it in
+    /// a slow 40 cm circle, its pinch gap drifting from 2 cm down to 3 mm (the drift that squished held
+    /// ghosts after 4-5 s) and its curl sinking slowly from 16 cm to 8.5 cm (a fist reached slowly) with
+    /// 3 mm jitter. It must live. Then a second ghost is held 2 s and crushed fast (16 to 7 cm in 0.15 s):
+    /// that one must SQUISH. Both outcomes are logged as "[GOLIATH grab] SOAK ...".
+    /// </summary>
+    public void SoakHold(float seconds)
+    {
+        StartCoroutine(SyntheticHold(seconds));
+    }
+
+    IEnumerator SyntheticHold(float seconds)
+    {
+        yield return new WaitForSeconds(6f);
+        Ghost g = SoakPick(out Vector3 at);
+        if (g == null)
+        {
+            Debug.Log("[GOLIATH grab] SOAK hold: no free ghost to hold");
+            yield break;
+        }
+        var h = new HandState();
+        SoakTake(h, g, at);
+        Debug.Log($"[GOLIATH grab] SOAK hold: synthetic hand takes {g.name} for {seconds:F0} s (gap drifts 2.0 -> 0.3 cm, curl 16 -> 8.5 cm slowly)");
+        float t0 = Time.unscaledTime;
+        while (Time.unscaledTime - t0 < seconds)
+        {
+            float t = Time.unscaledTime - t0;
+            float a = t / 20f * Mathf.PI * 2f;
+            Transform head = recognizer != null ? recognizer.Head : null;
+            Vector3 c = head != null ? head.position + Flat(head.forward) * 0.45f - Vector3.up * 0.15f : at;
+            h.Mid = c + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * 0.2f;
+            h.Gap = Mathf.Lerp(0.02f, 0.003f, Mathf.Clamp01(t / 5f)) + UnityEngine.Random.Range(-0.001f, 0.001f);
+            h.CurlNow = Mathf.Lerp(0.16f, 0.085f, Mathf.Clamp01(t / 40f)) + UnityEngine.Random.Range(-0.003f, 0.003f);
+            SoakStep(h);
+            if (!g.Alive || h.Held == null)
+            {
+                Debug.Log($"[GOLIATH grab] SOAK hold FAILED: {g.name} died after {t:F1} s of a plain hold");
+                yield break;
+            }
+            yield return null;
+        }
+        Debug.Log($"[GOLIATH grab] SOAK hold PASSED: {g.name} held {seconds:F0} s, carried, gap drift {h.GapMin * 100f:F1}-{h.GapMax * 100f:F1} cm, " +
+                  $"curl down to {h.CurlNow * 100f:F1} cm slowly: no squish; set down unhurt");
+        Detach(h);
+        g.Drop(Vector3.zero, false);
+
+        yield return new WaitForSeconds(2f);
+        Ghost k = SoakPick(out at);
+        if (k == null) yield break;
+        var f = new HandState();
+        SoakTake(f, k, at);
+        float s0 = Time.unscaledTime;
+        while (k.Alive && Time.unscaledTime - s0 < 3f)
+        {
+            float t = Time.unscaledTime - s0;
+            f.Mid = at;
+            f.Gap = 0.008f;
+            f.CurlNow = t < 2f ? 0.16f : Mathf.Lerp(0.16f, 0.07f, Mathf.Clamp01((t - 2f) / 0.15f));
+            SoakStep(f);
+            yield return null;
+        }
+        Debug.Log(k.Alive ? $"[GOLIATH grab] SOAK crush FAILED: a fast fist did not squish {k.name}"
+                          : $"[GOLIATH grab] SOAK crush PASSED: a fast fist squished {k.name} after {Time.unscaledTime - s0:F2} s");
+        if (k.Alive)
+        {
+            Detach(f);
+            k.Drop(Vector3.zero, false);
+        }
+    }
+
+    static Vector3 Flat(Vector3 v)
+    {
+        v.y = 0f;
+        return v.sqrMagnitude > 1e-6f ? v.normalized : Vector3.forward;
+    }
+
+    Ghost SoakPick(out Vector3 at)
+    {
+        Transform head = recognizer != null ? recognizer.Head : null;
+        at = head != null ? head.position + Flat(head.forward) * 0.35f - Vector3.up * 0.15f : new Vector3(0f, 1.2f, 0.35f);
+        float best = float.PositiveInfinity;
+        Ghost pick = null;
+        IReadOnlyList<Ghost> live = factory.Live;
+        for (int i = 0; i < live.Count; i++)
+        {
+            Ghost g = live[i];
+            if (!g.Alive || g.Held || g.Flying || g.Burrowing) continue;
+            float d = g.DistanceTo(at);
+            if (d < best)
+            {
+                best = d;
+                pick = g;
+            }
+        }
+        return pick;
+    }
+
+    void SoakTake(HandState h, Ghost g, Vector3 at)
+    {
+        h.Mid = at;
+        h.Gap = 0.02f;
+        h.CurlNow = 0.16f;
+        h.Held = g;
+        h.HeldSince = Time.unscaledTime;
+        h.CurlAtGrab = h.CurlNow;
+        h.GapMin = h.GapMax = h.Gap;
+        h.SquishSince = -1f;
+        h.NextHoldLog = Time.unscaledTime + logHoldEveryS;
+        g.Grab(at);
+    }
+
+    void SoakStep(HandState h)
+    {
+        float now = Time.unscaledTime;
+        h.CurlHist.Add(new CurlSample { Curl = h.CurlNow, T = now });
+        while (h.CurlHist.Count > 2 && now - h.CurlHist[0].T > squishRateS) h.CurlHist.RemoveAt(0);
+        Hold(h, now, 0.9f);
+    }
+
+    /// <summary>Brief 31: how far the curl closed over the last squishRateS (the highest curl in the window
+    /// less the current one), metres. Positive = closing.</summary>
+    static float CurlClosing(HandState h)
+    {
+        float hi = h.CurlNow;
+        for (int i = 0; i < h.CurlHist.Count; i++) hi = Mathf.Max(hi, h.CurlHist[i].Curl);
+        return hi - h.CurlNow;
+    }
+
+    /// <summary>Squish or tear: every hand lets go, the ghost dies whatever its hp, scored and juiced.</summary>
+    void KillHeld(Ghost g)
+    {
+        for (int i = 0; i < hands.Count; i++)
+            if (hands[i].Held == g) Detach(hands[i]);
+        killBuf.Clear();
+        killBuf.Add(g);
+        if (game != null) game.InstantKills(killBuf, false);
+        else g.Kill();
+    }
+
+    /// <summary>
+    /// The nearest live ghost to the pinch point p whose body axis is within radius: a free one, or the one
+    /// the other hand holds (the second hand of a pull-apart). Never one in flight. runnerUp: the second
+    /// nearest candidate's distance (brief 31: logged with every grab).
+    /// </summary>
+    Ghost Nearest(HandState h, Vector3 p, float radius, out float dist, out float runnerUp)
+    {
+        Ghost best = null;
+        dist = float.PositiveInfinity;
+        runnerUp = float.PositiveInfinity;
+        IReadOnlyList<Ghost> live = factory.Live;
+        for (int i = 0; i < live.Count; i++)
+        {
+            Ghost g = live[i];
+            if (!g.Alive || g.Flying || g == h.Held) continue;
+            if (g.Held && !HeldByOther(h, g)) continue;
+            float d = g.DistanceTo(p);
+            if (d >= dist)
+            {
+                if (d < runnerUp) runnerUp = d;
+                continue;
+            }
+            runnerUp = dist;
+            dist = d;
+            best = g;
+        }
+        return dist <= radius ? best : null;
+    }
+
+    bool HeldByOther(HandState h, Ghost g)
+    {
+        for (int i = 0; i < hands.Count; i++)
+            if (hands[i] != h && hands[i].Held == g) return true;
+        return false;
     }
 
     /// <summary>The nearest free live ghost at any distance (the log reports the misses too).</summary>
@@ -246,13 +620,14 @@ public class GhostGrab : MonoBehaviour
         if (recognizer != null) recognizer.Pause(h.Hand, now + flickGraceS);
     }
 
-    void LogPinch(HandState h, string edge, float gap, float strength, Vector3 mid, float now)
+    void LogPinch(HandState h, string edge, float gap, float strength, Vector3 mid, float now, bool byStrength, bool byGap)
     {
         Ghost g = NearestAny(mid, out float d);
-        string near = g != null ? $"{g.name} at {d * 100f:F1} cm (grab radius {grabRadiusM * 100f:F1} cm)" : "no free ghost";
+        string near = g != null ? $"{g.name} at {d * 100f:F1} cm (grab radius {GrabRadiusM * 100f:F1} cm)" : "no free ghost";
         Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: pinch {edge}, strength {strength:F2} (grab {grabStrength:F2}, " +
-                  $"release {releaseStrength:F2}), gap {gap * 100f:F1} cm, " +
-                  $"nearest {near}, holding {(h.Held != null ? h.Held.name : "nothing")}, live {factory.Live.Count}");
+                  $"release {releaseStrength:F2}, closed {byStrength}), gap {gap * 100f:F1} cm (proximity {proximityPinchM * 100f:F1}, " +
+                  $"closed {byGap}), curl {h.CurlNow * 100f:F1} cm, nearest {near}, " +
+                  $"holding {(h.Held != null ? h.Held.name : "nothing")}, live {factory.Live.Count}");
     }
 
     /// <summary>The fingertips once a second for the first logTipsForS of each tracking stretch.</summary>
@@ -265,7 +640,8 @@ public class GhostGrab : MonoBehaviour
         }
         if (now - h.TrackedSince > logTipsForS || now < h.NextTipLog) return;
         h.NextTipLog = now + 1f;
-        Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: thumb tip {thumb.ToString("F3")}, index tip {index.ToString("F3")}, gap {gap * 100f:F1} cm");
+        Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: thumb tip {thumb.ToString("F3")}, index tip {index.ToString("F3")}, " +
+                  $"gap {gap * 100f:F1} cm, curl {h.CurlNow * 100f:F1} cm");
     }
 
     Vector3 Velocity(HandState h)
@@ -276,16 +652,37 @@ public class GhostGrab : MonoBehaviour
         return dt > 1e-4f ? (s[s.Count - 1].Pos - s[0].Pos) / dt : Vector3.zero;
     }
 
-    /// <summary>Open the pinch: throw above throwSpeedMps, else drop. Hides the bubble.</summary>
+    /// <summary>Forget the ghost without dropping it (it died, or another hand keeps it).</summary>
+    void Detach(HandState h)
+    {
+        h.Held = null;
+        h.SquishSince = -1f;
+        if (h.Bubble != null) h.Bubble.gameObject.SetActive(false);
+    }
+
+    /// <summary>Open the pinch. If the other hand still holds it, it stays held there; else a throw over
+    /// throwSpeedMps (1 damage on landing) or a drop (harmless).</summary>
     void Let(HandState h, Vector3 velocity)
     {
         Ghost g = h.Held;
-        h.Held = null;
-        if (h.Bubble != null) h.Bubble.gameObject.SetActive(false);
+        bool talking = h.Bubble != null && h.Bubble.gameObject.activeSelf;
+        Detach(h);
         if (g == null || !g.Alive) return;
+        for (int i = 0; i < hands.Count; i++)
+        {
+            HandState o = hands[i];
+            if (o == h || o.Held != g) continue;
+            o.PullSep0 = 0f;
+            if (talking) ShowBubble(o, h.Lines != null && h.Lines.Count > 0 ? h.Lines[h.Line % h.Lines.Count] : "");
+            o.Lines = h.Lines;
+            o.Line = h.Line;
+            o.NextLineAt = h.NextLineAt;
+            return; // the other hand has it now
+        }
         bool isThrow = velocity.magnitude > throwSpeedMps;
-        bool hurts = isThrow || Time.unscaledTime - h.HeldSince >= minHoldForDamageS;
-        g.Drop(velocity, isThrow, hurts);
+        if (logPinches) Debug.Log($"[GOLIATH grab] {Side(h)} t={Time.unscaledTime:F2}: {(isThrow ? "THROW" : "drop")} {g.name} " +
+                                  $"at {velocity.magnitude:F2} m/s (throw over {throwSpeedMps:F2}){(isThrow ? ", 1 damage on landing" : ", unhurt")}");
+        g.Drop(velocity, isThrow);
     }
 
     void ShowBubble(HandState h, string line)
@@ -313,7 +710,7 @@ public class GhostGrab : MonoBehaviour
             h.NextLineAt = now + lineEveryS;
         }
         Transform head = recognizer != null ? recognizer.Head : null;
-        Vector3 at = h.Held.Centre + Vector3.up * (h.Held.HeightM * 0.5f + bubbleGapM);
+        Vector3 at = h.Held.Centre + Vector3.up * (h.Held.HeightM * 0.5f + bubbleGapAtRef * factory.SizeK);
         if (head == null)
         {
             h.Bubble.transform.position = at;

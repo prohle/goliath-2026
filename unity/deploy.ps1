@@ -42,6 +42,14 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host "== verify =="
 & $adb -s $Device shell dumpsys package $Package | Select-String "versionCode|versionName"
 
+# Brief 31: a clean install resets the spatial-data permission; dev builds pre-grant it so the room scan
+# is read on the first launch (the app also asks at runtime and says "no room scan" on the HUD if refused).
+Write-Host "== pre-grant spatial data (USE_SCENE) =="
+foreach ($perm in @("com.oculus.permission.USE_SCENE", "horizonos.permission.USE_SCENE")) {
+    $out = (& $adb -s $Device shell pm grant $Package $perm 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -eq 0 -and -not $out) { Write-Host "granted $perm" } else { Write-Host "could not grant ${perm}: $out" }
+}
+
 Write-Host "== launch =="
 & $adb -s $Device shell am start -n $activity
 Start-Sleep -Seconds 4

@@ -468,7 +468,9 @@ public static class GoliathAssembly
             AssetDatabase.CreateAsset(vc, VertexColourMaterialPath);
         }
         vc.shader = vcShader;
-        vc.renderQueue = (int)RenderQueue.Transparent;
+        // Brief 31: opaque flesh. The shader is Geometry-queue; -1 keeps the shader's own queue (it was
+        // forced Transparent here, so the bodies alpha-blended over the passthrough underlay).
+        vc.renderQueue = -1;
         EditorUtility.SetDirty(vc);
         var handShader = Shader.Find(HandShader);
         if (handShader == null) throw new Exception("Shader '" + HandShader + "' not found: Assets/Shaders/GhostHand.shader missing or failed to compile");
@@ -480,11 +482,18 @@ public static class GoliathAssembly
         }
         hand.shader = handShader;
         hand.renderQueue = (int)RenderQueue.Transparent + 100;
+        // Brief 30: the ghost glove. Written every run, so an older saved material (brief 23's 15% centre)
+        // cannot keep the hand nearly invisible.
+        hand.SetColor("_Color", new Color(0.62f, 0.78f, 0.92f, 1f));
+        hand.SetColor("_RimColor", new Color(0.86f, 0.96f, 1f, 1f));
+        hand.SetFloat("_CentreAlpha", 0.42f);
+        hand.SetFloat("_RimAlpha", 0.95f);
+        hand.SetFloat("_RimPower", 2.2f);
         EditorUtility.SetDirty(hand);
         AssetDatabase.SaveAssets();
         Done("Materials: M_Ghost (URP/Lit, transparent alpha, front face, emission), M_Unlit (URP/Unlit, transparent alpha, both faces), " +
              "M_GhostVC (GOLIATH/Ghost Vertex Colour: the creatures' COLOR_0 palette, depth pre-pass), " +
-             "M_GhostHand (GOLIATH/Ghost Hand: 15% centre, 70% rim)");
+             "M_GhostHand (GOLIATH/Ghost Hand: cold pale glove, 42% centre, 95% boundary)");
     }
 
     // Step 5b ----------------------------------------------------------------------------------------
@@ -604,13 +613,20 @@ public static class GoliathAssembly
         SetSerialized(hand, "HandType", p => p.intValue = handType);
         SetSerialized(skeleton, "_skeletonType", p => p.intValue = SkeletonFor(left));
         SetSerialized(mesh, "_meshType", p => p.intValue = MeshFor(left));
-        // Brief 24: the Meta hand mesh is never drawn (passthrough shows the real hand); HandRings draws the
-        // boundary and switches both off again at runtime, because OVRMeshRenderer re-enables the skin.
+        // Brief 30: the Meta hand mesh is drawn again as the ghost glove (M_GhostHand). The skin starts
+        // off (OVRMeshRenderer turns it on with the tracking confidence); GhostHands binds the material,
+        // and the system-gesture swap uses the same glove so it never flashes Meta's default hand.
         var skin = go.GetComponent<SkinnedMeshRenderer>();
         var meshRenderer = go.GetComponent<OVRMeshRenderer>();
         if (skin == null || meshRenderer == null) throw new Exception("OVRHandPrefab lacks SkinnedMeshRenderer/OVRMeshRenderer");
+        var glove = AssetDatabase.LoadAssetAtPath<Material>(HandMaterialPath);
+        if (glove == null) throw new Exception("M_GhostHand missing: step 5 must succeed first");
         skin.enabled = false;
-        meshRenderer.enabled = false;
+        skin.sharedMaterial = glove;
+        skin.shadowCastingMode = ShadowCastingMode.Off;
+        skin.receiveShadows = false;
+        meshRenderer.enabled = true;
+        SetSerialized(meshRenderer, "_systemGestureMaterial", p => p.objectReferenceValue = glove);
         PrefabUtility.RecordPrefabInstancePropertyModifications(skin);
         PrefabUtility.RecordPrefabInstancePropertyModifications(meshRenderer);
     }
@@ -676,8 +692,8 @@ public static class GoliathAssembly
 
         AddHand(handPrefab, leftAnchor, true);
         AddHand(handPrefab, rightAnchor, false);
-        Done("OVRHandPrefab under Left/RightHandAnchor (hand, skeleton, mesh types set; hand mesh off, HandRings draws " +
-             "the wrist and fingertip rings; skeleton " +
+        Done("OVRHandPrefab under Left/RightHandAnchor (hand, skeleton, mesh types set; the hand mesh drawn as the " +
+             "ghost glove M_GhostHand, no rings; skeleton " +
              (OpenXrSkeleton() ? "OpenXR" : "OVR") + ")");
 
         var game = new GameObject("Game");
@@ -690,8 +706,12 @@ public static class GoliathAssembly
         game.AddComponent<GameManager>();
         game.AddComponent<RoomScene>();
         game.AddComponent<GhostGrab>();
-        game.AddComponent<HandRings>();
+        var ghostHands = game.AddComponent<GhostHands>();
+        SetSerialized(ghostHands, "handMaterial", p => p.objectReferenceValue =
+            AssetDatabase.LoadAssetAtPath<Material>(HandMaterialPath));
         game.AddComponent<HandSmash>();
+        game.AddComponent<GhostGear>();
+        game.AddComponent<FrameStats>();
         SetSerialized(factory, "ghostMaterial", p => p.objectReferenceValue = ghost);
         SetSerialized(factory, "unlitMaterial", p => p.objectReferenceValue = unlit);
         SetSerialized(factory, "vertexColourMaterial", p => p.objectReferenceValue =
@@ -703,7 +723,7 @@ public static class GoliathAssembly
             for (int i = 0; i < glbs.Count; i++) p.GetArrayElementAtIndex(i).objectReferenceValue = glbs[i];
         });
         Done("Game at origin: FlickRecognizer, FlickSweep, GhostFactory, WaveManager, KillJuice, GameManager, " +
-             "RoomScene, GhostGrab, HandRings, HandSmash; " +
+             "RoomScene, GhostGrab, GhostHands, HandSmash, GhostGear, FrameStats; " +
              "GhostFactory ghostMaterial = M_Ghost, unlitMaterial = M_Unlit, models = " + glbs.Count + " glbs (" +
              CreatureCount(glbs) + " creatures)");
 
@@ -1062,12 +1082,13 @@ public static class GoliathAssembly
         }
 
         var game = GameObject.Find("Game");
-        check("Game has all ten scripts", () =>
+        check("Game has all twelve scripts", () =>
             game != null && game.GetComponent<FlickRecognizer>() != null && game.GetComponent<FlickSweep>() != null &&
             game.GetComponent<GhostFactory>() != null && game.GetComponent<WaveManager>() != null &&
             game.GetComponent<KillJuice>() != null && game.GetComponent<GameManager>() != null &&
             game.GetComponent<RoomScene>() != null && game.GetComponent<GhostGrab>() != null &&
-            game.GetComponent<HandRings>() != null && game.GetComponent<HandSmash>() != null);
+            game.GetComponent<GhostHands>() != null && game.GetComponent<HandSmash>() != null &&
+            game.GetComponent<GhostGear>() != null && game.GetComponent<FrameStats>() != null);
         var factory = game != null ? game.GetComponent<GhostFactory>() : null;
         check("GhostFactory ghostMaterial = M_Ghost, unlitMaterial = M_Unlit", () =>
         {
