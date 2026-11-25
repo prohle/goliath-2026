@@ -260,8 +260,8 @@ public static class GoliathAssembly
         var openxr = ConfigureFeatures(BuildTargetGroup.Android, true);
         openxr.renderMode = OpenXRSettings.RenderMode.SinglePassInstanced; // Multiview on Android
         EditorUtility.SetDirty(openxr);
-        Done("OpenXR (Android): Meta XR Feature + Meta Quest Support + Hand Tracking Subsystem on, " +
-             "template AR Foundation Meta features off, render mode Single Pass Instanced (Multiview)");
+        Done("OpenXR (Android): Meta XR Feature + Meta Quest Support + Hand Tracking Subsystem on, Meta Quest Occlusion + Session on " +
+             "(brief 42: the Depth API room), the other template AR Foundation Meta features off, render mode Single Pass Instanced (Multiview)");
 
         // Standalone = Play in the editor over Quest Link. The MR template ships XR Simulation here.
         if (!per.HasSettingsForBuildTarget(BuildTargetGroup.Standalone)) per.CreateDefaultSettingsForBuildTarget(BuildTargetGroup.Standalone);
@@ -307,7 +307,11 @@ public static class GoliathAssembly
         foreach (var feature in openxr.GetFeatures<OpenXRFeature>())
         {
             Type t = feature.GetType();
-            bool on = t.Name == "MetaXRFeature" || t.Name == "HandTracking" || (android && t.Name == "MetaQuestFeature");
+            // Brief 42: the Depth API (DepthRoom's no-scan room) needs Unity's Meta Quest Occlusion feature (the OpenXR
+            // XR_META_environment_depth provider Meta XR Core's EnvironmentDepthManager uses) and, by its validation
+            // rule, the Meta Quest Session feature (it only creates an unstarted session subsystem).
+            bool on = t.Name == "MetaXRFeature" || t.Name == "HandTracking" ||
+                      (android && (t.Name == "MetaQuestFeature" || t.Name == "AROcclusionFeature" || t.Name == "ARSessionFeature"));
             if (on)
             {
                 feature.enabled = true;

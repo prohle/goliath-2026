@@ -99,6 +99,12 @@ public class GhostFactory : MonoBehaviour
     [SerializeField] float glassChance = 0.35f;
     [Tooltip("...and no sooner than this after the last one latched.")]
     [SerializeField] float glassEveryS = 15f;
+    [Header("Brief 42: the floor is lava")]
+    [Tooltip("On the floor a ghost gets up after this long and runs for the nearest wall (or the player's legs) at this speed.")]
+    [SerializeField] float floorGetUpS = 0.12f;
+    [SerializeField] float floorDashMps = 1.5f;
+    [Tooltip("The strata census ([GOLIATH strata]) and the floor summary ([GOLIATH floor]) every this many seconds.")]
+    [SerializeField] float censusEveryS = 10f;
     [Tooltip("A ghost walking off furniture within this horizontal distance of the player leaps at them...")]
     [SerializeField] float leapMaxM = 1.6f;
     [Tooltip("...when the drop is at least this deep (a table, a seat; not a kerb in the mesh).")]
@@ -394,6 +400,8 @@ public class GhostFactory : MonoBehaviour
     /// <summary>Brief 40: the head (the HMD's tracked pose, the centre eye) the glass crawlers are parented to.</summary>
     public Transform HeadTransform => recognizer != null ? recognizer.Head : null;
     public float LeapMaxM => leapMaxM;
+    public float FloorGetUpS => floorGetUpS;
+    public float FloorDashMps => floorDashMps;
     public float LeapMinDropM => leapMinDropM;
     public float DropRadiusM => dropRadiusM;
     public float HangDropM => hangDropM;
@@ -734,6 +742,11 @@ public class GhostFactory : MonoBehaviour
         }
         ClimberCount = climbers;
         GlassCount = glass;
+        if (Time.unscaledTime >= censusAt)
+        {
+            censusAt = Time.unscaledTime + censusEveryS;
+            if (live.Count > 0) Census();
+        }
         OpaqueTick();
         if (Mathf.Abs(ghostHeightM - targetHeightM) > 1e-5f)
             ghostHeightM = Mathf.SmoothDamp(ghostHeightM, targetHeightM, ref heightVel, resizeSmoothS, Mathf.Infinity, Time.unscaledDeltaTime);
@@ -1301,6 +1314,64 @@ public class GhostFactory : MonoBehaviour
     /// the ghost hops back. False (not playing, frozen): it stands there and watches.</summary>
     /// <summary>Brief 40: where the floor ghosts stand relative to the arm-reach envelope (logged at each wave
     /// start and 10 s into it): the horizontal distance from the head of every ghost walking the floor.</summary>
+    // --- brief 42: the floor is lava: the audit -----------------------------------------------------------
+
+    int transits, loiterers;
+    float transitSum, transitMax;
+    float censusAt = 10f;
+    readonly Dictionary<string, int> strata = new Dictionary<string, int>();
+    readonly Dictionary<string, int> strataEver = new Dictionary<string, int>();
+
+    /// <summary>Brief 42: a floor stint ended (it left the floor for a wall, the player, the hand, a top, the air).</summary>
+    public void FloorTransit(Ghost g, float s, string why, string to)
+    {
+        transits++;
+        transitSum += s;
+        transitMax = Mathf.Max(transitMax, s);
+        Debug.Log($"[GOLIATH floor] t={Time.unscaledTime:F2}: {g.name} crossed the floor in {s:F2} s ({why}) -> {to}");
+    }
+
+    /// <summary>Brief 42: on the floor over 2 s: it should be almost impossible.</summary>
+    public void FloorLoiter(Ghost g, string why)
+    {
+        loiterers++;
+        Debug.Log($"[GOLIATH floor] t={Time.unscaledTime:F2}: LOITER {g.name} has stood on the floor {g.FloorSeconds:F1} s ({why}) " +
+                  $"at {g.transform.localPosition.ToString("F2")}, {Flat(g.transform.localPosition - HeadLocal):F2} m from the player");
+    }
+
+    /// <summary>Brief 42: every censusEveryS, where the live ghosts are (a line), and the floor's record so far.</summary>
+    /// <summary>Brief 42, the soak's verdict: the census now, labelled.</summary>
+    public void CensusNow(string label)
+    {
+        Debug.Log($"[GOLIATH strata] {label}:");
+        Census();
+    }
+
+    void Census()
+    {
+        strata.Clear();
+        int n = 0;
+        for (int i = 0; i < live.Count; i++)
+        {
+            Ghost g = live[i];
+            if (g == null || !g.Alive) continue;
+            n++;
+            string k = g.Stratum;
+            strata.TryGetValue(k, out int c);
+            strata[k] = c + 1;
+            strataEver.TryGetValue(k, out int e);
+            strataEver[k] = e + 1;
+        }
+        var sb = new System.Text.StringBuilder();
+        sb.Append($"[GOLIATH strata] t={Time.unscaledTime:F1}: {n} live:");
+        foreach (var kv in strata) sb.Append($" {kv.Key} {kv.Value}");
+        strata.TryGetValue("FLOOR", out int onFloor);
+        sb.Append($" | room {(room != null ? room.Source : "none")}; floor now {onFloor}, transits {transits} (mean {(transits > 0 ? transitSum / transits : 0f):F2} s, " +
+                  $"max {transitMax:F2} s), loiterers over 2 s {loiterers}; seen so far:");
+        foreach (var kv in strataEver) sb.Append($" {kv.Key} {kv.Value}");
+        Debug.Log(sb.ToString());
+    }
+
     public void LogStandoff(string when)
     {
         int n = 0, standing = 0, outside = 0, outsideStanding = 0, elevated = 0;

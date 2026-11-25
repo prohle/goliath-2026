@@ -116,6 +116,16 @@ public class FrameStats : MonoBehaviour
                     GhostGrab gg = GetComponent<GhostGrab>();
                     if (gg != null) StartCoroutine(gg.Soak40());
                 }
+                // Brief 42: -e goliath_room depth: the Depth API room replaces the anchors (proves the no-scan path);
+                // -e goliath_b42 6: once the room is up, wave 6 with endless lives, the strata census and the floor audit
+                string roomSrc = intent.Call<string>("getStringExtra", "goliath_room");
+                if (roomSrc == "depth")
+                {
+                    RoomScene.ForceDepth = true;
+                    Debug.Log("[GOLIATH b42] the soak forces the depth room (anchors read and logged, not used)");
+                }
+                string b42 = intent.Call<string>("getStringExtra", "goliath_b42");
+                if (!string.IsNullOrEmpty(b42) && int.TryParse(b42, out int w42) && w42 > 0) StartCoroutine(B42(w42));
                 // Brief 39: -e goliath_b39 1: the glove over a held ghost, a dent, 3 riders on a still palm, a handful thrown
                 string b39 = intent.Call<string>("getStringExtra", "goliath_b39");
                 if (!string.IsNullOrEmpty(b39))
@@ -137,6 +147,25 @@ public class FrameStats : MonoBehaviour
         yield return new WaitForSeconds(4f); // the room is read and the head is tracked
         WaveManager w = GetComponent<WaveManager>();
         if (w != null) w.Showcase();
+    }
+
+    /// <summary>Brief 42, the empty-floor soak: wait for the room (anchors or depth), play wave n with endless lives
+    /// for soakS, the census every 10 s (GhostFactory), then the verdict line.</summary>
+    System.Collections.IEnumerator B42(int wave)
+    {
+        RoomScene room = GetComponent<RoomScene>();
+        float t0 = Time.realtimeSinceStartup;
+        while (room != null && !room.Settled && Time.realtimeSinceStartup - t0 < 25f) yield return null;
+        if (RoomScene.ForceDepth)
+            while (room != null && !room.DepthMode && !room.DepthGaveUp && Time.realtimeSinceStartup - t0 < 40f) yield return null;
+        Debug.Log($"[GOLIATH b42] SOAK start at t={Time.realtimeSinceStartup:F1} s: room {(room != null ? room.Source : "none")}, " +
+                  $"walls {(room != null ? room.WallCount : 0)}, ceiling {(room != null && room.HasCeiling)}, tops {(room != null ? room.ObstacleCount : 0)}");
+        GameManager game = GetComponent<GameManager>();
+        if (game != null) game.Soak(wave);
+        const float soakS = 150f;
+        yield return new WaitForSeconds(soakS);
+        factory.CensusNow("SOAK END");
+        Debug.Log("[GOLIATH b42] SOAK done");
     }
 
     System.Collections.IEnumerator B34()

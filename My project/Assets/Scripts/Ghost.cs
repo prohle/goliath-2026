@@ -193,6 +193,17 @@ public class Ghost : MonoBehaviour
     Vector2 glassUV, glassTo;
     Vector3 glassUp = Vector3.up;
     float glassBiteAt, glassDepth;
+    // brief 42: the floor is lava
+    float floorS;
+    bool floorLogged;
+    string floorWhy = "spawned";
+    string flightWhy = "";
+    float landedAt = -1e9f;
+    bool dashing;
+    bool wallTopStuck;
+    bool dashPlayer;
+    Vector3 dashTo, dashN;
+    float dashRetarget;
     float peelK;
     Vector3 peelTo;
     /// <summary>Brief 40: the lens plane, metres in front of the centre eye (the Quest 3's front glass).</summary>
@@ -256,6 +267,14 @@ public class Ghost : MonoBehaviour
         : flying ? "in the air"
         : by > f.FloorY + 0.1f ? $"on {(ground == SurfaceLabel.None ? "a top" : ground.ToString().ToLowerInvariant())} {by - f.FloorY:F2} m up"
         : "on the floor";
+
+    /// <summary>Brief 42, the strata census: which layer of the room it lives in right now ("FLOOR" is the lava).</summary>
+    public string Stratum => glass ? "glass" : latched ? "player" : riding ? "palm" : Held ? "hand" : trapped ? "trap"
+        : entombed ? "grave" : Burrowing ? "emerging" : habitat == Habitat.Wall ? "wall" : habitat == Habitat.Ceiling ? "ceiling"
+        : habitat == Habitat.Hanging ? "rope" : Airborne ? "air" : flying ? "falling" : spawnMs < f.MaterialiseMs ? "materialising"
+        : OnTheFloor ? "FLOOR" : "furniture";
+    /// <summary>Brief 42: seconds on the floor in the current stint (0 when off it).</summary>
+    public float FloorSeconds => floorS;
 
     /// <summary>Brief 32/34: how it moves: walks on its body, hovers like Casper, rides a broom, hops.</summary>
     public enum Loco : byte { Walk, Hover, Broom, Hop }
@@ -766,17 +785,21 @@ public class Ghost : MonoBehaviour
         probeT = 0f;
         Repaint(1f);
         float up = crackSeam.y - f.FloorY;
-        if (up <= 0.05f) return;
-        // Brief 34: out of the wall at height: a walker peels off and drops; a flyer drifts away.
-        Debug.Log($"[GOLIATH wall] t={Time.unscaledTime:F2}: {name} is out of the wall {up:F2} m up: " +
-                  (Locomotion == Loco.Walk ? "peels off and drops" : "drifts off it"));
-        if (Locomotion != Loco.Walk) return;
-        flying = true;
-        thrown = false;
-        hurtOnLand = false;
-        aimed = false;
-        vel = crackN * 0.35f + Vector3.up * 0.25f;
-        thrownHits.Clear();
+        if (Locomotion != Loco.Walk)
+        {
+            if (up > 0.05f) Debug.Log($"[GOLIATH wall] t={Time.unscaledTime:F2}: {name} is out of the wall {up:F2} m up: drifts off it");
+            return;
+        }
+        // Brief 42: out of the crack it turns onto the wall face and crawls (it never peels off onto the floor);
+        // a crack at the seam sends it straight up the wall to its own height.
+        Vector3 onWall = new Vector3(crackSeam.x, Mathf.Max(crackSeam.y, f.FloorY + 0.03f), crackSeam.z) + crackN * 0.005f;
+        transform.localPosition = onWall;
+        bx = onWall.x;
+        by = onWall.y;
+        bz = onWall.z;
+        OnWall(crackN, Mathf.Lerp(1f, 3f, Frac(phase * 2.9f)), up > 0.3f ? onWall.y : f.FloorY + WallHoldHeight());
+        Debug.Log($"[GOLIATH wall] t={Time.unscaledTime:F2}: {name} is out of the wall {up:F2} m up: clings to the face and crawls " +
+                  $"(holds at {wallHoldY - f.FloorY:F2} m)");
     }
 
     /// <summary>GhostGrab: the pinch closed on this ghost.</summary>
@@ -926,6 +949,7 @@ public class Ghost : MonoBehaviour
         flying = true;
         thrown = isThrow;
         hurtOnLand = isThrow;
+        flightWhy = isThrow ? "thrown" : "let go";
         vel = isThrow ? worldVelocity : Vector3.zero;
         thrownHits.Clear();
     }
@@ -1077,6 +1101,7 @@ public class Ghost : MonoBehaviour
             Repaint(alphaK);
             return;
         }
+        FloorWatch(dt); // brief 42
         if (trapped)
         {
             Imprisoned(dt);
@@ -1162,6 +1187,7 @@ public class Ghost : MonoBehaviour
         if (latched || habitat != Habitat.Ground)
         {
             age += dt;
+            if (Lure && f.Playing) Lure = false; // brief 42: a lure on a wall or the ceiling joins wave 1 on the first grab
             if (latched) Climb(dt);
             else if (habitat == Habitat.Wall) WallWalk(dt);
             else if (habitat == Habitat.Ceiling) CeilingWalk(dt);
@@ -1301,6 +1327,7 @@ public class Ghost : MonoBehaviour
             Lure = false; // the first grab: it is a wave 1 ghost now
             perchUntil = Mathf.Min(perchUntil, age + 1f); // brief 31: a lure on a top comes on soon after
         }
+        if (FloorDash(dt)) return; // brief 42: the floor is lava
         Vector3 head = f.HeadLocal;
         float s = f.WorldScale;
         // Brief 31: in play, arriving means latching onto the player; with the climbers capped, the rest wait
@@ -1364,6 +1391,8 @@ public class Ghost : MonoBehaviour
         {
             canLatch = false;
             if (archerRange <= 0f) archerRange = 1.4f + 0.8f * Frac(phase * 3.7f);
+            // brief 42: archers live on furniture tops and shoot from wherever they stand up there
+            float range = by > f.FloorY + 0.15f ? Mathf.Max(archerRange, 3.5f) : archerRange;
             if (strafeT > 0f)
             {
                 // re-position between shots: a few steps sideways
@@ -1375,7 +1404,7 @@ public class Ghost : MonoBehaviour
             }
             else
             {
-                reach = Mathf.Max(reach, archerRange);
+                reach = Mathf.Max(reach, range);
                 reached = d <= reach;
                 if (reached) ArcherTick(dt, d);
             }
@@ -1482,6 +1511,7 @@ public class Ghost : MonoBehaviour
         thrown = false;
         hurtOnLand = false;
         aimed = false;
+        flightWhy = "bite recoil";
         Vector2 hv = -toHead * f.RecoilHorizontalMps;
         vel = new Vector3(hv.x, f.RecoilUpMps, hv.y);
         thrownHits.Clear();
@@ -1765,6 +1795,7 @@ public class Ghost : MonoBehaviour
         hurtOnLand = false;
         aimed = true;
         aimedWhy = "leap";
+        flightWhy = "leap off furniture, missed";
         thrownHits.Clear();
         Debug.Log($"[GOLIATH climb] t={Time.unscaledTime:F2}: {name} LEAPS off {ground.ToString().ToLowerInvariant()} " +
                   $"{by - f.FloorY:F2} m up, {d:F2} m from the player, at {vel.magnitude:F2} m/s");
@@ -1772,12 +1803,13 @@ public class Ghost : MonoBehaviour
     }
 
     /// <summary>Brief 31: on a wall (WaveManager), feet on the plane, at its spawn height for lingerS.</summary>
-    public void OnWall(Vector3 normal, float lingerS)
+    public void OnWall(Vector3 normal, float lingerS, float holdY = float.NaN)
     {
         habitat = Habitat.Wall;
         wallN = new Vector3(normal.x, 0f, normal.z).normalized;
-        wallHoldY = transform.localPosition.y;
-        habitatUntil = lingerS;
+        wallHoldY = float.IsNaN(holdY) ? transform.localPosition.y : holdY;
+        habitatUntil = age + lingerS;
+        wallTopStuck = false;
         surfFwd = Vector3.up;
         transform.localRotation = Quaternion.LookRotation(surfFwd, wallN);
     }
@@ -1787,7 +1819,7 @@ public class Ghost : MonoBehaviour
     {
         habitat = Habitat.Ceiling;
         surfY = transform.localPosition.y;
-        habitatUntil = lingerS;
+        habitatUntil = age + lingerS;
         Vector3 head = f.HeadLocal;
         Vector3 to = new Vector3(head.x - bx, 0f, head.z - bz);
         surfFwd = to.sqrMagnitude > 1e-6f ? to.normalized : Vector3.forward;
@@ -1801,7 +1833,7 @@ public class Ghost : MonoBehaviour
         habitat = Habitat.Hanging;
         hangAnchor = anchor;
         ropeLen = Mathf.Max(length, 0.05f);
-        habitatUntil = maxS;
+        habitatUntil = age + maxS;
         rope = f.MakeRope();
         Hang(0f);
     }
@@ -1814,36 +1846,50 @@ public class Ghost : MonoBehaviour
             Debug.Log($"[GOLIATH perch] t={Time.unscaledTime:F2}: {name} perches {Where} for {s:F0} s, watching you");
     }
 
-    /// <summary>Wall: toward the player's projection on the wall, at its own height while it lingers, then
-    /// down to the floor, where it steps off and walks. Frames and art are walked around.</summary>
+    /// <summary>Wall: toward the player's projection on the wall, at its own height while it lingers. Frames and art
+    /// are walked around. Brief 42, the floor is lava: it never comes down. After its linger it attacks from the
+    /// wall: a leap at the player within leap range; else up the wall onto the ceiling and across it (it drops onto
+    /// the player); no ceiling: along the wall to the point nearest the player, then the long leap.</summary>
     void WallWalk(float dt)
     {
         Vector3 p = transform.localPosition;
         Vector3 head = f.HeadLocal;
         Vector3 n = wallN;
-        bool down = age >= habitatUntil && f.Playing;
+        bool go = age >= habitatUntil && f.Playing && !f.Frozen;
         float floor = f.FloorY;
-        if (down && p.y <= floor + 0.6f * HeightM + 0.01f)
-        {
-            habitat = Habitat.Ground;
-            Vector3 q = p + n * (f.BodyRadiusK * HeightM + 0.01f);
-            bx = q.x;
-            by = floor;
-            bz = q.z;
-            groundTarget = by;
-            groundT = 0f;
-            probeT = 0f;
-            transform.localPosition = new Vector3(bx, by, bz);
-            FaceHead(bx, bz);
-            Debug.Log($"[GOLIATH climb] t={Time.unscaledTime:F2}: {name} comes down off the wall onto the floor");
-            return;
-        }
         Vector3 proj = head - n * Vector3.Dot(head - p, n);
-        Vector3 target = new Vector3(proj.x, down ? floor : wallHoldY, proj.z);
+        Vector3 target = new Vector3(proj.x, wallHoldY, proj.z);
+        float keep = 0.35f; // lingering: it closes in sideways to about a third of a metre, then watches
+        if (go)
+        {
+            keep = 0f;
+            float dHead = Flat(head - p);
+            if (dHead <= f.LeapMaxM && age >= attackReadyAt && LeapAtPlayer("leap off the wall", f.LeapMaxM)) return;
+            float cy = 0f;
+            bool up = !wallTopStuck && dHead > f.LeapMaxM && f.Room != null && f.Room.CeilingAt(p, out cy) && cy - floor < 3.4f;
+            if (up)
+            {
+                if (p.y >= cy - 0.6f * HeightM - 0.02f)
+                {
+                    OntoCeiling(p, n, cy);
+                    return;
+                }
+                target = new Vector3(Mathf.Lerp(p.x, proj.x, 0.25f), cy, Mathf.Lerp(p.z, proj.z, 0.25f)); // up, edging the player's way
+                // a wall that stops short of the ceiling (a shelf, a partition): the long leap instead
+                if (f.Room != null && (f.Room.ClampOnWall(p, n, target) - p).magnitude < 0.02f) wallTopStuck = true;
+            }
+            if (!up || wallTopStuck)
+            {
+                target = new Vector3(proj.x, Mathf.Clamp(head.y - 0.45f, floor + 0.5f, floor + 1.6f), proj.z);
+                Vector3 left = (f.Room != null ? f.Room.ClampOnWall(p, n, target) : target) - p;
+                left -= n * Vector3.Dot(left, n);
+                if (left.magnitude < 0.06f && age >= attackReadyAt && LeapAtPlayer("long leap off the wall", 4.5f)) return;
+            }
+        }
+        if (f.Room != null) target = f.Room.ClampOnWall(p, n, target);
         Vector3 to = target - p;
         to -= n * Vector3.Dot(to, n);
         float dist = to.magnitude;
-        float keep = down ? 0f : 0.35f; // lingering: it closes in sideways to about a third of a metre, then watches
         Vector3 dir = dist > 1e-3f ? to / dist : Vector3.zero;
         if (dir != Vector3.zero) dir = f.AroundArt(p, n, dir);
         float hes = Mathf.Repeat(age + phase, hesEvery) >= hesDur ? 1f : 0f;
@@ -1858,6 +1904,177 @@ public class Ghost : MonoBehaviour
         if (legs != null) gaitU += step / Mathf.Max(legs.StrideM(f.WorldScale * meshK, f.StrideLegs), 1e-4f);
     }
 
+    /// <summary>Brief 42: off the top of a wall onto the ceiling, upside down, then CeilingWalk takes it over the player.</summary>
+    void OntoCeiling(Vector3 p, Vector3 n, float cy)
+    {
+        Vector3 q = new Vector3(p.x, cy, p.z) + n * (0.6f * HeightM + 0.02f);
+        transform.localPosition = q;
+        bx = q.x;
+        by = q.y;
+        bz = q.z;
+        Debug.Log($"[GOLIATH climb] t={Time.unscaledTime:F2}: {name} tops the wall onto the ceiling {cy - f.FloorY:F2} m up, " +
+                  $"{Flat(f.HeadLocal - q):F1} m from the player");
+        OnCeiling(0f);
+    }
+
+    /// <summary>Brief 42: a leap from a wall (or anywhere off the floor) at the player's upper body: it bites, or
+    /// latches on where it hits. False when the player is out of maxM or play is not on.</summary>
+    bool LeapAtPlayer(string why, float maxM)
+    {
+        if (Lure || !f.Playing || f.Frozen) return false;
+        Vector3 head = f.HeadLocal;
+        Vector3 p = transform.localPosition;
+        Vector3 flat = new Vector3(head.x - p.x, 0f, head.z - p.z);
+        float d = flat.magnitude;
+        if (d > maxM || d < 1e-3f) return false;
+        Vector3 target = new Vector3(head.x, f.FloorY + f.BiteHeightM * 0.95f, head.z) - flat / d * f.PlayerRadiusM;
+        float t = Mathf.Clamp(d / 1.8f, 0.3f, 0.8f);
+        Unhook(); // off the wall or the ceiling: the ground habitat while it flies
+        bx = p.x;
+        by = p.y;
+        bz = p.z;
+        vel = (target - p) / t + Vector3.up * (0.5f * f.Gravity * t);
+        flying = true;
+        thrown = false;
+        hurtOnLand = false;
+        aimed = true;
+        aimedWhy = why;
+        flightWhy = why + ", missed";
+        thrownHits.Clear();
+        Debug.Log($"[GOLIATH climb] t={Time.unscaledTime:F2}: {name} {why.ToUpperInvariant()} {p.y - f.FloorY:F2} m up, {d:F2} m from the player, " +
+                  $"at {vel.magnitude:F2} m/s");
+        return true;
+    }
+
+    /// <summary>Brief 42: the height it holds on a wall: The Drowned stay low (0.2-0.5 m), the rest 0.5-1.4 m, its own.</summary>
+    float WallHoldHeight()
+    {
+        float k = Frac(phase * 7.31f);
+        return Record != null && Record.theme == "The Drowned" ? Mathf.Lerp(0.2f, 0.5f, k) : Mathf.Lerp(0.5f, 1.4f, k);
+    }
+
+    /// <summary>
+    /// Brief 42, the floor is lava. On the floor (landed from a throw, a plain release, a missed leap or drop, a
+    /// bite's recoil, a walk off an edge) it gets up (FloorGetUpS) and RUNS, cockroach-fast (FloorDashMps), for the
+    /// nearest vertical surface: the player's legs when a climbing slot is free and they are nearer than any wall
+    /// (it latches and climbs them), else the nearest wall, which it climbs. A climbable furniture side across the
+    /// way is climbed instead (the march takes over on its face). False: not on the floor, fleeing a ward, or the
+    /// room has nothing vertical (then the old floor march: the only floor walking left, with the HUD's notice).
+    /// </summary>
+    bool FloorDash(float dt)
+    {
+        if (!OnTheFloor || climbTop > by + 1e-4f || Repelled || f.Room == null || !f.Room.Ready ||
+            (Locomotion != Loco.Walk && Locomotion != Loco.Hop))
+        {
+            dashing = false;
+            return false;
+        }
+        Vector3 head = f.HeadLocal;
+        float dxh = head.x - bx, dzh = head.z - bz;
+        float dHead = Mathf.Sqrt(dxh * dxh + dzh * dzh);
+        if (!dashing || age >= dashRetarget)
+        {
+            dashRetarget = age + 0.35f;
+            bool wall = f.Room.NearestWall(new Vector3(bx, by, bz), out Vector3 wp, out Vector3 wn, out float dw);
+            bool player = !Lure && f.Playing && !f.Frozen && f.ClimbSlotFree && age >= attackReadyAt;
+            if (!wall && !player)
+            {
+                dashing = false;
+                return false;
+            }
+            dashPlayer = player && (!wall || dHead - f.PlayerRadiusM < dw);
+            dashTo = wp;
+            dashN = wn;
+            dashing = true;
+        }
+        standingNow = false;
+        climbing = false;
+        if (GameManager.Paused || age - landedAt < f.FloorGetUpS) return true; // the world waits; it gets up first
+        float reachP = f.ReachM;
+        if (dashPlayer && dHead <= reachP && f.TryLatch(this))
+        {
+            dashing = false;
+            StartLatch(by - f.FloorY, dHead);
+            return true;
+        }
+        Vector2 to;
+        if (dashPlayer) to = new Vector2(dxh, dzh);
+        else
+        {
+            float off = Vector3.Dot(new Vector3(bx - dashTo.x, 0f, bz - dashTo.z), dashN);
+            to = new Vector2(dashTo.x - bx, dashTo.z - bz);
+            if (off <= f.BodyRadiusK * HeightM + 0.03f || to.sqrMagnitude < 4e-4f)
+            {
+                OntoWallFromFloor();
+                return true;
+            }
+        }
+        float dist = to.magnitude;
+        Vector2 dir = dist > 1e-4f ? to / dist : Vector2.zero;
+        float step = Mathf.Min(f.FloorDashMps * Mathf.Max(f.SpeedMul, 0.5f) * dt, Mathf.Max(dist - (dashPlayer ? reachP * 0.9f : 0f), 0f));
+        bx += dir.x * step;
+        bz += dir.y * step;
+        by = Mathf.Max(by, f.FloorY);
+        groundTarget = by;
+        probeT -= dt;
+        if (probeT <= 0f)
+        {
+            probeT = f.ProbeIntervalS;
+            if (dir != Vector2.zero) Forward(dir); // a climbable side across the way: climbTop set, the march climbs it
+            detourT = 0f;
+        }
+        transform.localPosition = new Vector3(bx, by, bz);
+        if (dir != Vector2.zero) FaceAlong(dir);
+        if (legs != null) gaitU += step / Mathf.Max(legs.StrideM(f.WorldScale * meshK, f.StrideLegs), 1e-4f);
+        return true;
+    }
+
+    /// <summary>Brief 42: the dash reached the wall: onto its face at the floor, up to its own height, a short linger.</summary>
+    void OntoWallFromFloor()
+    {
+        dashing = false;
+        Vector3 q = new Vector3(dashTo.x, f.FloorY + 0.03f, dashTo.z);
+        transform.localPosition = q;
+        bx = q.x;
+        by = q.y;
+        bz = q.z;
+        OnWall(dashN, Mathf.Lerp(0.6f, 2.2f, Frac(phase * 5.3f)), f.FloorY + WallHoldHeight());
+    }
+
+    /// <summary>Brief 42: the floor timer. Every stint on the floor ends in a transit line (how long, how it got
+    /// there, where it went); one over 2 s is a loiterer, logged loudly: it should be almost impossible.</summary>
+    void FloorWatch(float dt)
+    {
+        if (GameManager.Paused) return;
+        bool on = FloorBound && OnTheFloor;
+        if (on)
+        {
+            floorS += dt;
+            if (!floorLogged && floorS > 2f)
+            {
+                floorLogged = true;
+                f.FloorLoiter(this, FloorReason());
+            }
+            return;
+        }
+        if (floorS <= 0f) return;
+        f.FloorTransit(this, floorS, floorWhy, Stratum);
+        floorS = 0f;
+        floorLogged = false;
+        floorWhy = "walked";
+    }
+
+    string FloorReason()
+    {
+        if (f.Room == null || !f.Room.Ready) return "no room read: the floor is the only habitat (the HUD says so)";
+        if (Repelled) return "running from a ward";
+        if (f.Frozen) return "game over: the horde is frozen";
+        if (GameManager.Paused) return "paused";
+        if (climbTop > by + 1e-4f) return "climbing a furniture side";
+        if (!dashing) return "no wall and no free climbing slot";
+        return dashPlayer ? "still running for the player's legs" : $"still running for a wall {Flat(dashTo - transform.localPosition):F2} m away";
+    }
+
     /// <summary>Ceiling: upside down toward the point over the player; over them (or after lingerS) it lets go.</summary>
     void CeilingWalk(float dt)
     {
@@ -1865,7 +2082,8 @@ public class Ghost : MonoBehaviour
         Vector3 head = f.HeadLocal;
         Vector3 to = new Vector3(head.x - p.x, 0f, head.z - p.z);
         float dist = to.magnitude;
-        if (f.Playing && (dist <= f.DropRadiusM || age >= habitatUntil))
+        // brief 42: it lets go only over the player (a drop anywhere else would land it on the floor)
+        if (f.Playing && !f.Frozen && dist <= f.DropRadiusM && age >= attackReadyAt)
         {
             LetGo("ceiling drop");
             return;
@@ -1904,8 +2122,27 @@ public class Ghost : MonoBehaviour
             rope.SetPosition(1, feet);
         }
         float dx = head.x - feet.x, dz = head.z - feet.z;
-        if (dt > 0f && f.Playing && (dx * dx + dz * dz <= f.HangDropM * f.HangDropM || age >= habitatUntil))
+        if (dt <= 0f || !f.Playing || f.Frozen) return;
+        if (dx * dx + dz * dz <= f.HangDropM * f.HangDropM)
+        {
             LetGo("dropped off the rope");
+            return;
+        }
+        if (age < habitatUntil) return;
+        // brief 42: the player never came under it: it hauls itself up its rope and goes for them across the ceiling
+        ropeLen -= 0.22f * Mathf.Max(f.MarchK, 0.3f) * dt;
+        if (ropeLen > 0.03f) return;
+        if (rope != null)
+        {
+            Destroy(rope.gameObject);
+            rope = null;
+        }
+        transform.localPosition = hangAnchor;
+        bx = hangAnchor.x;
+        by = hangAnchor.y;
+        bz = hangAnchor.z;
+        Debug.Log($"[GOLIATH climb] t={Time.unscaledTime:F2}: {name} climbs its rope onto the ceiling {hangAnchor.y - f.FloorY:F2} m up");
+        OnCeiling(0f);
     }
 
     /// <summary>Off the wall, the ceiling or the rope: it falls, flips upright, and bites or latches on contact.</summary>
@@ -1923,6 +2160,7 @@ public class Ghost : MonoBehaviour
         hurtOnLand = false;
         aimed = true;
         aimedWhy = why;
+        flightWhy = why + ", missed";
         vel = Vector3.zero;
         thrownHits.Clear();
     }
@@ -1961,6 +2199,7 @@ public class Ghost : MonoBehaviour
         thrown = false;
         hurtOnLand = false;
         aimed = false;
+        flightWhy = "walked off an edge";
         vel = new Vector3(heading.x, 0f, heading.y) * speed;
         thrownHits.Clear();
         return true;
@@ -2088,6 +2327,10 @@ public class Ghost : MonoBehaviour
             flying = false;
             thrown = false;
             aimed = false;
+            floorWhy = flightWhy.Length > 0 ? flightWhy : "fell"; // brief 42: why it is on the floor, for the transit log
+            flightWhy = "";
+            landedAt = age;
+            dashing = false;
             bx = p.x;
             by = groundY;
             bz = p.z;

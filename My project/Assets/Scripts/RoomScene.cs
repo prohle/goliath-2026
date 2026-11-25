@@ -163,6 +163,7 @@ public class RoomScene : MonoBehaviour
     readonly Dictionary<Collider, SurfaceLabel> boxLabels = new Dictionary<Collider, SurfaceLabel>();
     readonly List<OVRSemanticLabels.Classification> classBuf = new List<OVRSemanticLabels.Classification>();
     bool meshMode;
+    bool depthMode;
     string meshWhy = "no scene model";
 
     /// <summary>
@@ -176,6 +177,7 @@ public class RoomScene : MonoBehaviour
         floorBox = AddBox("Floor", new Vector3(0f, -0.05f, 0f), Quaternion.identity, new Vector3(40f, 0.1f, 40f)).transform;
         boxLabels[floorBox.GetComponent<Collider>()] = SurfaceLabel.Floor;
         Physics.SyncTransforms();
+        if (GetComponent<DepthRoom>() == null) gameObject.AddComponent<DepthRoom>(); // brief 42: the sensor-truth fallback
     }
 
     BoxCollider AddBox(string name, Vector3 centre, Quaternion rot, Vector3 size)
@@ -189,16 +191,24 @@ public class RoomScene : MonoBehaviour
     }
 
     /// <summary>True once the room is read and at least one spawn edge exists.</summary>
-    public bool Ready => state == State.Ready && edges.Count > 0;
+    public bool Ready => (state == State.Ready || depthMode) && edges.Count > 0;
     public float FloorY { get; private set; }
     public int EdgeCount => edges.Count;
     public int ObstacleCount => obstacles.Count;
-    /// <summary>"mesh", "boxes" or "ring": for the log and the report.</summary>
-    public string Source => Ready ? (meshMode ? "mesh" : "boxes") : "ring";
+    /// <summary>"mesh", "boxes", "depth" (brief 42) or "ring": for the log and the report.</summary>
+    public string Source => Ready ? (meshMode ? "mesh" : depthMode ? "depth" : "boxes") : "ring";
     public bool MeshMode => Ready && meshMode;
-    /// <summary>Brief 31: the HUD's "no room scan - floor only": the permission was refused, or the scene
-    /// model could not be read (ring fallback).</summary>
-    public bool NoScan => denied || state == State.Failed;
+    /// <summary>Brief 42: the room came from the Depth API's live reconstruction, not the scene model.</summary>
+    public bool DepthMode => Ready && depthMode;
+    /// <summary>Brief 42: the depth room (DepthRoom) has given up (unsupported, no frames, or nothing found).</summary>
+    public bool DepthGaveUp { get; set; }
+    /// <summary>Brief 42, the soak (-e goliath_room depth): the depth room replaces the anchors even when they load.</summary>
+    public static bool ForceDepth;
+    /// <summary>Brief 31: the HUD's "no room scan - floor only". Brief 42: only when BOTH the scene model (refused,
+    /// or nothing read after every retry) AND the depth room yield nothing: the only time a ghost may touch the floor.</summary>
+    public bool NoScan => !Ready && (denied || state == State.Failed) && DepthGaveUp;
+    /// <summary>Brief 42: the room question is answered (a room is up, or both paths failed).</summary>
+    public bool Settled => Ready || NoScan;
     public string NoScanWhy { get; private set; } = "";
     public int WallCount => wallList.Count;
     public bool HasCeiling => haveCeiling;
@@ -231,8 +241,8 @@ public class RoomScene : MonoBehaviour
             orbLogAt = -1f;
             OrbLine($"t={Time.realtimeSinceStartup:F1} s");
         }
-        if (!roomLogged && Time.realtimeSinceStartup > 12f)
-            RoomLine("ring", $"still {state} after 12 s (permission {(denied ? "denied" : asked ? "asked" : "not asked")}, " +
+        if (!roomLogged && Time.realtimeSinceStartup > 20f)
+            RoomLine("ring", $"still {state} after 20 s (permission {(denied ? "denied" : asked ? "asked" : "not asked")}, " +
                              $"{anchors.Count} anchors fetched, {pendingLocates} locates pending): the ring until it resolves");
         switch (state)
         {
@@ -287,9 +297,70 @@ public class RoomScene : MonoBehaviour
         RoomLine("ring", "spatial data permission: " + why);
     }
 
+    // Brief 42, the root cause to the metal: every fetch logs the permission state at the call, the exact call, its
+    // status and count, and an unfiltered fetch (every anchor this app may see) as the app-side truth. The system's own
+    // store is logcat's "[CT] SP:AP:AnchorLocalStorage: listAllAnchors listed N anchors" for com.oculus.guardian.
+    // A zero result is retried (a fetch issued while the headset is off the head or before input focus returns
+    // nothing), and again whenever the headset is put on or focus comes back.
+    [Tooltip("Brief 42: an empty fetch is retried this many times, this far apart.")]
+    [SerializeField] int fetchRetries = 6;
+    [SerializeField] float fetchRetryS = 2f;
+    int fetchN;
+    int retriesUsed;
+    float fetchAt;
+
+    static bool Granted(string perm)
+    {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        try { return UnityEngine.Android.Permission.HasUserAuthorizedPermission(perm); }
+        catch (Exception) { return false; }
+#else
+        return false;
+#endif
+    }
+
+    static string PermState()
+    {
+        OVRManager m = OVRManager.instance;
+        bool present = false;
+        try { present = m != null && m.isUserPresent; } catch (Exception) { }
+        bool focus = false;
+        try { focus = OVRManager.hasInputFocus; } catch (Exception) { }
+        return $"permission {OVRPermissionsRequester.ScenePermission} {(Granted(OVRPermissionsRequester.ScenePermission) ? "GRANTED" : "not granted")}, " +
+               $"horizonos.permission.USE_SCENE {(Granted("horizonos.permission.USE_SCENE") ? "GRANTED" : "not granted")}, " +
+               $"user present {present}, input focus {focus}, tracked {(OVRManager.tracker != null && OVRManager.tracker.isPresent)}";
+    }
+
+    void OnEnable()
+    {
+        OVRManager.HMDMounted += Refetch;
+        OVRManager.InputFocusAcquired += Refetch;
+    }
+
+    void OnDisable()
+    {
+        OVRManager.HMDMounted -= Refetch;
+        OVRManager.InputFocusAcquired -= Refetch;
+    }
+
+    /// <summary>Brief 42: the headset went on (or focus came back) with no anchors read: fetch again.</summary>
+    void Refetch()
+    {
+        if (anchors.Count > 0 && state == State.Ready || scanning || state == State.Fetching || state == State.Locating) return;
+        Debug.Log($"[GOLIATH room] headset on / focus back at t={Time.realtimeSinceStartup:F1} s with {anchors.Count} anchors: fetching again ({PermState()})");
+        retriesUsed = Mathf.Max(0, fetchRetries - 2);
+        state = State.WaitingPermission;
+        nextPoll = 0f;
+    }
+
     void Fetch()
     {
         state = State.Fetching;
+        int k = ++fetchN;
+        fetchAt = Time.realtimeSinceStartup;
+        string perm = PermState();
+        Debug.Log($"[GOLIATH room] fetch #{k} at t={fetchAt:F1} s: {perm}; call OVRAnchor.FetchAnchorsAsync(list, FetchOptions " +
+                  "{ ComponentTypes = OVRBounded2D | OVRBounded3D | OVRTriangleMesh }) -> OVRPlugin.DiscoverSpaces (xrDiscoverSpacesMETA)");
         try
         {
             var options = new OVRAnchor.FetchOptions
@@ -298,12 +369,24 @@ public class RoomScene : MonoBehaviour
             };
             OVRAnchor.FetchAnchorsAsync(anchors, options).ContinueWith(result =>
             {
+                Debug.Log($"[GOLIATH room] fetch #{k} returned after {(Time.realtimeSinceStartup - fetchAt) * 1000f:F0} ms: status {result.Status} " +
+                          $"(success {result.Success}), {anchors.Count} anchors with a 2D/3D bound or a mesh; at return: {PermState()}");
+                Unfiltered(k);
                 // Brief 34: never open Space Setup by itself. The scan offer (ScanOffer) asks; the player pinches
-                // the cog to choose it. Until then the game plays on the floor ring.
+                // the cog to choose it. Until then the game plays on the depth room (brief 42) or the ring.
                 if (!result.Success || anchors.Count == 0)
                 {
-                    Fail("no scene anchors (fetch " + result.Status + ", " + anchors.Count +
-                         " anchors): the scan offer is up, the floor ring plays meanwhile");
+                    if (retriesUsed < fetchRetries)
+                    {
+                        retriesUsed++;
+                        Debug.Log($"[GOLIATH room] fetch #{k}: nothing read; retry {retriesUsed}/{fetchRetries} in {fetchRetryS:F0} s " +
+                                  "(the depth room builds meanwhile)");
+                        state = State.WaitingPermission;
+                        nextPoll = Time.unscaledTime + fetchRetryS;
+                        return;
+                    }
+                    Fail("no scene anchors (fetch " + result.Status + ", " + anchors.Count + " anchors after " + fetchN +
+                         " fetches): the depth room or the scan offer, the ring only if both fail");
                     return;
                 }
                 Locate();
@@ -312,6 +395,36 @@ public class RoomScene : MonoBehaviour
         catch (Exception e)
         {
             Fail("fetch threw " + e.Message);
+        }
+    }
+
+    /// <summary>Brief 42: the same query with no filter at all, logged next to the filtered one: if this finds
+    /// anchors the filter is the divergence; if it finds none the system gave this app nothing at that moment.</summary>
+    void Unfiltered(int k)
+    {
+        try
+        {
+            var all = new List<OVRAnchor>();
+            float at = Time.realtimeSinceStartup;
+            OVRAnchor.FetchAnchorsAsync(all, new OVRAnchor.FetchOptions()).ContinueWith(r =>
+            {
+                int rooms = 0, located = 0;
+                foreach (OVRAnchor a in all)
+                {
+                    try
+                    {
+                        if (a.TryGetComponent(out OVRRoomLayout _)) rooms++;
+                        if (a.TryGetComponent(out OVRLocatable l) && l.IsEnabled) located++;
+                    }
+                    catch (Exception) { }
+                }
+                Debug.Log($"[GOLIATH room] fetch #{k} unfiltered (FetchOptions with no filter): status {r.Status}, {all.Count} anchors " +
+                          $"({rooms} rooms, {located} already locatable) in {(Time.realtimeSinceStartup - at) * 1000f:F0} ms");
+            });
+        }
+        catch (Exception e)
+        {
+            Debug.Log($"[GOLIATH room] fetch #{k} unfiltered threw {e.Message}");
         }
     }
 
@@ -383,8 +496,8 @@ public class RoomScene : MonoBehaviour
     {
         state = State.Failed;
         NoScanWhy = why;
-        Debug.Log("RoomScene: " + why + ". Spawning from the floor ring around the player instead.");
-        RoomLine("ring", why);
+        Debug.Log("RoomScene: " + why + (depthMode ? ". The depth room stays." : ". The depth room, else the floor ring."));
+        RoomLine(depthMode ? "depth" : "ring", why);
     }
 
     // --- reading the room -------------------------------------------------------------------------
@@ -584,6 +697,35 @@ public class RoomScene : MonoBehaviour
 
         wallList.Clear();
         wallList.AddRange(walls);
+        MakeEdges(walls);
+
+        state = State.Ready;
+        depthMode = false;
+        int boxEdges = edges.Count;
+        meshMode = false;
+        if (meshes.Count == 0) meshWhy = "the scene model has no room mesh (no SceneMesh anchor)";
+        else meshMode = BuildTerrain(meshes);
+        if (!meshMode) BuildColliders(walls);
+        Debug.Log($"RoomScene: {anchors.Count} anchors -> {planes.Count} planes, {volumes.Count} volumes, " +
+                  $"{meshes.Count} room meshes; floor y {FloorY:F2}{(haveFloor ? "" : " (none found, using 0)")}, " +
+                  $"{walls.Count} walls, {art.Count} frames/art, {obstacles.Count} labelled obstacles, " +
+                  $"ceiling {(haveCeiling ? ceilingY.ToString("F2") : "none in the scene model")}.");
+        Debug.Log(meshMode
+            ? $"RoomScene: MODE mesh. Terrain = the scene mesh's MeshCollider on layer {MeshLayer}, no boxes; " +
+              $"{edges.Count} spawn edges from the mesh's walkable boundaries (the box model had {boxEdges})."
+            : $"RoomScene: MODE boxes ({meshWhy}). Colliders: floor + {walls.Count} walls + {obstacles.Count} " +
+              $"furniture boxes on layer {Layer}; {edges.Count} spawn edges.");
+        if (edges.Count == 0) Debug.Log("RoomScene: no walls or furniture in the scene model; spawning from the floor ring.");
+        RoomLine(meshMode ? "mesh" : edges.Count > 0 ? "boxes" : "ring",
+                 $"{planes.Count} planes, {volumes.Count} volumes, {meshes.Count} room meshes, ceiling {(haveCeiling ? ceilingY.ToString("F2") : "none")}");
+        Debug.Log($"[GOLIATH scan] room read: {anchors.Count} anchors, floor {(haveFloor ? "yes" : "no")}, {walls.Count} walls, " +
+                  $"{obstacles.Count} furniture, ceiling {(haveCeiling ? "yes" : "no")}: playing with what made it in");
+        CheckMoved(walls);
+    }
+
+    /// <summary>Spawn edges: floor-wall seams, wall-wall corners, furniture feet and tops (brief 42: the depth room too).</summary>
+    void MakeEdges(List<Wall> walls)
+    {
         // spawn edges: floor-wall seams, wall-wall corners, furniture feet and tops
         edges.Clear();
         foreach (Wall w in walls)
@@ -625,27 +767,115 @@ public class RoomScene : MonoBehaviour
             }
         }
 
-        state = State.Ready;
-        int boxEdges = edges.Count;
+    }
+
+    /// <summary>Brief 42: one wall found in the live depth (DepthRoom): the floor seam A-B, into the room, tall.</summary>
+    public struct DepthWall
+    {
+        public Vector3 A, B, Normal;
+        public float Height;
+    }
+
+    /// <summary>Brief 42: one horizontal top found in the live depth: an axis-aligned footprint and its height.</summary>
+    public struct DepthTop
+    {
+        public Vector2 Min, Max;
+        public float Top;
+    }
+
+    /// <summary>
+    /// Brief 42, the fallback that cannot fail: the room from the Quest's own depth sensors (DepthRoom), used when
+    /// the scene model read nothing (or the soak forces it). Real walls, the ceiling and furniture tops become the
+    /// same walls, obstacles, colliders and spawn edges the scene model makes, so every habitat works on them.
+    /// False when the anchors already gave a room (they win) or the depth found no wall.
+    /// </summary>
+    public bool ApplyDepth(float floorY, List<DepthWall> walls, bool ceiling, float ceilY, List<DepthTop> tops, string detail)
+    {
+        if (state == State.Ready && anchors.Count > 0 && !ForceDepth)
+        {
+            Debug.Log($"[GOLIATH room] depth room not applied: the scene model's {anchors.Count} anchors are the room ({detail})");
+            return false;
+        }
+        if (walls.Count == 0 && tops.Count == 0) return false;
+        if (roomLogged) ClearRoom();
+        obstacles.Clear();
+        art.Clear();
+        FloorY = floorY;
+        haveCeiling = ceiling;
+        ceilingY = ceilY;
+        var list = new List<Wall>(walls.Count);
+        foreach (DepthWall w in walls) list.Add(new Wall { A = w.A, B = w.B, Normal = w.Normal, Height = w.Height });
+        foreach (DepthTop t in tops)
+        {
+            Vector2 c = 0.5f * (t.Min + t.Max);
+            obstacles.Add(new Obstacle
+            {
+                C = c,
+                U = Vector2.right,
+                V = Vector2.up,
+                Hu = Mathf.Max(0.5f * (t.Max.x - t.Min.x), 0.04f),
+                Hv = Mathf.Max(0.5f * (t.Max.y - t.Min.y), 0.04f),
+                Top = t.Top,
+                Label = SurfaceLabel.Other,
+            });
+        }
+        wallList.Clear();
+        wallList.AddRange(list);
+        MakeEdges(list);
         meshMode = false;
-        if (meshes.Count == 0) meshWhy = "the scene model has no room mesh (no SceneMesh anchor)";
-        else meshMode = BuildTerrain(meshes);
-        if (!meshMode) BuildColliders(walls);
-        Debug.Log($"RoomScene: {anchors.Count} anchors -> {planes.Count} planes, {volumes.Count} volumes, " +
-                  $"{meshes.Count} room meshes; floor y {FloorY:F2}{(haveFloor ? "" : " (none found, using 0)")}, " +
-                  $"{walls.Count} walls, {art.Count} frames/art, {obstacles.Count} labelled obstacles, " +
-                  $"ceiling {(haveCeiling ? ceilingY.ToString("F2") : "none in the scene model")}.");
-        Debug.Log(meshMode
-            ? $"RoomScene: MODE mesh. Terrain = the scene mesh's MeshCollider on layer {MeshLayer}, no boxes; " +
-              $"{edges.Count} spawn edges from the mesh's walkable boundaries (the box model had {boxEdges})."
-            : $"RoomScene: MODE boxes ({meshWhy}). Colliders: floor + {walls.Count} walls + {obstacles.Count} " +
-              $"furniture boxes on layer {Layer}; {edges.Count} spawn edges.");
-        if (edges.Count == 0) Debug.Log("RoomScene: no walls or furniture in the scene model; spawning from the floor ring.");
-        RoomLine(meshMode ? "mesh" : edges.Count > 0 ? "boxes" : "ring",
-                 $"{planes.Count} planes, {volumes.Count} volumes, {meshes.Count} room meshes, ceiling {(haveCeiling ? ceilingY.ToString("F2") : "none")}");
-        Debug.Log($"[GOLIATH scan] room read: {anchors.Count} anchors, floor {(haveFloor ? "yes" : "no")}, {walls.Count} walls, " +
-                  $"{obstacles.Count} furniture, ceiling {(haveCeiling ? "yes" : "no")}: playing with what made it in");
-        CheckMoved(walls);
+        depthMode = true;
+        BuildColliders(list);
+        RoomLine("depth", detail);
+        return true;
+    }
+
+    /// <summary>Brief 42, the floor is lava: the nearest point ON a wall (on its plane, at floor height, 5 mm off it)
+    /// to p, horizontally; normal into the room; dist from p. False when the room has no wall.</summary>
+    public bool NearestWall(Vector3 p, out Vector3 point, out Vector3 normal, out float dist)
+    {
+        point = default;
+        normal = Vector3.forward;
+        dist = float.PositiveInfinity;
+        if (!Ready) return false;
+        foreach (Wall w in wallList)
+        {
+            Vector3 ab = w.B - w.A;
+            ab.y = 0f;
+            float len2 = ab.sqrMagnitude;
+            if (len2 < 1e-4f) continue;
+            float t = Mathf.Clamp(Vector3.Dot(new Vector3(p.x - w.A.x, 0f, p.z - w.A.z), ab) / len2, 0.04f, 0.96f);
+            Vector3 q = new Vector3(w.A.x + ab.x * t, FloorY, w.A.z + ab.z * t);
+            float d = FlatDist(q, p);
+            if (d >= dist) continue;
+            dist = d;
+            point = q + w.Normal * 0.005f;
+            normal = w.Normal;
+        }
+        return dist < float.PositiveInfinity;
+    }
+
+    /// <summary>Brief 42: target kept on the wall whose face holds onWall (its plane within 15 cm, inside its span):
+    /// between its ends (5 cm in) and from 3 cm over the floor to 5 cm under its top. No such wall: target as is.</summary>
+    public Vector3 ClampOnWall(Vector3 onWall, Vector3 n, Vector3 target)
+    {
+        foreach (Wall w in wallList)
+        {
+            if (Vector3.Dot(w.Normal, n) < 0.9f) continue;
+            if (Mathf.Abs(Vector3.Dot(onWall - w.A, w.Normal)) > 0.15f) continue;
+            Vector3 ab = w.B - w.A;
+            ab.y = 0f;
+            float len = ab.magnitude;
+            if (len < 0.1f) continue;
+            Vector3 u = ab / len;
+            float s = Vector3.Dot(new Vector3(onWall.x - w.A.x, 0f, onWall.z - w.A.z), u);
+            if (s < -0.2f || s > len + 0.2f) continue;
+            float t = Mathf.Clamp(Vector3.Dot(new Vector3(target.x - w.A.x, 0f, target.z - w.A.z), u), Mathf.Min(0.05f, len * 0.5f), Mathf.Max(len - 0.05f, len * 0.5f));
+            float y = Mathf.Clamp(target.y, FloorY + 0.03f, FloorY + Mathf.Max(w.Height - 0.05f, 0.1f));
+            Vector3 q = w.A + u * t;
+            float off = Vector3.Dot(target - w.A, w.Normal);
+            return new Vector3(q.x, y, q.z) + w.Normal * off;
+        }
+        return target;
     }
 
     /// <summary>Brief 34, "detect changed play spots": the head outside the scanned walls (behind any wall plane

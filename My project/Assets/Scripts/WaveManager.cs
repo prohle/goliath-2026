@@ -165,6 +165,11 @@ public class WaveManager : MonoBehaviour
         mix[kind] = n + 1;
     }
 
+    /// <summary>Brief 42: the room is up (anchors or depth) or both reads failed, or 20 s passed since launch.</summary>
+    bool RoomSettled => room == null || room.Settled || Time.realtimeSinceStartup > 20f;
+    /// <summary>Brief 42: no room at all (no anchors and no depth): the only case a spawn may touch the floor.</summary>
+    bool FloorAllowed => room == null || !room.Ready;
+
     public int Wave { get; private set; }
     public bool Running { get; private set; }
     /// <summary>Ghosts of the current wave still alive or unspawned.</summary>
@@ -252,7 +257,10 @@ public class WaveManager : MonoBehaviour
                   $"{Mathf.Min((crawlerWallShare + crawlerCeilingShare) * ClimbFor(Wave), 0.95f) * 100f:F0}%), risers {RiserFor(Wave) * 100f:F0}%" +
                   $"{(walls ? $" ({crackShare * 100f:F0}% of them from wall cracks)" : " (no walls: floor only)")}, room {(room != null ? room.Source : "none")}; " +
                   $"far approach {farShare * 100f:F0}%, wall emergence {(walls ? wallShare * 100f : 0f):F0}%, smug {smugShare * 100f:F0}% (+ the five mini-bosses), " +
-                  $"pumpkins {pumpkinShare * 100f:F0}%{(Wave >= nextWitchWave ? ", a witch" : "")}");
+                  $"pumpkins {pumpkinShare * 100f:F0}%{(Wave >= nextWitchWave ? ", a witch" : "")}" +
+                  (room != null && room.Ready
+                      ? $"; BRIEF 42 strata only ({room.Source}: walls {room.WallCount}, ceiling {(room.HasCeiling ? "yes" : "no")}, tops {room.ObstacleCount}): no floor spawns"
+                      : "; NO ROOM READ (anchors and depth both empty): floor spawns allowed, the HUD says so"));
         factory.LogStandoff($"wave {Wave} start");
         standoffDue = 10f;
         if (Wave >= 2 && Wave >= nextWitchWave)
@@ -274,6 +282,8 @@ public class WaveManager : MonoBehaviour
         if (!Running)
         {
             if (lureLeft <= 0) return;
+            // brief 42: the first lure is a flyer at face height (no room needed); the others wait for the room
+            if (lureLeft < lureCount && !RoomSettled) return;
             lureClock += Mathf.Min(Time.deltaTime, 0.05f);
             if (lureClock < 0f) return;
             lureClock -= lureEveryS;
@@ -291,6 +301,7 @@ public class WaveManager : MonoBehaviour
             if (pause <= 0f) NextWave();
             return;
         }
+        if (!RoomSettled) return; // brief 42: never a floor spawn while the room is still being read
         clock += dtMs;
         while (spawned < size && SpawnTimeMs(spawned) <= clock)
         {
@@ -310,19 +321,30 @@ public class WaveManager : MonoBehaviour
     void SpawnLure(int i)
     {
         Bestiary.Record[] all = Bestiary.Records;
-        Bestiary.Record rec = null;
-        for (int tries = 0; tries < 6 && all.Length > 0; tries++)
-        {
-            rec = all[cursor % all.Length];
-            cursor = (cursor + 1) % all.Length;
-            if (rec.archetype != "crawler" && !rec.flies) break;
-        }
         Vector3 head = factory.HeadLocal;
         Vector3 fwd = factory.HeadForwardLocal;
-        float side = i == 0 ? 0f : (i % 2 == 1 ? -1f : 1f) * ((i + 1) / 2);
-        Vector3 dir = Quaternion.Euler(0f, side * lureFanDeg, 0f) * fwd;
-        // Brief 31: the second lure stands on a furniture top in view when there is one, waving from it.
-        if (i == 1 && room != null && room.TryPickTop(head, fwd, 35f, 0.4f, 2.2f, lureRnd.Next, out Vector3 top, out Vector3 topUp) &&
+        // Brief 42, the floor is lava: the lures float at face height, perch on a top in view, or cling to a wall in
+        // view. The first is a flyer straight ahead (no room needed, so play is still a grab away within a second).
+        bool roomUp = room != null && room.Ready;
+        if (i == 0 || !roomUp)
+        {
+            Bestiary.Record fl = NextWhere(x => x.flies && string.IsNullOrEmpty(x.locomotion));
+            float side = i == 0 ? 0f : (i % 2 == 1 ? -1f : 1f);
+            Vector3 dir = Quaternion.Euler(0f, side * 28f, 0f) * fwd;
+            float alt = Mathf.Clamp(head.y - factory.FloorY - 0.12f, 0.9f, 1.9f);
+            Vector3 p = new Vector3(head.x + dir.x * 1.0f, factory.FloorY + alt, head.z + dir.z * 1.0f);
+            if (fl != null && factory.Spawn(p, 1f, fl, false, lureRnd.Next, Vector3.up, false, true, "gaze flyer"))
+            {
+                factory.LastSpawned.HoverAt(alt);
+                lastSpawn = p;
+                hasLast = true;
+                return;
+            }
+        }
+        if (!roomUp) return;
+        Bestiary.Record rec = NextWhere(x => !x.flies && string.IsNullOrEmpty(x.locomotion));
+        // the second lure on a furniture top in view, waving from it
+        if (i == 1 && room.TryPickTop(head, fwd, 40f, 0.4f, 2.4f, lureRnd.Next, out Vector3 top, out Vector3 topUp) &&
             factory.Spawn(top, 1f, rec, false, lureRnd.Next, topUp, false, true, "gaze furniture"))
         {
             factory.LastSpawned.PerchFor(1e5f);
@@ -330,35 +352,89 @@ public class WaveManager : MonoBehaviour
             hasLast = true;
             return;
         }
-        // Brief 35: the third lure pulls itself out of a crack in a wall in view, when there is one.
-        if (i == 2 && room != null && room.WallCount > 0 && factory.CanRise(rec, false))
+        // else (and the third): out of a crack in the wall the gaze meets, or onto it, at chest height
+        if (room.GazeOnWall(factory.HeadWorld, factory.HeadForwardWorld, out Vector3 wp, out Vector3 wn, out Vector3 along) ||
+            room.TryPickWall(head, lureRnd.Next, 0.7f, 2.8f, head.y, out wp, out wn, fwd, i % 2 == 1 ? -1f : 1f))
         {
-            for (int k = 0; k < 6; k++)
+            wp = room.ClampOnWall(wp, wn, new Vector3(wp.x, Mathf.Clamp(head.y - 0.5f, factory.FloorY + 0.6f, factory.FloorY + 1.4f), wp.z));
+            wp += wn * 0.005f;
+            if (factory.CanRise(rec, false) && factory.Spawn(wp, 1f, rec, false, lureRnd.Next, Vector3.up, false, true, "gaze wall crack", wn))
             {
-                if (!room.TryPickSeam(head, lureRnd.Next, 0.8f, 2.6f, out Vector3 seam, out Vector3 wallN)) break;
-                Vector3 to = seam - head;
-                to.y = 0f;
-                if (Vector3.Angle(to, fwd) > 40f) continue;
-                if (factory.Spawn(seam, 1f, rec, false, lureRnd.Next, Vector3.up, false, true, "gaze crack", wallN))
-                {
-                    lastSpawn = seam;
-                    hasLast = true;
-                    return;
-                }
+                lastSpawn = wp;
+                hasLast = true;
+                return;
+            }
+            if (factory.Spawn(wp, 1f, rec, false, lureRnd.Next, wn, false, true, "gaze wall"))
+            {
+                factory.LastSpawned.OnWall(wn, 4f);
+                lastSpawn = wp;
+                hasLast = true;
             }
         }
-        // Far end of the range, so all three are in view (0.7 m from a standing eye is under the view's bottom
-        // edge); they walk in as the player looks down (GhostFactory.LureReachM).
-        float d = Mathf.Lerp(Mathf.Lerp(lureMinM, lureMaxM, 0.8f), lureMaxM, lureRnd.Next());
-        float floor = factory.FloorY;
-        Vector3 p = new Vector3(head.x + dir.x * d, floor, head.z + dir.z * d);
-        RoomSurface g = factory.GroundSurface(new Vector3(p.x, floor + 1.5f, p.z));
-        if (g.Point.y < head.y - 0.3f) p.y = g.Point.y; // a table top in reach is fine; a ceiling hit is not
-        lastSpawn = p;
-        hasLast = true;
-        // Brief 35: the centre lure climbs out of the floor through its mound, in view, so the founder sees a riser first.
-        bool rise = i == 0 && Mathf.Abs(p.y - floor) < 0.03f && g.Normal.y > 0.9f && factory.CanRise(rec, false);
-        factory.Spawn(p, 1f, rec, false, lureRnd.Next, g.Normal, rise, true, rise ? "gaze riser" : "gaze");
+    }
+
+    /// <summary>The next bestiary record (the cursor walks on) that passes ok, within 12 steps; else the next one.</summary>
+    Bestiary.Record NextWhere(Func<Bestiary.Record, bool> ok)
+    {
+        Bestiary.Record[] all = Bestiary.Records;
+        if (all.Length == 0) return null;
+        for (int tries = 0; tries < 12; tries++)
+        {
+            Bestiary.Record rec = all[cursor % all.Length];
+            cursor = (cursor + 1) % all.Length;
+            if (ok(rec)) return rec;
+        }
+        return all[cursor % all.Length];
+    }
+
+    /// <summary>
+    /// Brief 42, the world above the floor: the theme's strata read vertically. Each ghost draws an order of
+    /// habitats by its body and theme, tries each in turn, then the rest:
+    /// crawlers on walls, the ceiling, out of cracks; The Hanged on ropes and the ceiling; The Anatomised on tops;
+    /// The Drowned LOW on the walls (0.2-0.5 m) and out of low cracks; The Buried Alive out of cracks IN the wall;
+    /// The Starved up the walls and over the ceiling; archers on tops (they shoot from there); everyone else
+    /// walls 35%, cracks 25%, tops 20%, the ceiling 20%. False when no habitat could take it.
+    /// </summary>
+    bool Strata(bool crawlerBody, string theme, Bestiary.Record rec, bool crawl, Func<float> r, float speedMul, Vector3 head)
+    {
+        float u = r();
+        string[] order;
+        if (rec != null && rec.archer && !crawlerBody) order = new[] { "top", "wall", "emerge" };
+        else if (crawlerBody) order = u < 0.45f ? new[] { "wall", "ceiling", "emerge" } : u < 0.85f ? new[] { "ceiling", "wall" } : new[] { "emerge", "wall" };
+        else switch (theme)
+        {
+            case "The Hanged": order = u < 0.6f ? new[] { "hang", "ceiling" } : u < 0.85f ? new[] { "ceiling", "hang" } : new[] { "wall", "hang" }; break;
+            case "The Anatomised": order = u < 0.75f ? new[] { "top", "wall" } : new[] { "wall", "top" }; break;
+            case "The Drowned": order = u < 0.55f ? new[] { "lowwall", "lowemerge" } : u < 0.8f ? new[] { "lowemerge", "lowwall" } : new[] { "top", "lowwall" }; break;
+            case "The Buried Alive": order = u < 0.7f ? new[] { "emerge", "lowemerge", "wall" } : new[] { "wall", "emerge" }; break;
+            case "The Starved": order = u < 0.55f ? new[] { "wall", "ceiling" } : u < 0.8f ? new[] { "ceiling", "wall" } : new[] { "top", "wall" }; break;
+            default: order = u < 0.35f ? new[] { "wall" } : u < 0.6f ? new[] { "emerge" } : u < 0.8f ? new[] { "top" } : new[] { "ceiling" }; break;
+        }
+        foreach (string k in order)
+            if (TryStratum(k, rec, crawl, r, speedMul, head)) return true;
+        foreach (string k in new[] { "wall", "emerge", "top", "ceiling" })
+            if (Array.IndexOf(order, k) < 0 && TryStratum(k, rec, crawl, r, speedMul, head)) return true;
+        return false;
+    }
+
+    bool TryStratum(string kind, Bestiary.Record rec, bool crawl, Func<float> r, float speedMul, Vector3 head)
+    {
+        switch (kind)
+        {
+            case "emerge": return SpawnWall(rec, crawl, r, speedMul, head, 0f);
+            case "lowemerge": return SpawnWall(rec, crawl, r, speedMul, head, Mathf.Lerp(0.25f, 0.5f, r()));
+            case "lowwall":
+                if (!room.TryPickWall(head, r, 0.6f, 3f, factory.FloorY + 0.7f, out Vector3 p, out Vector3 n)) return false;
+                p.y = factory.FloorY + Mathf.Lerp(0.2f, 0.5f, r());
+                if (!factory.Spawn(p, speedMul, rec, crawl, r, n, false, false, "wall, low")) return false;
+                factory.LastSpawned.OnWall(n, wallLingerS * (1f + r()), p.y);
+                lastSpawn = p;
+                hasLast = true;
+                lastAngle = Mathf.Atan2(p.z - head.z, p.x - head.x);
+                Count("wall, low");
+                return true;
+            default: return SpawnIn(kind, rec, crawl, r, speedMul, head, Vector3.zero, 0f);
+        }
     }
 
     /// <summary>
@@ -437,7 +513,7 @@ public class WaveManager : MonoBehaviour
                 }
                 break;
             case "ahead":
-                ok = SpawnFar(rec, crawl, r, speedMul, head);
+                ok = SpawnAhead(rec, crawl, r, speedMul, head, fwd);
                 break;
         }
         if (!ok) return false;
@@ -465,7 +541,20 @@ public class WaveManager : MonoBehaviour
         switch (kind)
         {
             case "wall":
-                if (!fixedAt && !room.TryPickWall(head, r, 0.6f, 3f, head.y + 0.25f, out p, out n)) return false;
+                if (!fixedAt)
+                {
+                    float bestGap = -1f;
+                    for (int c = 0; c < 3; c++)
+                    {
+                        if (!room.TryPickWall(head, r, 0.6f, 3f, head.y + 0.25f, out Vector3 cp, out Vector3 cn)) continue;
+                        float gap = hasLast ? Flat(cp - lastSpawn) + Mathf.Abs(cp.y - lastSpawn.y) : 1f;
+                        if (gap <= bestGap) continue;
+                        bestGap = gap;
+                        p = cp;
+                        n = cn;
+                    }
+                    if (bestGap < 0f) return false;
+                }
                 if (!factory.Spawn(p, speedMul, rec, crawl, r, n, false, false, "wall")) return false;
                 factory.LastSpawned.OnWall(n, linger > 0f ? linger : wallLingerS * (1f + r()));
                 break;
@@ -508,6 +597,39 @@ public class WaveManager : MonoBehaviour
         float a = r() * Mathf.PI * 2f;
         float d = Mathf.Lerp(minM, maxM, r());
         return new Vector3(head.x + Mathf.Cos(a) * d, head.y, head.z + Mathf.Sin(a) * d);
+    }
+
+    /// <summary>Brief 42, the far approach off the floor: the wall the gaze meets across the room (within the gaze
+    /// cone, at its own height: out of a crack in it, or onto it), else a furniture top in view.</summary>
+    bool SpawnAhead(Bestiary.Record rec, bool crawl, Func<float> r, float speedMul, Vector3 head, Vector3 fwd)
+    {
+        for (int c = 0; c < 3; c++)
+        {
+            Vector3 dir = Quaternion.Euler((r() - 0.5f) * 20f, (r() - 0.5f) * farConeDeg, 0f) * factory.HeadForwardWorld;
+            if (!room.GazeOnWall(factory.HeadWorld, dir, out Vector3 wp, out Vector3 wn, out _)) continue;
+            if (Flat(wp - head) < 1f) continue;
+            float y = factory.FloorY + Mathf.Lerp(0.4f, Mathf.Min(1.7f, head.y - factory.FloorY), r());
+            wp = room.ClampOnWall(wp, wn, new Vector3(wp.x, y, wp.z)) + wn * 0.005f;
+            bool crack = r() < 0.5f && rec != null && factory.CanRise(rec, crawl);
+            if (!factory.Spawn(wp, speedMul, rec, crawl, r, crack ? Vector3.up : wn, false, false, crack ? "far wall crack" : "far wall", crack ? wn : default))
+                continue;
+            if (!crack) factory.LastSpawned.OnWall(wn, wallLingerS * (1f + r()));
+            lastSpawn = wp;
+            hasLast = true;
+            lastAngle = Mathf.Atan2(wp.z - head.z, wp.x - head.x);
+            Count(crack ? "far wall crack" : "far wall");
+            return true;
+        }
+        if (room.TryPickTop(head, fwd, farConeDeg * 0.5f, 0.8f, farMaxM, r, out Vector3 tp, out Vector3 up) &&
+            factory.Spawn(tp, speedMul, rec, crawl, r, up, false, false, "far furniture"))
+        {
+            factory.LastSpawned.PerchFor(2f + 4f * r());
+            lastSpawn = tp;
+            hasLast = true;
+            Count("far furniture");
+            return true;
+        }
+        return false;
     }
 
     /// <summary>Brief 34, the far approach: room depth inside the gaze cone (the wall the gaze meets, less a
@@ -563,7 +685,7 @@ public class WaveManager : MonoBehaviour
     {
         if (room == null || !room.Ready || room.WallCount == 0 || rec == null || !factory.CanRise(rec, crawl)) return false;
         float top = room.CeilingAt(head, out float cy) ? cy - 0.25f : factory.FloorY + 2.2f;
-        if (!room.TryPickWall(head, r, 0.9f, 4f, y > 0f ? factory.FloorY + y + 0.05f : top, out Vector3 p, out Vector3 n, fwd, side)) return false;
+        if (!room.TryPickWall(head, r, 0.9f, 4f, y > 0f ? factory.FloorY + Mathf.Max(y + 0.05f, 0.5f) : top, out Vector3 p, out Vector3 n, fwd, side)) return false;
         if (y > 0f) p.y = factory.FloorY + y;
         if (!factory.Spawn(p, speedMul, rec, crawl, r, Vector3.up, false, false, "wall emerge", n)) return false;
         Debug.Log($"[GOLIATH wall] {factory.LastSpawned.name} phases out of a wall {p.y - factory.FloorY:F2} m up, {Flat(p - head):F1} m away " +
@@ -578,7 +700,8 @@ public class WaveManager : MonoBehaviour
     /// <summary>Brief 34, Casper: out of a wall at its own height, or materialising in mid-air at room depth.</summary>
     bool SpawnFlyer(Bestiary.Record rec, Func<float> r, float speedMul, Vector3 head)
     {
-        float alt = Mathf.Lerp(0.9f, 1.6f, r());
+        // brief 42: flyers at face height (a hand's width under the eyes, give or take)
+        float alt = Mathf.Clamp(head.y - factory.FloorY - Mathf.Lerp(0f, 0.35f, r()), 0.9f, 1.9f);
         bool wall = r() < 0.5f && SpawnWall(rec, false, r, speedMul, head, alt);
         if (!wall)
         {
@@ -648,11 +771,8 @@ public class WaveManager : MonoBehaviour
         Vector3 head = factory.HeadLocal;
         Vector3 p, up = Vector3.up;
         string src = "furniture";
-        if (!(room != null && room.Ready && r() < 0.6f && room.TryPickTop(head, Vector3.zero, 180f, 0.6f, 3f, r, out p, out up)))
-        {
-            if (!FarPoint(head, r, out p, out _)) return false;
-            src = "far approach";
-        }
+        // brief 42: on furniture only (no top in the room: no pumpkins)
+        if (!(room != null && room.Ready && room.TryPickTop(head, Vector3.zero, 180f, 0.6f, 3f, r, out p, out up))) return false;
         if (!factory.Spawn(p, speedMul, pk, false, r, up, false, false, "pumpkin " + src)) return false;
         Ghost first = factory.LastSpawned;
         int n = 1;
@@ -665,6 +785,7 @@ public class WaveManager : MonoBehaviour
                 Vector3 q = p + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * Mathf.Lerp(0.12f, 0.25f, r());
                 RoomSurface g = factory.GroundSurface(q + Vector3.up * 0.3f);
                 q.y = g.Point.y;
+                if (q.y < p.y - 0.05f) continue; // brief 42: off the top's edge would be the floor
                 if (!factory.Spawn(q, speedMul, pk, false, r, g.Normal, false, false, "pumpkin cluster")) continue;
                 factory.LastSpawned.Extra = true;
                 n++;
@@ -861,6 +982,14 @@ public class WaveManager : MonoBehaviour
                 dirMiss = 0;
             }
         }
+        // Brief 42, the floor is lava: with a room (anchors or depth) every ghost lives above the floor.
+        if (room != null && room.Ready)
+        {
+            if (Strata(front, theme, rec, crawl, r, speedMul, head)) return true;
+            Count("no stratum in reach (skipped)");
+            return false;
+        }
+        // No room at all (no anchors, no depth: the HUD says "floor only"): the old floor spawns, the only ones left.
         float u = r();
         if (!front && u < farShare && SpawnFar(rec, crawl, r, speedMul, head)) return true;
         if (!front && u >= farShare && u < farShare + wallShare && SpawnWall(rec, crawl, r, speedMul, head, 0f)) return true;
