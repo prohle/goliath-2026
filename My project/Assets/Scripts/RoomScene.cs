@@ -1202,6 +1202,22 @@ public class RoomScene : MonoBehaviour
         return false;
     }
 
+    /// <summary>Brief 28, the ghost knows whose room it is: every labelled piece of furniture in the scan, as
+    /// counted words ("couch", "2 tables", "bed", "shelf"), for the arguing ghost's persona.</summary>
+    public void FurnitureLabels(List<string> into)
+    {
+        into.Clear();
+        var n = new int[8];
+        foreach (Obstacle o in obstacles)
+            if (o.Label != SurfaceLabel.None && o.Label != SurfaceLabel.Other && o.Label != SurfaceLabel.Floor && o.Label != SurfaceLabel.Wall) n[(int)o.Label]++;
+        for (int i = 0; i < n.Length; i++)
+        {
+            if (n[i] == 0) continue;
+            string w = (SurfaceLabel)i == SurfaceLabel.Storage ? "shelf" : ((SurfaceLabel)i).ToString().ToLowerInvariant();
+            into.Add(n[i] == 1 ? w : n[i] + " " + (w == "couch" ? "couches" : w == "shelf" ? "shelves" : w + "s"));
+        }
+    }
+
     /// <summary>Brief 35, the HUD: the label of the nearest labelled furniture whose footprint is within
     /// maxM of p ("couch", "table", "bed", "shelf"), "" when none.</summary>
     public string NearestFurniture(Vector3 p, float maxM)

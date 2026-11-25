@@ -31,6 +31,15 @@ public static class Bestiary
     }
 
     [Serializable]
+    public class Text
+    {
+        public string appearance;
+        public string colour;
+        public string movement;
+        public string death;
+    }
+
+    [Serializable]
     public class Record
     {
         public int id;
@@ -44,6 +53,8 @@ public static class Bestiary
         public float size = 1f;
         public int hp = 1;
         public float speed = 1f;
+        // Brief 28: the designed prose (the local AI's persona reads it).
+        public Text text;
         // Brief 29: the lie it tells about its death, and the truth that breaks its smugness.
         public string excuse;
         public string callout;

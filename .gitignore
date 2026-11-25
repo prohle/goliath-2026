@@ -5,3 +5,10 @@ dist/
 __pycache__/
 *.log
 .kiro-out/
+
+# Brief 28: the local AI's models and prebuilt runtimes are fetched by pinned hash (unity/fetch-ai.ps1), never committed
+My project/Assets/StreamingAssets/ai/
+My project/Assets/StreamingAssets/ai.meta
+My project/Assets/Plugins/Android/arm64-v8a/libsherpa-onnx-c-api.so*
+My project/Assets/Plugins/Android/arm64-v8a/libonnxruntime.so*
+*.gguf

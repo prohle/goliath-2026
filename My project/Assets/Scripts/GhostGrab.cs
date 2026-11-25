@@ -175,6 +175,7 @@ public class GhostGrab : MonoBehaviour
     GameManager game;
     GhostGear gear;
     Wards wards;
+    GhostArgue argue; // brief 28: while the local AI argues, it owns the held ghost's bubble
     float nextDiscovery;
 
     float GrabRadiusM => grabReachM;
@@ -189,6 +190,67 @@ public class GhostGrab : MonoBehaviour
         game = GetComponent<GameManager>();
         gear = GetComponent<GhostGear>();
         wards = GetComponent<Wards>();
+        argue = GetComponent<GhostArgue>();
+    }
+
+    // ---------------------------------------------------------------- brief 28: the argument's view of the hands
+
+    /// <summary>Brief 28: the ghost each hand holds (the first of a handful; the synthetic hold too), once each.</summary>
+    public void HeldGhosts(List<Ghost> into)
+    {
+        into.Clear();
+        for (int i = 0; i < hands.Count; i++)
+            if (hands[i].Held != null && hands[i].Held.Alive && !into.Contains(hands[i].Held)) into.Add(hands[i].Held);
+        if (soakHand != null && soakHand.Held != null && soakHand.Held.Alive && !into.Contains(soakHand.Held)) into.Add(soakHand.Held);
+    }
+
+    /// <summary>Brief 28: put line in the bubble over held ghost g (every hand holding it). False if no hand holds it.</summary>
+    public bool SayLine(Ghost g, string line)
+    {
+        bool any = false;
+        for (int i = 0; i < hands.Count; i++)
+            if (hands[i].Held == g) { ShowBubble(hands[i], line); any = true; }
+        if (soakHand != null && soakHand.Held == g) { ShowBubble(soakHand, line); any = true; }
+        return any;
+    }
+
+    /// <summary>Brief 28: the pinch point holding g (the hand, not the ghost's own struggle). False when none.</summary>
+    public bool HoldPoint(Ghost g, out Vector3 p)
+    {
+        for (int i = 0; i < hands.Count; i++)
+            if (hands[i].Held == g) { p = hands[i].Mid; return true; }
+        if (soakHand != null && soakHand.Held == g) { p = soakHand.Mid; return true; }
+        p = Vector3.zero;
+        return false;
+    }
+
+    /// <summary>Brief 28: the line in g's bubble now ("" when none).</summary>
+    public string BubbleText(Ghost g)
+    {
+        for (int i = 0; i < hands.Count; i++)
+            if (hands[i].Held == g && hands[i].Bubble != null && hands[i].Bubble.gameObject.activeSelf) return hands[i].Bubble.text;
+        return "";
+    }
+
+    /// <summary>Brief 28, "dangle it upside down": how far the holding hand's palm faces UP (1 = rolled right
+    /// over, -1 = palm down, the plain pinch from above), from the wrist, index tip and thumb tip.
+    /// 0 when no tracked hand holds g. The palm normal is (index - wrist) x (thumb - wrist): down for a right
+    /// hand palm-down, so the left hand flips the sign.</summary>
+    public float PalmUp(Ghost g)
+    {
+        for (int i = 0; i < hands.Count; i++)
+        {
+            HandState h = hands[i];
+            if (h.Held != g || h.Wrist == null || h.Index == null || h.Thumb == null) continue;
+            Vector3 w = h.Wrist.position;
+            Vector3 n = Vector3.Cross(h.Index.position - w, h.Thumb.position - w);
+            if (n.sqrMagnitude < 1e-8f) return 0f;
+            OVRSkeleton.SkeletonType st = h.Skeleton != null ? h.Skeleton.GetSkeletonType() : OVRSkeleton.SkeletonType.None;
+            bool left = st == OVRSkeleton.SkeletonType.HandLeft || st == OVRSkeleton.SkeletonType.XRHandLeft;
+            float up = Vector3.Dot(n.normalized, Vector3.up);
+            return left ? up : -up;
+        }
+        return 0f;
     }
 
     void Update()
@@ -1193,7 +1255,7 @@ public class GhostGrab : MonoBehaviour
     {
         if (h.Bubble == null || h.Held == null) return;
         float now = Time.unscaledTime;
-        if (now >= h.NextLineAt && h.Lines != null && h.Lines.Count > 0)
+        if (now >= h.NextLineAt && h.Lines != null && h.Lines.Count > 0 && (argue == null || !argue.Owns(h.Held)))
         {
             h.Bubble.text = h.Lines[h.Line % h.Lines.Count];
             h.Line++;

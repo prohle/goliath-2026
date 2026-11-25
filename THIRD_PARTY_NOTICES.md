@@ -23,6 +23,25 @@ The Quest deploy procedure (`unity/DEPLOY.md`) and the Meta XR SDK version pin w
 entrant's own notes for a separate, earlier Quest project (Kiln). No Kiln code, assets or data are
 included.
 
+## The local AI (brief 28): redistributed inside the Quest APK, never committed
+
+The models and prebuilt runtimes are fetched by `unity/fetch-ai.ps1` from their official sources at the
+pinned revision below and checked against the SHA-256 in that script; the three GOLIATH shims are built
+from the pinned sources by `unity/native/build-native.sh` (NDK r27c).
+
+| component | licence | pin | use |
+|---|---|---|---|
+| whisper.cpp (ggml) | MIT | `v1.9.6`, commit `96ec4d9823e9d0211944172da35f9f29134af990` | `libgoliath_ear.so` (speech to text) |
+| llama.cpp (ggml) | MIT | `v1.0.0`, commit `b1b770d90d94cad9e9ea5b993bdbc383a522fb28` | `libgoliath_brain.so` (the LLM) |
+| sherpa-onnx | Apache-2.0 | release `v1.13.8` (`sherpa-onnx-v1.13.8-android.tar.bz2`) | `libsherpa-onnx-c-api.so`, runs the piper voice |
+| ONNX Runtime | MIT | as shipped in sherpa-onnx `v1.13.8` | `libonnxruntime.so` |
+| espeak-ng + espeak-ng-data (inside sherpa-onnx's C API, and `ai/tts/espeak-ng-data`) | GPL-3.0-or-later | as shipped in sherpa-onnx `v1.13.8` / the voice archive; source: github.com/k2-fsa/espeak-ng | the piper voice's phonemizer. GPL-3.0 is compatible with GOLIATH's AGPL-3.0 |
+| piper (the VITS voice format) | MIT | - | the voice model's architecture |
+| `en_US-libritts_r-medium` piper voice (int8, sherpa-onnx `tts-models` release) | voice: MIT; training data LibriTTS-R (openslr.org/141), CC BY 4.0 - attribution: Koizumi et al., LibriTTS-R, Google | `vits-piper-en_US-libritts_r-medium-int8.tar.bz2` | the ghosts' spoken replies (904 speakers, one per creature) |
+| OpenAI Whisper `tiny.en` weights (ggml q8_0 conversion) | MIT | huggingface.co/ggerganov/whisper.cpp @ `5359861c739e955e79d9a303bcbc70fb988958b1` | speech to text |
+| Qwen2.5-1.5B-Instruct (GGUF Q4_K_M), Alibaba Qwen | Apache-2.0 | huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF @ `91cad51170dc346986eccefdc2dd33a9da36ead9` | the ghosts' replies (the default) |
+| Qwen2.5-0.5B-Instruct (GGUF Q4_K_M), Alibaba Qwen | Apache-2.0 | huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF @ `9217f5db79a29953eb74d5343926648285ec7e67` | the brief's spec size (`fetch-ai.ps1 -Brain 0.5b`) |
+
 ## Reference studies (no files redistributed)
 
 - **Ultimate Animated Character Pack (Nov 2019) by Quaternius**, CC0 1.0 Universal (public domain

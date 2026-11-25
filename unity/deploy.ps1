@@ -45,7 +45,8 @@ Write-Host "== verify =="
 # Brief 31: a clean install resets the spatial-data permission; dev builds pre-grant it so the room scan
 # is read on the first launch (the app also asks at runtime and says "no room scan" on the HUD if refused).
 Write-Host "== pre-grant spatial data (USE_SCENE) =="
-foreach ($perm in @("com.oculus.permission.USE_SCENE", "horizonos.permission.USE_SCENE")) {
+# Brief 28: and the mic (the ghosts hear you); a normal install asks at runtime, and denied the game runs without arguing.
+foreach ($perm in @("com.oculus.permission.USE_SCENE", "horizonos.permission.USE_SCENE", "android.permission.RECORD_AUDIO")) {
     $out = (& $adb -s $Device shell pm grant $Package $perm 2>&1 | Out-String).Trim()
     if ($LASTEXITCODE -eq 0 -and -not $out) { Write-Host "granted $perm" } else { Write-Host "could not grant ${perm}: $out" }
 }

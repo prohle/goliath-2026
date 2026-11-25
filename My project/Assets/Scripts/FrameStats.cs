@@ -102,6 +102,13 @@ public class FrameStats : MonoBehaviour
                 // Brief 34: -e goliath_b34 1: play starts (endless lives) and every new behaviour is placed in view
                 string b34 = intent.Call<string>("getStringExtra", "goliath_b34");
                 if (!string.IsNullOrEmpty(b34)) StartCoroutine(B34());
+                // Brief 28: -e goliath_argue 1: a scripted utterance through the whole local-AI chain (VAD, whisper, LLM, piper)
+                string argue = intent.Call<string>("getStringExtra", "goliath_argue");
+                if (!string.IsNullOrEmpty(argue))
+                {
+                    GhostArgue ga = GetComponent<GhostArgue>();
+                    if (ga != null) StartCoroutine(ga.Soak());
+                }
                 // Brief 39: -e goliath_b39 1: the glove over a held ghost, a dent, 3 riders on a still palm, a handful thrown
                 string b39 = intent.Call<string>("getStringExtra", "goliath_b39");
                 if (!string.IsNullOrEmpty(b39))

@@ -1,12 +1,13 @@
 # unity/build-and-install.ps1 - batch assemble + APK build + install on the Quest, no editor clicks.
 # From the repo root (Windows PowerShell):  .\unity\build-and-install.ps1
 # From WSL:  powershell.exe -ExecutionPolicy Bypass -File unity/build-and-install.ps1
-# Steps: device check (fail fast), Unity batch GoliathAssembly.FullPipeline, output checks, deploy.ps1.
+# Steps: device check (fail fast), fetch-ai.ps1 (brief 28 models), Unity batch GoliathAssembly.FullPipeline, output checks, deploy.ps1.
 # Close the Unity editor on "My project" first: batch mode refuses a project that is already open.
 
 param(
     [string]$Device = "2G97C5ZJ2V049W",
-    [string]$Unity = "C:\Program Files\Unity\Hub\Editor\6000.6.2f1\Editor\Unity.exe"
+    [string]$Unity = "C:\Program Files\Unity\Hub\Editor\6000.6.2f1\Editor\Unity.exe",
+    [ValidateSet("1.5b", "0.5b")] [string]$Brain = "1.5b" # brief 28: the local LLM bundled (unity/fetch-ai.ps1)
 )
 
 $ErrorActionPreference = "Stop"
@@ -38,6 +39,9 @@ Start-Sleep 2
 try { $state = (& $adb -s $Device get-state 2>&1 | Out-String).Trim() } catch { $state = $null }
 if ($state -ne "device") { throw "Quest $Device not in 'device' state (got '$state'). Wake/unlock the headset, accept USB debugging, and ensure Developer Mode is on. If 'unauthorized', accept the prompt inside the headset." }
 Write-Host "OK: $Device is in 'device' state."
+
+# Brief 28: the local AI's models and runtimes, by pinned hash (cached; a no-op when they are already in place)
+& (Join-Path $PSScriptRoot "fetch-ai.ps1") -Brain $Brain
 
 Write-Host "== Unity batch: assemble + build (several minutes; full log in $batchLog) =="
 # Unity.exe is a GUI binary: '&' would return at once, so Start-Process -Wait for the real exit code.

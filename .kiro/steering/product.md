@@ -2,7 +2,9 @@
 
 > Kiroween 2026, category **Frankenstein**. Chosen over Costume Contest on 2026-11-22: the entry's
 > true story is a chimera - haiku wrote the ghosts' souls, Opus their bodies, Blender sculpted them,
-> WebAudio their moans, the browser's speech their arguing, the Quest 3 the player's finger.
+> WebAudio their moans, the browser's speech their arguing, the Quest 3 the player's finger - and
+> (brief 28, founder 2026-11-23) a local LLM carries their souls: the ghost you hold hears you, thinks
+> and argues back, entirely on the headset.
 
 ## What this is
 
@@ -40,8 +42,15 @@ many engines, one ghost. Two artifacts:
   back. On the third life the horde stays, frozen and watching; a grab restarts. Never a mass delete.
 - **Three repel items, no more:** garlic, cross, grave - each an AoE knockback with its own cooldown,
   dropped at the cursor. They push, they never kill.
-- **Ghosts argue when lifted.** Their lines are a frozen haiku corpus, spoken through the browser's
-  own speech synthesis - no audio files, no licences, no live model in the game.
+- **Ghosts argue when lifted.** On the web: a frozen haiku corpus through the browser's speech
+  synthesis. **On the Quest (brief 28): the ghost argues with you, and the AI is inside the game** -
+  speech to text (whisper.cpp tiny.en), a small local LLM in the creature's own persona (llama.cpp,
+  Qwen2.5 Instruct; the bestiary record, three corpus lines and the real room's furniture make the
+  prompt), text to speech (piper via sherpa-onnx, one voice per creature at its own pitch). No network,
+  no API keys, no cloud, no first-run download: the models ship in the APK. The mic is one input, never
+  the gate: shouts, rants, silence, shaking, turning it over and squeezing all get answers, short
+  shouts get instant corpus replies, and a squish mid-word is the rudest interruption. Mic denied: the
+  game runs without arguing. Replies are 1-2 sentences.
 - **Never build menus, levels or story.** No start button: the first grab starts. Endless waves,
   one score. The one allowed control is **the gear**: an in-world cog on the left wrist, pinch it
   for two sliders (ghost size 5-45 cm, default 11 cm; attack speed 0-2x). No screens, no overlays.

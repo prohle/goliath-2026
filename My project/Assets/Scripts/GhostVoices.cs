@@ -217,6 +217,42 @@ public class GhostVoices : MonoBehaviour
         for (int i = 0; i < squeakSrc.Length; i++) if (squeakSrc[i].isPlaying) squeakSrc[i].Stop();
     }
 
+    /// <summary>Brief 28: the local AI's spoken sentence (piper) out of held ghost g, through its own voice slot
+    /// and signature (throat, body, rattle, wobble) at pitch. Over its cries (it steals its own slot, else
+    /// the farthest, lowest one); Silence(g) cuts it like any speech (the squish squeak overrides the voice).
+    /// Returns the source, null when g or the clip is missing.</summary>
+    public AudioSource Speech(Ghost g, AudioClip clip, float pitch)
+    {
+        if (g == null || clip == null || slots.Count == 0) return null;
+        float now = Time.unscaledTime;
+        Vector3 eye = factory.HeadWorld;
+        Slot pick = null;
+        for (int i = 0; i < slots.Count; i++)
+            if (slots[i].G == g && slots[i].EndAt > now) pick = slots[i];
+        if (pick == null)
+        {
+            float worst = float.PositiveInfinity;
+            for (int i = 0; i < slots.Count; i++)
+            {
+                Slot sl = slots[i];
+                if (sl.EndAt <= now) { pick = sl; break; }
+                float ss = sl.Prio - 0.6f * Vector3.Distance(sl.Src.transform.position, eye);
+                if (ss < worst) { worst = ss; pick = sl; }
+            }
+        }
+        Play(pick, g, VoiceKind.Scream, 0, clip, now);
+        pick.Prio = SpeechPrio;
+        pick.Src.pitch = pitch;
+        pick.Src.volume = Mathf.Clamp01(SpeechGain * master);
+        pick.EndAt = now + clip.length / Mathf.Max(pitch, 0.1f);
+        g.VoiceAt = now;
+        lastVoiceAt = now;
+        return pick.Src;
+    }
+
+    const float SpeechPrio = 9.5f; // over every cry, under nothing but its own last words
+    const float SpeechGain = 1f;
+
     void Spatial(AudioSource s)
     {
         s.playOnAwake = false;

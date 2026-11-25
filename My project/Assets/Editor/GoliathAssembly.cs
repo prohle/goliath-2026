@@ -138,6 +138,7 @@ public static class GoliathAssembly
             ("4 [recipe 3.4] TextMeshPro essentials", new Action(TmpEssentials)),
             ("5 [recipe 5] Materials M_Ghost + M_Unlit", new Action(Materials)),
             ("5b Bestiary in StreamingAssets + glb import check", new Action(BestiaryAndArt)),
+            ("5c Brief 28 local AI: arm64 plugins + bundled models", new Action(LocalAi)),
             ("6 [recipe 6] Scene Goliath.unity", new Action(BuildScene)),
             batch
                 ? ("7 [recipe 3.5] Meta Project Setup Tool: Fix All (skipped in batch mode)", new Action(ProjectSetupSkipped))
@@ -529,6 +530,58 @@ public static class GoliathAssembly
                    "and run GOLIATH > Assemble Everything again to link them");
     }
 
+    // Step 5c (brief 28) ----------------------------------------------------------------------
+
+    const string AiPluginDir = "Assets/Plugins/Android/arm64-v8a";
+    const string AiManifest = "Assets/StreamingAssets/ai/manifest.txt";
+    static readonly string[] AiPlugins =
+    {
+        "libgoliath_ear.so", "libgoliath_brain.so", "libgoliath_voice.so", "libsherpa-onnx-c-api.so", "libonnxruntime.so",
+    };
+
+    /// <summary>The local AI's native plugins import for Android ARM64 only (never the editor); the models are
+    /// in StreamingAssets/ai (unity/fetch-ai.ps1). Missing pieces warn and the build ships without the AI:
+    /// the game never depends on it.</summary>
+    static void LocalAi()
+    {
+        int ok = 0;
+        var missing = new List<string>();
+        foreach (string lib in AiPlugins)
+        {
+            string path = AiPluginDir + "/" + lib;
+            var imp = AssetImporter.GetAtPath(path) as PluginImporter;
+            if (imp == null)
+            {
+                missing.Add(lib);
+                continue;
+            }
+            imp.SetCompatibleWithAnyPlatform(false);
+            imp.SetCompatibleWithEditor(false);
+            imp.SetCompatibleWithPlatform(BuildTarget.Android, true);
+            imp.SetPlatformData(BuildTarget.Android, "CPU", "ARM64");
+            imp.SaveAndReimport();
+            ok++;
+        }
+        if (missing.Count > 0)
+            Manual("Local AI plugins missing from " + AiPluginDir + ": " + string.Join(", ", missing) +
+                   ". Run unity/fetch-ai.ps1 (sherpa-onnx + onnxruntime) and bash unity/native/build-native.sh (ear, brain, voice).");
+        if (!File.Exists(AiManifest))
+        {
+            Manual("No " + AiManifest + ": the APK ships WITHOUT the local AI models (held ghosts use the grumble corpus). Run unity/fetch-ai.ps1.");
+            return;
+        }
+        long bytes = 0;
+        int files = 0;
+        foreach (string line in File.ReadAllLines(AiManifest))
+        {
+            int sp = line.LastIndexOf(' ');
+            if (line.Length == 0 || line[0] == '#' || sp <= 0) continue;
+            if (long.TryParse(line.Substring(sp + 1), out long b)) { bytes += b; files++; }
+        }
+        Done("Local AI: " + ok + "/" + AiPlugins.Length + " plugins set to Android ARM64; " + files + " model files (" +
+             (bytes / 1048576L) + " MB) in StreamingAssets/ai");
+    }
+
     /// <summary>Every .glb under Assets/Art that glTFast imported as a model, sorted by path.</summary>
     static List<GameObject> ArtModels()
     {
@@ -725,6 +778,9 @@ public static class GoliathAssembly
         game.AddComponent<TrapCircle>();
         game.AddComponent<Wards>();
         game.AddComponent<Grave>();
+        // Brief 28: the local AI (whisper + llama + piper on-device) and the argument it drives
+        game.AddComponent<LocalAI>();
+        game.AddComponent<GhostArgue>();
         SetSerialized(factory, "ghostMaterial", p => p.objectReferenceValue = ghost);
         SetSerialized(factory, "unlitMaterial", p => p.objectReferenceValue = unlit);
         SetSerialized(factory, "vertexColourMaterial", p => p.objectReferenceValue =
@@ -736,7 +792,7 @@ public static class GoliathAssembly
             for (int i = 0; i < glbs.Count; i++) p.GetArrayElementAtIndex(i).objectReferenceValue = glbs[i];
         });
         Done("Game at origin: FlickRecognizer, FlickSweep, GhostFactory, WaveManager, KillJuice, GameManager, " +
-             "RoomScene, GhostGrab, GhostHands, HandSmash, GhostGear, FrameStats, HandPose, GhostVoices, TrapCircle, Wards, Grave; " +
+             "RoomScene, GhostGrab, GhostHands, HandSmash, GhostGear, FrameStats, HandPose, GhostVoices, TrapCircle, Wards, Grave, LocalAI, GhostArgue; " +
              "GhostFactory ghostMaterial = M_Ghost, unlitMaterial = M_Unlit, models = " + glbs.Count + " glbs (" +
              CreatureCount(glbs) + " creatures)");
 
