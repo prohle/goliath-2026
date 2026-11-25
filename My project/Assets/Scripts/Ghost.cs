@@ -180,6 +180,41 @@ public class Ghost : MonoBehaviour
     /// <summary>Brief 36 (the 33 anchor audit): mesh units the body is lifted so its soles (mesh bounds
     /// min y) stand on the root, the surface point. -min.y; 0 for a creature designed to hover.</summary>
     public float FeetLift { get; set; }
+    // brief 40: the snap into the hand (the lenient grasp), the floor clamp, the glass crawl and its peel
+    Vector3 snapFrom;
+    float snapT = -1f, snapS, snapDist;
+    int clampN;
+    float clampSince = -1e9f, clampLogAt = -1e9f;
+    static float clampAnyLogAt = -1e9f;
+    static int riserAudits;
+    /// <summary>Brief 40: every floor clamp since launch (the soak's audit reads it).</summary>
+    public static int ClampsTotal;
+    bool glass, glassBound, glassAsked;
+    Vector2 glassUV, glassTo;
+    Vector3 glassUp = Vector3.up;
+    float glassBiteAt, glassDepth;
+    float peelK;
+    Vector3 peelTo;
+    /// <summary>Brief 40: the lens plane, metres in front of the centre eye (the Quest 3's front glass).</summary>
+    public const float LensM = 0.1f;
+    /// <summary>Brief 40: seconds on the glass before it bites (a life) and falls off.</summary>
+    public const float GlassBiteS = 10f;
+    /// <summary>Brief 40: on the headset's front glass, parented to the HMD's tracked pose.</summary>
+    public bool OnGlass => glass;
+    /// <summary>Brief 40: climbing the player with a glass slot taken: it tops out onto the lens.</summary>
+    public bool GlassBound => glassBound && latched;
+    /// <summary>Brief 40: where it sits on the lens, metres in the head frame (x right, y up).</summary>
+    public Vector2 GlassUV => glassUV;
+    /// <summary>Brief 40: flying into the hand (the lenient grasp's snap).</summary>
+    public bool Snapping => snapT >= 0f;
+    /// <summary>Brief 40: under its own feet on the ground habitat (walking or hopping: not held, flying, on the
+    /// player, the glass, a palm, a wall, the ceiling or a rope, and not under the floor by design).</summary>
+    public bool FloorBound => Alive && !Held && !flying && !latched && !glass && !trapped && !entombed && !Burrowing && !riding &&
+                              habitat == Habitat.Ground && (Locomotion == Loco.Walk || Locomotion == Loco.Hop) && spawnMs >= f.MaterialiseMs;
+    /// <summary>Brief 40: its feet within 10 cm of the floor plane (not on a couch or a table).</summary>
+    public bool OnTheFloor => by - f.FloorY < 0.1f;
+    /// <summary>Brief 40: its feet above the floor plane, metres (negative = sunk).</summary>
+    public float FeetAboveFloor => transform.position.y - f.FloorY;
     /// <summary>Brief 27: the voice row (GhostVoices' theme table), the pitch, the last line's time.</summary>
     public int VoiceTheme { get; set; }
     public float VoicePitch { get; set; } = 1f;
@@ -194,7 +229,7 @@ public class Ghost : MonoBehaviour
     /// <summary>Brief 27: inside a trap bubble (TrapBubble moves it).</summary>
     public bool Trapped => trapped;
     /// <summary>Brief 39: standing on the ground habitat (not latched, not on a wall, the ceiling or a rope).</summary>
-    public bool OnGround => habitat == Habitat.Ground && !latched;
+    public bool OnGround => habitat == Habitat.Ground && !latched && !glass;
     /// <summary>Brief 39: standing on the player's open palm (HandTouch places it every frame).</summary>
     public bool Riding => riding;
     /// <summary>Brief 39: the live contact dent 0..1 (a fingertip or the palm pressing it).</summary>
@@ -210,9 +245,10 @@ public class Ghost : MonoBehaviour
     public bool Latched => latched;
     public float LatchAngle => latchA;
     /// <summary>Brief 31: standing upright on a floor or a top (not on a wall, the ceiling, a rope or the player).</summary>
-    public bool Upright => !latched && habitat == Habitat.Ground && !flying && !trapped && !entombed && transform.up.y > 0.7f;
+    public bool Upright => !latched && !glass && habitat == Habitat.Ground && !flying && !trapped && !entombed && transform.up.y > 0.7f;
     /// <summary>Brief 31, for the logs: where it is.</summary>
-    public string Where => latched ? $"on the player {latchH:F2} m up"
+    public string Where => glass ? $"on the headset's glass ({glassUV.x * 100f:F1}, {glassUV.y * 100f:F1}) cm"
+        : latched ? $"on the player {latchH:F2} m up"
         : habitat == Habitat.Wall ? $"on a wall {transform.position.y - f.FloorY:F2} m up"
         : habitat == Habitat.Ceiling ? "on the ceiling"
         : habitat == Habitat.Hanging ? "hanging from the ceiling"
@@ -616,6 +652,9 @@ public class Ghost : MonoBehaviour
     void Unhook()
     {
         riding = false; // brief 39: plucked or trapped off the palm
+        if (glass) LeaveGlass();
+        glassBound = false;
+        peelK = 0f;
         latched = false;
         aimed = false;
         habitat = Habitat.Ground;
@@ -636,7 +675,7 @@ public class Ghost : MonoBehaviour
     public void Sink(float delayS)
     {
         if (!Alive) return;
-        if (!clipCapable || Held || latched || habitat != Habitat.Ground || flying || trapped || entombed)
+        if (!clipCapable || Held || latched || glass || habitat != Habitat.Ground || flying || trapped || entombed)
         {
             Kill(delayS);
             return;
@@ -741,9 +780,15 @@ public class Ghost : MonoBehaviour
     }
 
     /// <summary>GhostGrab: the pinch closed on this ghost.</summary>
-    public void Grab(Vector3 worldCentre)
+    public void Grab(Vector3 worldCentre, float snapSeconds = 0f)
     {
         if (!Alive) return;
+        if (glass)
+        {
+            Debug.Log($"[GOLIATH glass] t={Time.unscaledTime:F2}: {name} PEELED off the glass at ({glassUV.x * 100f:F1}, {glassUV.y * 100f:F1}) cm: a held ghost");
+            if (f.Voices != null) f.Voices.Play(Sfx.Squelch, Centre, 1f, 0.75f);
+        }
+        Vector3 rootWas = transform.position;
         if (latched || habitat != Habitat.Ground)
             Debug.Log($"[GOLIATH climb] t={Time.unscaledTime:F2}: {name} PLUCKED off {Where}");
         Unhook();
@@ -759,6 +804,11 @@ public class Ghost : MonoBehaviour
         crackT = -1f; // brief 35: plucked out of its crack
         holdPoint = worldCentre;
         tension = 0f;
+        // brief 40, the promise: the lenient grasp's ghost visibly flies into the hand over snapSeconds (<= 120 ms)
+        snapT = snapSeconds > 0f ? 0f : -1f;
+        snapS = snapSeconds;
+        snapFrom = rootWas;
+        snapDist = Vector3.Distance(rootWas + Vector3.up * CentreOffset, worldCentre);
         screamAt = Time.unscaledTime + 0.05f; // brief 27: it screams the moment it leaves the ground
     }
 
@@ -949,7 +999,7 @@ public class Ghost : MonoBehaviour
         bool fresh = !Repelled;
         repelFrom = wardWorld;
         repelUntil = Time.unscaledTime + 0.3f;
-        if (latched || habitat != Habitat.Ground) LetGo("repelled by the ward");
+        if (latched || glass || habitat != Habitat.Ground) LetGo("repelled by the ward");
         if (!fresh) return;
         fleeBest = Flat(transform.position - wardWorld);
         fleeStuck = 0f;
@@ -1035,6 +1085,14 @@ public class Ghost : MonoBehaviour
         if (entombed)
         {
             Tomb(dt);
+            return;
+        }
+        if (glass)
+        {
+            GlassTick(dt);
+            if (!glass || !Alive) return;
+            Gaze(dt);
+            Repaint(1f);
             return;
         }
         if (Held)
@@ -1156,7 +1214,16 @@ public class Ghost : MonoBehaviour
             return;
         }
         riseT = -1f;
-        by = burrowY;
+        // brief 40: the clip phase ends: the feet exactly ON the surface (never under the floor plane)
+        float feetWas = transform.localPosition.y;
+        by = burrowY < f.FloorY ? FloorClamp(burrowY, "riser out") : burrowY;
+        transform.localPosition = new Vector3(transform.localPosition.x, by, transform.localPosition.z);
+        if (riserAudits < 12)
+        {
+            riserAudits++;
+            Debug.Log($"[GOLIATH clamp] t={Time.unscaledTime:F2}: riser {name} out of the floor: the clip phase ends with the feet " +
+                      $"{(feetWas - burrowY) * 1000f:F2} mm off its mound's surface, now {(by - f.FloorY) * 1000f:F2} mm above the floor plane {f.FloorY:F3}");
+        }
         groundTarget = by;
         groundT = 0f;
         probeT = 0f;
@@ -1243,12 +1310,23 @@ public class Ghost : MonoBehaviour
         if (fleeing) canLatch = false;
         float reach = Lure ? f.LureReachM(by) : crawler ? f.CrawlerReachM : f.ReachM;
         if (canLatch && !f.ClimbSlotFree) reach = Mathf.Max(reach, f.WaitReachM);
+        // Brief 40, the founder: every ghost ON THE FLOOR ends up inside full arm reach (lures and waiters too)
+        bool onFloor = by - f.FloorY < 0.1f;
+        if (onFloor) reach = Mathf.Min(reach, f.ArmReachM);
         Vector3 before = transform.localPosition;
         float dx = head.x - bx;
         float dz = head.z - bz;
         float d = Mathf.Max(Mathf.Sqrt(dx * dx + dz * dz), 1e-6f);
         bool reached = d <= reach;
         Vector2 toHead = new Vector2(dx / d, dz / d);
+        // Brief 40: the frozen horde (game over) stays, watching, but a floor ghost out of arm's reach walks in
+        // to the envelope first: a grab restarts, so one must be reachable.
+        float marchK = f.MarchK;
+        if (f.Frozen && !GameManager.Paused && onFloor && !fleeing && d > f.ArmReachM)
+        {
+            marchK = Mathf.Max(f.SpeedMul, 0.5f);
+            reach = f.ArmReachM * 0.9f;
+        }
         if (fleeing)
         {
             // Away from the ward; when it can get no farther for 0.7 s (a wall, a corner), it cowers.
@@ -1353,7 +1431,7 @@ public class Ghost : MonoBehaviour
                 if (peekK > 0.5f && LookedAt(9f)) hes = 0f; // brief 29: looked at directly, the peeker freezes
                 if (fleeing) hes = cowering ? 0f : 1.9f; // brief 27: running from the ward, no hesitation
                 else if (hes == 0f) standingNow = true;
-                float step = Mathf.Min(speed * speedK * f.MarchK * hes * dt * (crawler ? CrawlSurge() : 1f), d - reach);
+                float step = Mathf.Min(speed * speedK * marchK * hes * dt * (crawler ? CrawlSurge() : 1f), d - reach);
                 bx += heading.x * step;
                 bz += heading.y * step;
                 if (mountLeft > 0f) mountLeft -= step;
@@ -1362,10 +1440,10 @@ public class Ghost : MonoBehaviour
                 by = Mathf.MoveTowards(by, groundTarget, f.GroundFollowMps * dt);
             }
         }
-        if (by < f.FloorY - 0.3f)
+        if (by < f.FloorY)
         {
-            by = f.FloorY; // never under the floor: back onto it and keep walking
-            groundTarget = by;
+            by = FloorClamp(by, "walk"); // brief 40: never under the floor, not even 1 mm: back onto it and keep walking
+            if (groundTarget < by) groundTarget = by;
         }
         float drift = climbing ? 0f : f.DriftAmplitude * s * Mathf.Sin(age * f.DriftRadPerS + phase);
         float x = bx + (-toHead.y) * drift; // perpendicular to the heading
@@ -1420,6 +1498,7 @@ public class Ghost : MonoBehaviour
         aimed = false;
         flying = false;
         habitat = Habitat.Ground;
+        glassAsked = false; // brief 40: each climb asks for the glass once, at bite height
         latchH = Mathf.Max(h, 0f);
         latchA = f.SpreadAngle(this, Mathf.Atan2(p.z - head.z, p.x - head.x));
         latchR = Mathf.Max(r, f.PlayerRadiusM);
@@ -1452,7 +1531,184 @@ public class Ghost : MonoBehaviour
                       $"(bites at {f.BiteHeightM:F2}), r {latchR:F2} m, angle {latchA * Mathf.Rad2Deg:F0} deg, {f.ClimberCount} climbing");
         }
         if (latchH < f.BiteHeightM || age < attackReadyAt) return;
+        // Brief 40: some climbers do not bite at the torso: they top out at head height onto the headset's glass
+        bool ask = !glassBound && !glassAsked && f.Playing;
+        if (ask) glassAsked = true;
+        if (ask && f.TryGlass())
+        {
+            glassBound = true;
+            Debug.Log($"[GOLIATH glass] t={Time.unscaledTime:F2}: {name} climbs past the torso for your face ({latchH:F2} m up, top {top:F2} m)");
+        }
+        if (glassBound)
+        {
+            if (latchH >= top - 1e-3f) StartGlass();
+            return;
+        }
         Bite("climbed to the torso", outward);
+    }
+
+    /// <summary>Brief 40, the soak: onto the player now at bite height with a glass slot, so it tops out on the lens.</summary>
+    public void SoakGlassClimb()
+    {
+        if (!Alive || Held) return;
+        Unhook();
+        flying = false;
+        Vector3 head = f.HeadLocal;
+        Vector3 p = transform.localPosition;
+        StartLatch(f.BiteHeightM, Mathf.Max(Mathf.Sqrt((p.x - head.x) * (p.x - head.x) + (p.z - head.z) * (p.z - head.z)), f.PlayerRadiusM));
+        glassBound = f.TryGlass(true);
+        attackReadyAt = age;
+        spawnMs = f.MaterialiseMs;
+    }
+
+    // --- brief 40: the glass crawl -----------------------------------------------------------------------
+
+    /// <summary>Off the top of the player onto the headset's front glass: parented to the HMD's tracked pose
+    /// (the head transform the rig moves, late-latched with the camera), so it is exactly on the lens wherever
+    /// the head goes. It climbs in over the bottom edge.</summary>
+    void StartGlass()
+    {
+        Transform head = f.HeadTransform;
+        glassBound = false;
+        if (head == null)
+        {
+            Bite("topped out, no head to climb onto", Vector3.forward);
+            return;
+        }
+        latched = false;
+        glass = true;
+        peelK = 0f;
+        Bounds b = VisualBounds;
+        glassDepth = Mathf.Clamp(Mathf.Min(b.extents.x, b.extents.z), 0.01f, 0.06f);
+        transform.SetParent(head, true);
+        glassUV = new Vector2(Random.Range(-0.03f, 0.03f), -0.085f); // over the bottom edge of the view
+        glassTo = new Vector2(Random.Range(-0.045f, 0.045f), Random.Range(-0.03f, 0.035f));
+        glassUp = Vector3.up;
+        glassBiteAt = age + GlassBiteS;
+        if (f.Voices != null) f.Voices.Play(Sfx.Squelch, Centre, 0.9f, 1.25f);
+        GlassPose();
+        Debug.Log($"[GOLIATH glass] t={Time.unscaledTime:F2}: {name} LATCH onto the headset's front glass at lens ({glassUV.x * 100f:F1}, {glassUV.y * 100f:F1}) cm, " +
+                  $"{LensM * 100f:F0} cm in front of the eye (head frame, parented to the HMD pose), crawling to ({glassTo.x * 100f:F1}, {glassTo.y * 100f:F1}); " +
+                  $"bites in {GlassBiteS:F0} s unless peeled; {f.GlassCount} on the glass");
+    }
+
+    /// <summary>Back into the room (peeled, fallen, killed, trapped): world pose kept, parent the horde.</summary>
+    void LeaveGlass()
+    {
+        glass = false;
+        peelK = 0f;
+        transform.SetParent(f.Horde, true);
+        Vector3 p = transform.localPosition;
+        bx = p.x;
+        by = p.y;
+        bz = p.z;
+    }
+
+    /// <summary>Brief 40, the peel: a pinch on it pulls (0..1); it stretches toward the pinch, tacky, still stuck.</summary>
+    public void PeelPull(Vector3 pinchWorld, float k)
+    {
+        peelTo = pinchWorld;
+        peelK = Mathf.Clamp01(k);
+    }
+
+    /// <summary>The pinch opened before it came free: it snaps back flat onto the glass.</summary>
+    public void PeelRelease()
+    {
+        if (peelK > 0.05f)
+            Debug.Log($"[GOLIATH glass] t={Time.unscaledTime:F2}: {name} snaps back onto the glass (the pinch let go at {peelK * 100f:F0}% of the peel)");
+        peelK = 0f;
+    }
+
+    /// <summary>Crawling across the lens like a bug: toward a wander point, a new one on arrival, the gait
+    /// hand over hand, facing the eye. Paused (dt 0) it stays exactly where it is on the lens.</summary>
+    void GlassTick(float dt)
+    {
+        age += dt;
+        Vector2 to = glassTo - glassUV;
+        float dist = to.magnitude;
+        if (dist < 0.004f)
+        {
+            glassTo = new Vector2(Random.Range(-0.05f, 0.05f), Random.Range(-0.035f, 0.04f));
+            to = glassTo - glassUV;
+            dist = to.magnitude;
+        }
+        float hes = Mathf.Repeat(age + phase, hesEvery) >= hesDur ? 1f : 0.15f;
+        float step = Mathf.Min(0.03f * f.MarchK * hes * (1f - peelK) * dt * (crawler ? CrawlSurge() : 1f), dist);
+        if (dist > 1e-5f)
+        {
+            glassUV += to / dist * step;
+            Vector3 dir = new Vector3(to.x / dist, to.y / dist, 0f);
+            glassUp = Vector3.Slerp(glassUp, (Vector3.up + 0.8f * dir).normalized, Mathf.Clamp01(3f * dt)).normalized;
+        }
+        climbing = true;
+        haulT += dt;
+        if (legs != null) gaitU += step / Mathf.Max(legs.StrideM(f.WorldScale * meshK, f.StrideLegs), 1e-4f);
+        if (crawler) crawlT += dt;
+        GlassPose();
+        if (age >= glassBiteAt && peelK <= 0f && f.Playing && f.Reached(this))
+        {
+            Debug.Log($"[GOLIATH glass] t={Time.unscaledTime:F2}: {name} BITES through the glass after {GlassBiteS:F0} s on it (a life) and falls off");
+            attackReadyAt = age + f.AttackCooldownS;
+            Vector3 fwd = transform.parent != null ? transform.parent.forward : Vector3.forward;
+            LeaveGlass();
+            flying = true;
+            thrown = false;
+            hurtOnLand = false;
+            aimed = false;
+            vel = new Vector3(fwd.x, 0f, fwd.z) * 0.3f;
+            thrownHits.Clear();
+        }
+    }
+
+    /// <summary>The lens-plane frame: its centre at (u, v) on the glass, its face pressed to it (looking back
+    /// into the eye), its back outward; the peel pulls it toward the pinch and stretches it along the pull.</summary>
+    void GlassPose()
+    {
+        Vector3 c = new Vector3(glassUV.x, glassUV.y, LensM + glassDepth);
+        Quaternion rot = Quaternion.LookRotation(Vector3.back, glassUp);
+        Vector3 pulse = HitPulse(Time.deltaTime);
+        if (peelK > 0f && transform.parent != null)
+        {
+            Vector3 pull = transform.parent.InverseTransformPoint(peelTo) - c;
+            c += pull * (0.45f * peelK); // sticky: it leaves the glass slowly, stretched
+            if (pull.sqrMagnitude > 1e-8f)
+            {
+                Vector3 l = Quaternion.Inverse(rot) * pull.normalized;
+                float sk = 1f + 0.9f * peelK;
+                float thin = 1f / Mathf.Sqrt(sk);
+                pulse = Vector3.Scale(pulse, new Vector3(Mathf.Lerp(thin, sk, l.x * l.x), Mathf.Lerp(thin, sk, l.y * l.y), Mathf.Lerp(thin, sk, l.z * l.z)));
+            }
+            flashK = Mathf.Max(flashK, 0.3f * peelK);
+        }
+        transform.localRotation = rot;
+        transform.localPosition = c - rot * Vector3.up * CentreOffset;
+        Pose(pulse);
+    }
+
+    // --- brief 40: nobody lives under the floor ----------------------------------------------------------
+
+    /// <summary>The floor plane for feet at y: counted, and logged when it fires twice on one ghost within 5 s
+    /// (repeated clamping means its anchor still drifts: brief 41's feet-offset audit, noted, not chased here).</summary>
+    float FloorClamp(float y, string where)
+    {
+        float floor = f.FloorY;
+        if (y >= floor) return y;
+        ClampsTotal++;
+        float now = Time.unscaledTime;
+        if (now - clampSince > 5f)
+        {
+            clampSince = now;
+            clampN = 0;
+        }
+        clampN++;
+        if (clampN >= 2 && now - clampLogAt >= 5f && now - clampAnyLogAt >= 1f)
+        {
+            clampLogAt = now;
+            clampAnyLogAt = now;
+            Debug.Log($"[GOLIATH clamp] t={now:F2}: {name} clamped {clampN} times in 5 s ({where}: feet {(floor - y) * 100f:F1} cm under the floor {floor:F3}, " +
+                      $"{Where}); its anchor still drifts (brief 41's feet-offset audit)");
+        }
+        return floor;
     }
 
     /// <summary>The attack: a life (GhostFactory.Reached: vignette, squeal), then it lets go with a flinch.
@@ -1655,9 +1911,10 @@ public class Ghost : MonoBehaviour
     /// <summary>Off the wall, the ceiling or the rope: it falls, flips upright, and bites or latches on contact.</summary>
     void LetGo(string why)
     {
+        if (glass) Debug.Log($"[GOLIATH glass] t={Time.unscaledTime:F2}: {name} {why}: off the glass");
+        Unhook(); // brief 40: first (off the glass its pose is the head's frame until it leaves)
         Vector3 p = transform.localPosition;
         Debug.Log($"[GOLIATH climb] t={Time.unscaledTime:F2}: {name} {why} from {p.y - f.FloorY:F2} m");
-        Unhook();
         bx = p.x;
         by = p.y;
         bz = p.z;
@@ -1690,6 +1947,8 @@ public class Ghost : MonoBehaviour
         float knee = f.KneeK * h;
         RoomSurface g = f.GroundSurface(new Vector3(bx, by + knee, bz));
         float gy = g.Point.y;
+        if (gy < f.FloorY - 0.01f) gy = FloorClamp(gy, "ground probe under the floor (a seam)"); // brief 40
+        else if (gy < f.FloorY) gy = f.FloorY;
         bool standable = g.Kind == SurfaceKind.Walkable || g.Normal.y > (crawler ? RoomScene.CrawlDot : RoomScene.WalkDot);
         if (standable) ground = g.Label;
         if (gy >= by - f.StepDownM || (standable && gy >= by - f.StepDownK * h))
@@ -1745,7 +2004,20 @@ public class Ghost : MonoBehaviour
         float w = 2f * Mathf.PI * f.StruggleHz * (1f + tension + 0.8f * squeeze) * Time.time;
         float a = f.StruggleAmpM * (1f + 2f * tension + 1.2f * squeeze);
         Vector3 wiggle = new Vector3(Mathf.Sin(w) * a, Mathf.Sin(w + 2.1f) * a, Mathf.Sin(w + 4.2f) * a);
-        transform.position = holdPoint - Vector3.up * CentreOffset + wiggle;
+        Vector3 at = holdPoint - Vector3.up * CentreOffset + wiggle;
+        if (snapT >= 0f)
+        {
+            snapT += Time.unscaledDeltaTime;
+            float k = Mathf.Clamp01(snapT / Mathf.Max(snapS, 1e-3f));
+            float e = 1f - (1f - k) * (1f - k) * (1f - k); // ease out: it leaps, then settles into the fingers
+            at = Vector3.LerpUnclamped(snapFrom, at, e);
+            if (k >= 1f)
+            {
+                Debug.Log($"[GOLIATH grab] t={Time.unscaledTime:F2}: {name} SNAP lands: flew {snapDist * 100f:F1} cm into the grip in {snapT * 1000f:F0} ms");
+                snapT = -1f;
+            }
+        }
+        transform.position = at;
         Vector3 local = transform.localPosition;
         bx = local.x;
         by = local.y;
@@ -1788,6 +2060,8 @@ public class Ghost : MonoBehaviour
         Vector3 p = transform.localPosition + vel * dt;
         RoomSurface below = f.GroundSurface(transform.localPosition + Vector3.up * 0.02f);
         float groundY = below.Point.y;
+        bool shortProbe = groundY < f.FloorY; // brief 40: a seam or a mesh hole: it lands on the floor plane, never sinks
+        if (shortProbe) groundY = f.FloorY;
         if (thrown)
         {
             transform.localRotation *= Quaternion.Euler(f.ThrowTumbleDegPerS * dt, 0f, 0f);
@@ -1809,6 +2083,7 @@ public class Ghost : MonoBehaviour
         {
             // brief 27: dropped INTO the grave's pit, it falls on in; beside it, it just lands
             if (f.Grave != null && f.Grave.TryTake(this, p)) return;
+            if (shortProbe) FloorClamp(below.Point.y, "landing (the probe fell through)");
             p.y = groundY;
             flying = false;
             thrown = false;

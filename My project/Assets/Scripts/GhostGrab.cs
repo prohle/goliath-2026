@@ -55,6 +55,24 @@ public class GhostGrab : MonoBehaviour
     [Tooltip("Brief 31: the assist only works this long after the pinch closes (a held-shut pinch drifting past a ghost uses the plain radius).")]
     [SerializeField] float assistWindowS = 0.25f;
 
+    [Header("Brief 40: the lenient grasp (the founder: see a ghost, reach, pinch: it is in your grasp)")]
+    [Tooltip("A fresh pinch with nothing in the assist radius takes the ghost nearest a ray (palm through the pinch, the reach's travel, " +
+             "the eye through the pinch) when its visual bounds are within this of the ray...")]
+    [SerializeField] float coneM = 0.30f;
+    [Tooltip("...or within this for a slow, careful reach (under slowReachMps).")]
+    [SerializeField] float coneSlowM = 0.40f;
+    [SerializeField] float slowReachMps = 0.35f;
+    [Tooltip("Candidates no farther than this from the pinch point (a reach, not a telekinesis).")]
+    [SerializeField] float lenientMaxM = 0.6f;
+    [Tooltip("The reach vector: the pinch point's travel over this window.")]
+    [SerializeField] float reachWindowS = 0.3f;
+    [Tooltip("The promise: a ghost taken beyond the plain grab radius flies into the grip in at most this.")]
+    [SerializeField] float snapMaxS = 0.12f;
+    [Tooltip("A fresh pinch that takes nothing while a free ghost is within this of it is logged as [GOLIATH miss] with its geometry.")]
+    [SerializeField] float fairMissM = 0.6f;
+    [Tooltip("Brief 40, the glass peel: the pinch must drag this far from where it took hold to peel a ghost off the lens.")]
+    [SerializeField] float peelM = 0.07f;
+
     [Header("Flick vs grab (brief 24; brief 26: the flick no longer kills, this only quiets the trail)")]
     [SerializeField] float flickGraceS = 0.5f;
 
@@ -165,7 +183,30 @@ public class GhostGrab : MonoBehaviour
         public bool BonesLogged;
         public float NextMissingLog;
         public readonly List<Sample> Samples = new List<Sample>();
+        // brief 40: the reach vector, the pinch's fate (the miss log), the glass peel
+        public readonly List<Sample> Reach = new List<Sample>();
+        public float MissAt;
+        public bool Took;
+        public bool Peeling;
+        public Vector3 PeelFrom;
     }
+
+    /// <summary>Brief 40: the lenient grasp's pick and its geometry (logged with every pinch, grab and miss).</summary>
+    struct RayHit
+    {
+        public Ghost G;
+        public string Ray;
+        public float Off;    // metres from the ray to its visual bounds
+        public float Beyond; // metres along the ray past the pinch point (negative: short of it)
+        public float Cone;
+        public float Speed;
+        public Vector3 Travel;
+        public float PalmOff, ReachOff, EyeOff; // this ghost's offset from each ray (-1: that ray not cast)
+    }
+
+    /// <summary>Brief 40: pinches that missed a fair attempt since launch (the founder's next session must log 0).</summary>
+    public static int Misses;
+    public static int LenientTakes;
 
     readonly List<HandState> hands = new List<HandState>();
     readonly List<Ghost> killBuf = new List<Ghost>();
@@ -362,6 +403,13 @@ public class GhostGrab : MonoBehaviour
         float now = Time.unscaledTime;
         h.Samples.Add(new Sample { Pos = mid, T = now });
         while (h.Samples.Count > 2 && now - h.Samples[0].T > velocityWindowS) h.Samples.RemoveAt(0);
+        h.Reach.Add(new Sample { Pos = mid, T = now });
+        while (h.Reach.Count > 2 && now - h.Reach[0].T > reachWindowS) h.Reach.RemoveAt(0);
+        if (h.MissAt > 0f && now >= h.MissAt)
+        {
+            h.MissAt = 0f;
+            if (!h.Took && h.Held == null && h.Prop == null && h.ArrowHeld == null) LogMiss(h, mid, now);
+        }
         h.CurlHist.Add(new CurlSample { Curl = h.CurlNow, T = now });
         while (h.CurlHist.Count > 2 && now - h.CurlHist[0].T > squishRateS) h.CurlHist.RemoveAt(0);
 
@@ -390,6 +438,9 @@ public class GhostGrab : MonoBehaviour
         {
             h.Pinching = true;
             h.PinchedAt = now;
+            h.Whiffed = null;
+            h.Took = h.Held != null || h.Prop != null || h.ArrowHeld != null;
+            h.MissAt = h.Took || gearHot ? 0f : now + assistWindowS + 0.02f;
             if (logPinches) LogPinch(h, "start", gap, strength, mid, now, byStrength, byGap);
             // Brief 29: a fresh pinch on a smug ghost (and nothing takeable nearer) goes straight through it.
             if (g == null && smugNear != null && h.Held == null && h.Prop == null && h.ArrowHeld == null)
@@ -421,6 +472,7 @@ public class GhostGrab : MonoBehaviour
             Grace(h, now);
             if (h.Pinching && now - h.PinchedAt <= assistWindowS)
             {
+                h.Took = true;
                 h.ArrowHeld = arrow;
                 arrows.Take(arrow, Side(h));
             }
@@ -444,6 +496,7 @@ public class GhostGrab : MonoBehaviour
             w.Hover();
             if (h.Pinching && now - h.PinchedAt <= assistWindowS)
             {
+                h.Took = true;
                 h.Prop = w;
                 wards.Take(w, Side(h));
             }
@@ -460,6 +513,15 @@ public class GhostGrab : MonoBehaviour
             Hold(h, now, strength);
             return;
         }
+        // Brief 40, the lenient grasp: a fresh pinch with nothing in the assist radius takes the ghost nearest the
+        // reach's rays (palm through the pinch, the travel, the eye through the pinch) inside the cone.
+        bool fresh = h.Pinching && now - h.PinchedAt <= assistWindowS;
+        RayHit rh = default;
+        if (g == null && fresh && !gearHot && smugNear == null && h.Whiffed == null)
+        {
+            g = RayPick(PalmOf(h, mid), mid, Travel(h, out float spd), spd, factory.HeadWorld, out rh);
+            if (g != null) gd = g.DistanceTo(mid);
+        }
         if (g == null)
         {
             if (h.Pinching) Grace(h, now);
@@ -467,7 +529,6 @@ public class GhostGrab : MonoBehaviour
         }
         // Brief 31: a fresh pinch takes anything in the assist radius (the snap); an older one, or a second
         // hand on a held ghost (the pull-apart), only the plain grab radius.
-        bool fresh = h.Pinching && now - h.PinchedAt <= assistWindowS;
         bool inReach = gd <= GrabRadiusM;
         bool takeable = g.Held ? inReach : inReach || fresh || !h.Pinching;
         if (!takeable)
@@ -479,11 +540,25 @@ public class GhostGrab : MonoBehaviour
         // Brief 24: close and slow (reaching, hovering, pinching) quiets the flick trail.
         if (h.Pinching || Velocity(h).magnitude < (recognizer != null ? recognizer.MinSpeedMps : 1.5f)) Grace(h, now);
         if (!h.Pinching) return;
-        Take(h, g, gd, runnerUp, !inReach, strength, byStrength, byGap, now);
+        Take(h, g, gd, runnerUp, !inReach, strength, byStrength, byGap, now, rh);
     }
 
-    void Take(HandState h, Ghost g, float gd, float runnerUp, bool assisted, float strength, bool byStrength, bool byGap, float now)
+    void Take(HandState h, Ghost g, float gd, float runnerUp, bool assisted, float strength, bool byStrength, bool byGap, float now,
+              RayHit rh = default)
     {
+        h.Took = true;
+        if (g.OnGlass)
+        {
+            // Brief 40, the peel: a pinch on a ghost stuck to the lens takes hold; dragging peelM pulls it off
+            h.Held = g;
+            h.Peeling = true;
+            h.PeelFrom = h.Mid;
+            h.HeldSince = now;
+            if (factory.Voices != null) factory.Voices.Play(Sfx.Squelch, g.Centre, 0.6f, 1.4f);
+            Debug.Log($"[GOLIATH glass] {Side(h)} t={now:F2}: PINCH on {g.name} {g.Where} at {gd * 100f:F1} cm from its visual bounds" +
+                      $"{(rh.G == g ? $" (lenient, {rh.Ray} ray {rh.Off * 100f:F1} cm off)" : "")}: peeling (drag {peelM * 100f:F0} cm to pull it off)");
+            return;
+        }
         bool second = g.Held; // Nearest only offers a held ghost when the other hand holds it
         if (g.Flickering)
         {
@@ -514,11 +589,22 @@ public class GhostGrab : MonoBehaviour
                                       $"tears at {PopSep(g, h.PullSep0) * 100f:F1} cm");
             return;
         }
+        bool lenient = rh.G == g;
+        if (lenient) LenientTakes++;
+        float snapS = assisted ? Mathf.Clamp(0.05f + 0.5f * gd, 0.05f, snapMaxS) : 0f; // brief 40: the promise, <= 120 ms
         if (logPinches) Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: GRAB {g.name} at {gd * 100f:F1} cm from its visual bounds " +
-                                  $"(reach {GrabRadiusM * 100f:F1} cm, assist {AssistM(g) * 100f:F1} cm, {(assisted ? "SNAPPED by the assist" : "in reach")}), " +
+                                  $"(reach {GrabRadiusM * 100f:F1} cm, assist {AssistM(g) * 100f:F1} cm, " +
+                                  $"{(lenient ? $"LENIENT: nearest the {rh.Ray} ray, {rh.Off * 100f:F1} cm off it (cone {rh.Cone * 100f:F0} cm), {rh.Beyond * 100f:F1} cm beyond the fingers, reach {rh.Speed:F2} m/s" : assisted ? "SNAPPED by the assist" : "in reach")}" +
+                                  $"{(snapS > 0f ? $"; flies into the grip in {snapS * 1000f:F0} ms" : "")}), " +
                                   $"runner-up {(float.IsInfinity(runnerUp) ? "none" : (runnerUp * 100f).ToString("F1") + " cm")}, " +
                                   $"{g.Where}, by {by}, strength {strength:F2}, gap {h.Gap * 100f:F1} cm, curl {h.CurlNow * 100f:F1} cm");
-        g.Grab(h.Mid);
+        Hold0(h, g, now, snapS);
+    }
+
+    /// <summary>The held ghost's start (a fresh grab, or the end of a peel): it follows the hand from here.</summary>
+    void Hold0(HandState h, Ghost g, float now, float snapS)
+    {
+        g.Grab(h.Mid, snapS);
         TakeHandful(h, g, now);
         factory.GuardOpaque(g, "grab"); // brief 38: the founder sees it ON LIFT: the paint state at the grab
         factory.DumpPaint(g, "grab");
@@ -536,6 +622,11 @@ public class GhostGrab : MonoBehaviour
     void Hold(HandState h, float now, float strength)
     {
         Ghost g = h.Held;
+        if (h.Peeling)
+        {
+            Peel(h, g, now);
+            return;
+        }
         float heldFor = now - h.HeldSince;
         if (heldFor >= 0.1f && heldFor <= 0.4f)
         {
@@ -836,7 +927,7 @@ public class GhostGrab : MonoBehaviour
         for (int i = 0; i < live.Count; i++)
         {
             Ghost g = live[i];
-            if (!g.Alive || g.Held || g.Flying || g.Burrowing || g.Trapped || g.Entombed || g.Smug) continue;
+            if (!g.Alive || g.Held || g.Flying || g.Burrowing || g.Trapped || g.Entombed || g.Smug || g.OnGlass || g.Latched) continue;
             float d = g.DistanceTo(at);
             if (d < best)
             {
@@ -888,7 +979,7 @@ public class GhostGrab : MonoBehaviour
             for (int i = 0; i < live.Count; i++)
             {
                 Ghost c = live[i];
-                if (c == main || !c.Alive || c.Held || c.Flying || c.Trapped || c.Entombed || c.Burrowing || (c.Smug && !c.Flickering)) continue;
+                if (c == main || !c.Alive || c.Held || c.Flying || c.Trapped || c.Entombed || c.Burrowing || c.OnGlass || (c.Smug && !c.Flickering)) continue;
                 if (h.Handful.Contains(c)) continue;
                 if ((c.transform.position - h.Mid).sqrMagnitude > 0.25f) continue;
                 float d = c.DistanceTo(h.Mid);
@@ -1160,6 +1251,14 @@ public class GhostGrab : MonoBehaviour
     {
         Ghost g = NearestAny(mid, out float d);
         string near = g != null ? $"{g.name} at {d * 100f:F1} cm (grab radius {GrabRadiusM * 100f:F1} cm)" : "no free ghost";
+        if (edge == "start")
+        {
+            // brief 40: what the lenient rule would take from this pinch, and how far off its ray
+            Ghost rg = RayPick(PalmOf(h, mid), mid, Travel(h, out float spd), spd, factory.HeadWorld, out RayHit rh);
+            near += rg != null ? $"; ray candidate {rg.name} {rh.Off * 100f:F1} cm off the {rh.Ray} ray (cone {rh.Cone * 100f:F0} cm, " +
+                                 $"{rh.Beyond * 100f:F1} cm beyond the fingers, reach {rh.Speed:F2} m/s along {rh.Travel.ToString("F2")})"
+                               : $"; no ray candidate within {coneM * 100f:F0}-{coneSlowM * 100f:F0} cm of the reach's rays";
+        }
         Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: pinch {edge}, strength {strength:F2} (grab {grabStrength:F2}, " +
                   $"release {releaseStrength:F2}, closed {byStrength}), gap {gap * 100f:F1} cm (proximity {proximityPinchM * 100f:F1}, " +
                   $"closed {byGap}), curl {h.CurlNow * 100f:F1} cm, nearest {near}, " +
@@ -1204,6 +1303,7 @@ public class GhostGrab : MonoBehaviour
             if (h.Handful[i] != null && h.Handful[i].Alive && h.Handful[i].Held) h.Handful[i].Drop(Vector3.zero, false);
         h.Handful.Clear();
         h.Held = null;
+        h.Peeling = false;
         h.SquishSince = -1f;
         if (h.Bubble != null) h.Bubble.gameObject.SetActive(false);
     }
@@ -1213,6 +1313,13 @@ public class GhostGrab : MonoBehaviour
     void Let(HandState h, Vector3 velocity)
     {
         Ghost g = h.Held;
+        if (h.Peeling)
+        {
+            if (g != null && g.Alive) g.PeelRelease();
+            h.Peeling = false;
+            h.Held = null;
+            return;
+        }
         bool talking = h.Bubble != null && h.Bubble.gameObject.activeSelf;
         bool isThrow0 = velocity.magnitude > throwSpeedMps;
         LetHandful(h, velocity, isThrow0); // brief 39: handful in, handful out
@@ -1235,6 +1342,356 @@ public class GhostGrab : MonoBehaviour
         g.Drop(velocity, isThrow);
         factory.GuardOpaque(g, "release");
         factory.DumpPaint(g, isThrow ? "release (throw)" : "release (drop)");
+    }
+
+    // ---------------------------------------------------------------- brief 40: the lenient grasp
+
+    /// <summary>The palm: 40% of the way from the wrist to the pinch point (the pinch point itself without a wrist).</summary>
+    static Vector3 PalmOf(HandState h, Vector3 mid) => h.Wrist != null ? Vector3.Lerp(h.Wrist.position, mid, 0.4f) : mid;
+
+    /// <summary>The reach vector: the pinch point's travel over reachWindowS, and its speed.</summary>
+    static Vector3 Travel(HandState h, out float speed)
+    {
+        speed = 0f;
+        if (h.Reach.Count < 2) return Vector3.zero;
+        Sample a = h.Reach[0], b = h.Reach[h.Reach.Count - 1];
+        float dt = b.T - a.T;
+        Vector3 v = b.Pos - a.Pos;
+        speed = dt > 1e-4f ? v.magnitude / dt : 0f;
+        return v;
+    }
+
+    static float RayOff(Vector3 o, Vector3 dir, Vector3 c, float r, Vector3 mid, out float beyond)
+    {
+        float t = Vector3.Dot(c - o, dir);
+        beyond = t - Vector3.Dot(mid - o, dir);
+        return Mathf.Max(0f, (c - (o + dir * t)).magnitude - r);
+    }
+
+    /// <summary>
+    /// Brief 40, reach intent: the free ghost nearest any of the reach's rays - the palm through the pinch point,
+    /// the pinch point along its travel (when it moved over 3 cm in reachWindowS), the eye through the pinch point
+    /// (what the player sees under their fingers) - whose visual bounds lie within the cone of the ray (coneM,
+    /// coneSlowM for a slow careful reach), ahead of the fingers or at most 12 cm short of them, and within
+    /// lenientMaxM of the pinch. Never a smug (intangible), held, flying, trapped or buried one.
+    /// </summary>
+    Ghost RayPick(Vector3 palm, Vector3 mid, Vector3 travel, float speed, Vector3 eye, out RayHit hit)
+    {
+        hit = default;
+        float cone = speed < slowReachMps ? coneSlowM : coneM;
+        hit.Cone = cone;
+        hit.Speed = speed;
+        hit.Travel = travel;
+        Vector3 pd = mid - palm, ed = mid - eye;
+        bool hasPalm = pd.sqrMagnitude > 1e-6f, hasReach = travel.sqrMagnitude > 0.03f * 0.03f, hasEye = ed.sqrMagnitude > 1e-6f;
+        if (hasPalm) pd.Normalize();
+        if (hasEye) ed.Normalize();
+        Vector3 td = hasReach ? travel.normalized : Vector3.zero;
+        float best = float.PositiveInfinity;
+        IReadOnlyList<Ghost> live = factory.Live;
+        for (int i = 0; i < live.Count; i++)
+        {
+            Ghost g = live[i];
+            if (!g.Alive || g.Held || g.Flying || g.Trapped || g.Entombed || (g.Smug && !g.Flickering)) continue;
+            Vector3 c = g.Centre;
+            if ((c - mid).sqrMagnitude > lenientMaxM * lenientMaxM) continue;
+            float r = 0.5f * g.HeightM < g.VisualHalfWidth ? 0.5f * g.HeightM : g.VisualHalfWidth;
+            float po = -1f, ro = -1f, eo = -1f, pb = 0f, rb = 0f, eb = 0f;
+            if (hasPalm) po = RayOff(palm, pd, c, r, mid, out pb);
+            if (hasReach) ro = RayOff(mid, td, c, r, mid, out rb);
+            if (hasEye) eo = RayOff(eye, ed, c, r, mid, out eb);
+            for (int k = 0; k < 3; k++)
+            {
+                float off = k == 0 ? po : k == 1 ? ro : eo;
+                float bey = k == 0 ? pb : k == 1 ? rb : eb;
+                if (off < 0f || off > cone || bey < -0.12f) continue;
+                float score = off + 0.2f * Mathf.Abs(bey); // nearest the ray first, then nearest the fingers along it
+                if (score >= best) continue;
+                best = score;
+                hit.G = g;
+                hit.Ray = k == 0 ? "palm" : k == 1 ? "reach" : "eye";
+                hit.Off = off;
+                hit.Beyond = bey;
+                hit.PalmOff = po;
+                hit.ReachOff = ro;
+                hit.EyeOff = eo;
+            }
+        }
+        return hit.G;
+    }
+
+    /// <summary>A fresh pinch took nothing while a free ghost was within fairMissM: every number needed to tune the cone.</summary>
+    void LogMiss(HandState h, Vector3 mid, float now)
+    {
+        Ghost g = NearestAny(mid, out float d);
+        if (g == null || d > fairMissM) return;
+        Misses++;
+        Vector3 palm = PalmOf(h, mid);
+        Vector3 travel = Travel(h, out float spd);
+        Vector3 eye = factory.HeadWorld;
+        Vector3 c = g.Centre;
+        float r = Mathf.Min(0.5f * g.HeightM, g.VisualHalfWidth);
+        float po = (mid - palm).sqrMagnitude > 1e-6f ? RayOff(palm, (mid - palm).normalized, c, r, mid, out float pb) : -1f;
+        float ro = travel.sqrMagnitude > 9e-4f ? RayOff(mid, travel.normalized, c, r, mid, out float rb) : -1f;
+        float eo = RayOff(eye, (mid - eye).normalized, c, r, mid, out float eb);
+        string why = g.Smug && !g.Flickering ? "smug (intangible by design)" : g.Latched ? "climbing the player" : g.OnGlass ? "on the glass" : "outside every ray's cone";
+        Debug.Log($"[GOLIATH miss] {Side(h)} t={now:F2}: pinch at {mid.ToString("F3")} took nothing; nearest {g.name} centre {c.ToString("F3")} " +
+                  $"{d * 100f:F1} cm from its visual bounds (half-width {r * 100f:F1} cm), {g.Where}; palm {palm.ToString("F3")}, eye {eye.ToString("F3")}, " +
+                  $"reach {travel.ToString("F3")} at {spd:F2} m/s; off the palm ray {po * 100f:F1} cm, reach ray {ro * 100f:F1} cm, eye ray {eo * 100f:F1} cm " +
+                  $"(cone {(spd < slowReachMps ? coneSlowM : coneM) * 100f:F0} cm); why: {why}; {Misses} misses this session");
+    }
+
+    /// <summary>Brief 40, the peel: the pinch drags; the ghost stretches off the lens toward it, tacky; past peelM
+    /// it comes free with a squelch and is a held ghost like any other.</summary>
+    void Peel(HandState h, Ghost g, float now)
+    {
+        if (g == null || !g.Alive || !g.OnGlass)
+        {
+            Detach(h);
+            return;
+        }
+        float k = Vector3.Distance(h.Mid, h.PeelFrom) / Mathf.Max(peelM, 1e-3f);
+        g.PeelPull(h.Mid, k);
+        if (logPinches && now >= h.NextHoldLog)
+        {
+            h.NextHoldLog = now + logHoldEveryS;
+            Debug.Log($"[GOLIATH glass] {Side(h)} t={now:F2}: peeling {g.name}: {k * 100f:F0}% ({Vector3.Distance(h.Mid, h.PeelFrom) * 100f:F1} of {peelM * 100f:F0} cm)");
+        }
+        if (k < 1f) return;
+        h.Peeling = false;
+        h.GapAtGrab = h.Gap;
+        h.GapHist.Clear();
+        h.ContactFrames = 0;
+        h.PeakP = 0f;
+        h.HeldSince = now;
+        h.CurlAtGrab = h.CurlNow;
+        h.GapSum = 0f;
+        h.GapN = 0;
+        h.GapMin = h.Gap;
+        h.GapMax = h.Gap;
+        h.SquishSince = -1f;
+        h.NextHoldLog = now + logHoldEveryS;
+        Debug.Log($"[GOLIATH glass] {Side(h)} t={now:F2}: {g.name} comes OFF the glass after {now - h.HeldSince:F1} s of peel: held");
+        Hold0(h, g, now, 0.08f);
+    }
+
+    // ---------------------------------------------------------------- brief 40: the soak (adb extra goliath_b40)
+
+    HandState reachHand;
+
+    /// <summary>Brief 40, off-head: 20 synthetic reaches (8-15 cm off the ghost's visual bounds, in its direction),
+    /// the floor-clamp audit, the glass crawl, the pause on proximity, the peel. Logged "[GOLIATH b40] SOAK ...".</summary>
+    public IEnumerator Soak40()
+    {
+        yield return new WaitForSeconds(5f); // the room is read and the head is tracked
+        if (game != null) game.Soak(3);
+        yield return new WaitForSeconds(10f);
+        factory.LogStandoff("soak start");
+        yield return SoakReaches();
+        yield return SoakClamp();
+        yield return SoakGlass();
+        factory.LogStandoff("soak end");
+        Debug.Log($"[GOLIATH b40] SOAK done: {Misses} misses, {LenientTakes} lenient takes, {Ghost.ClampsTotal} floor clamps since launch");
+    }
+
+    IEnumerator SoakReaches()
+    {
+        var rnd = new System.Random(40);
+        int captured = 0, lenient = 0;
+        float worstSnap = 0f;
+        reachHand = reachHand ?? new HandState();
+        HandState h = reachHand;
+        Transform head = recognizer != null ? recognizer.Head : null;
+        for (int i = 0; i < 20; i++)
+        {
+            Ghost g = null;
+            for (int tries = 0; tries < 40 && g == null; tries++)
+            {
+                g = SoakPick(out _);
+                if (g == null) yield return new WaitForSeconds(0.25f);
+            }
+            if (g == null) { Debug.Log($"[GOLIATH b40] SOAK reach {i + 1}/20: no free ghost"); continue; }
+            Vector3 eye = factory.HeadWorld;
+            Vector3 c = g.Centre;
+            // the hand comes from the chest toward the ghost; it closes 8-15 cm off the ghost's visual bounds, short of
+            // it or beside it (up to 60 degrees off the reach line), the reach fast or slow and careful
+            Vector3 start = eye + Vector3.down * 0.35f + (head != null ? Flat(head.forward) : Vector3.forward) * 0.15f;
+            Vector3 d = c - start;
+            if (d.sqrMagnitude < 1e-4f) d = Vector3.forward;
+            d.Normalize();
+            Vector3 side = Vector3.Cross(d, Vector3.up);
+            if (side.sqrMagnitude < 1e-4f) side = Vector3.right;
+            side.Normalize();
+            Vector3 up = Vector3.Cross(side, d);
+            float ang = (float)(rnd.NextDouble() * 2.0 - 1.0) * 60f * Mathf.Deg2Rad;
+            float roll = (float)(rnd.NextDouble() * Mathf.PI * 2.0);
+            Vector3 lateral = side * Mathf.Cos(roll) + up * Mathf.Sin(roll);
+            Vector3 u = (-d * Mathf.Cos(ang) + lateral * Mathf.Sin(ang)).normalized;
+            float want = 0.08f + 0.07f * (float)rnd.NextDouble();
+            Vector3 p = c + u * (want + 0.02f);
+            for (int it = 0; it < 12; it++) p += u * (want - g.DistanceTo(p)); // settle on exactly `want` off the bounds
+            float off = g.DistanceTo(p);
+            bool slow = i % 2 == 1;
+            float spd = slow ? 0.25f : 0.9f;
+            Vector3 travel = d * spd * reachWindowS;
+            Vector3 palm = p - d * 0.08f;
+            h.Mid = p;
+            h.Gap = 0.015f;
+            h.CurlNow = 0.16f;
+            // the real capture rule: the plain radius and the assist first, then the lenient rays
+            Ghost pick = Nearest(h, p, out float gd, out float ru, out Ghost smug);
+            RayHit rh = default;
+            if (pick == null && smug == null) pick = RayPick(palm, p, travel, spd, eye, out rh);
+            if (pick == null)
+            {
+                Debug.Log($"[GOLIATH b40] SOAK reach {i + 1}/20: {g.name} MISSED: pinch {off * 100f:F1} cm off its bounds, {ang * Mathf.Rad2Deg:F0} deg off the reach line, nothing in any cone");
+                continue;
+            }
+            gd = pick.DistanceTo(p);
+            float t0 = Time.unscaledTime;
+            Take(h, pick, gd, ru, gd > GrabRadiusM, 0.9f, true, false, t0, rh);
+            soakHand = h;
+            float landed = -1f;
+            while (Time.unscaledTime - t0 < 0.4f && h.Held == pick && pick.Alive)
+            {
+                h.Mid = p;
+                SoakStep(h);
+                yield return null;
+                if (landed < 0f && !pick.Snapping && (pick.Centre - p).magnitude < 0.02f) landed = Time.unscaledTime - t0;
+            }
+            bool ok = pick == g && landed >= 0f;
+            if (ok) captured++;
+            if (rh.G == pick) lenient++;
+            worstSnap = Mathf.Max(worstSnap, landed);
+            Debug.Log($"[GOLIATH b40] SOAK reach {i + 1}/20 ({(slow ? "slow" : "fast")}): {g.name} pinched {off * 100f:F1} cm off its visual bounds, " +
+                      $"{ang * Mathf.Rad2Deg:F0} deg off the reach line -> {(pick == g ? "CAPTURED" : "took " + pick.name + " instead")} " +
+                      $"{(rh.G == pick ? $"by the lenient {rh.Ray} ray ({rh.Off * 100f:F1} cm off it, cone {rh.Cone * 100f:F0})" : gd <= GrabRadiusM ? "in reach" : "by the assist")}, " +
+                      $"in the grip after {(landed >= 0f ? (landed * 1000f).ToString("F0") + " ms" : "NEVER")}");
+            if (h.Held != null) Let(h, Vector3.zero); // a plain drop: unhurt
+            soakHand = null;
+            yield return new WaitForSeconds(0.5f);
+        }
+        Debug.Log($"[GOLIATH b40] SOAK reaches {(captured == 20 ? "PASSED" : "FAILED")}: {captured}/20 captured ({lenient} by the lenient rays), " +
+                  $"slowest into the grip {worstSnap * 1000f:F0} ms (promise {snapMaxS * 1000f:F0} ms + a frame)");
+    }
+
+    /// <summary>The floor audit: 10 s of every floor-bound ghost's feet against the floor plane, frame by frame, with
+    /// a throw landing in the middle; repeated clamps are logged by the ghosts themselves.</summary>
+    IEnumerator SoakClamp()
+    {
+        int clamps0 = Ghost.ClampsTotal, frames = 0, samples = 0, under = 0;
+        float lowest = float.PositiveInfinity;
+        string lowestWho = "";
+        float t0 = Time.unscaledTime;
+        bool thrown = false;
+        Ghost flung = null;
+        while (Time.unscaledTime - t0 < 10f)
+        {
+            if (!thrown && Time.unscaledTime - t0 > 2f)
+            {
+                thrown = true;
+                flung = SoakPick(out Vector3 at);
+                if (flung != null)
+                {
+                    var h = new HandState();
+                    SoakTake(h, flung, at + Vector3.up * 0.3f);
+                    Let(h, Vector3.zero); // dropped from head height (unhurt): it must land ON the floor, not in it
+                    soakHand = null;
+                    Debug.Log($"[GOLIATH b40] SOAK clamp: {flung.name} dropped from {at.y + 0.3f - factory.FloorY:F2} m");
+                }
+            }
+            IReadOnlyList<Ghost> live = factory.Live;
+            for (int i = 0; i < live.Count; i++)
+            {
+                Ghost g = live[i];
+                if (!g.FloorBound) continue;
+                float f = g.FeetAboveFloor;
+                samples++;
+                if (f < -0.001f) under++;
+                if (f < lowest) { lowest = f; lowestWho = g.name + " " + g.Where; }
+            }
+            frames++;
+            yield return null;
+        }
+        string landed = flung != null && flung.Alive ? $"; the slammed one stands {flung.FeetAboveFloor * 1000f:F1} mm above the floor ({flung.Where})" : "";
+        Debug.Log($"[GOLIATH b40] SOAK clamp {(under == 0 ? "PASSED" : "FAILED")}: {samples} feet samples over {frames} frames, {under} under the floor plane " +
+                  $"{factory.FloorY:F3}; lowest {lowest * 1000f:F1} mm ({lowestWho}); {Ghost.ClampsTotal - clamps0} clamps fired{landed}");
+    }
+
+    /// <summary>A climber tops out onto the glass (SHOT), the headset comes off (it freezes mid-crawl, the horde
+    /// with it, nothing spawns), goes back on, and a synthetic pinch peels it off (SHOT mid-peel).</summary>
+    IEnumerator SoakGlass()
+    {
+        Ghost g = null;
+        for (int tries = 0; tries < 40 && g == null; tries++)
+        {
+            g = SoakPick(out _);
+            if (g != null && (g.Locomotion != Ghost.Loco.Walk || g.Archer)) g = null;
+            if (g == null) yield return new WaitForSeconds(0.25f);
+        }
+        if (g == null) { Debug.Log("[GOLIATH b40] SOAK glass: no walker to climb"); yield break; }
+        g.SoakGlassClimb();
+        Debug.Log($"[GOLIATH b40] SOAK glass: {g.name} latched onto the player at bite height with a glass slot: climbing to the top");
+        float t0 = Time.unscaledTime;
+        while (g != null && g.Alive && !g.OnGlass && Time.unscaledTime - t0 < 20f) yield return null;
+        if (g == null || !g.Alive || !g.OnGlass) { Debug.Log("[GOLIATH b40] SOAK glass FAILED: it never reached the glass"); yield break; }
+        Debug.Log($"[GOLIATH b40] SOAK glass: {g.name} on the glass after {Time.unscaledTime - t0:F1} s: SHOT glass now");
+        yield return new WaitForSecondsRealtime(4f);
+
+        // the pause: proximity off
+        IReadOnlyList<Ghost> live = factory.Live;
+        var before = new List<Vector3>();
+        var who = new List<Ghost>();
+        for (int i = 0; i < live.Count; i++) { who.Add(live[i]); before.Add(live[i].transform.localPosition); }
+        Vector2 uv0 = g.GlassUV;
+        int n0 = live.Count;
+        if (game != null) game.SoakProximity("soak: proximity off (headset off)");
+        yield return new WaitForSecondsRealtime(0.1f);
+        Vector2 uv1 = g.GlassUV;
+        for (int i = 0; i < who.Count; i++) before[i] = who[i] != null ? who[i].transform.localPosition : before[i];
+        int lives0 = game != null ? game.Lives : 0;
+        yield return new WaitForSecondsRealtime(4f);
+        float moved = 0f;
+        for (int i = 0; i < who.Count; i++)
+            if (who[i] != null && who[i].Alive) moved = Mathf.Max(moved, (who[i].transform.localPosition - before[i]).magnitude);
+        float uvMoved = (g.GlassUV - uv1).magnitude;
+        bool frozen = moved < 1e-4f && uvMoved < 1e-5f && factory.Live.Count == n0 && GameManager.Paused && AudioListener.pause;
+        Debug.Log($"[GOLIATH b40] SOAK pause {(frozen ? "PASSED" : "FAILED")}: 4 s off-head: {who.Count} ghosts moved at most {moved * 1000f:F2} mm, " +
+                  $"the glass crawler {uvMoved * 1000f:F3} mm on the lens (crawled {(uv1 - uv0).magnitude * 1000f:F1} mm before), live {n0} -> {factory.Live.Count} (no spawn), " +
+                  $"lives {lives0} -> {(game != null ? game.Lives : 0)}, paused {GameManager.Paused}, audio paused {AudioListener.pause}");
+        if (game != null) game.SoakProximity(null);
+        yield return new WaitForSecondsRealtime(1.5f);
+        Debug.Log($"[GOLIATH b40] SOAK resume: the glass crawler moved {(g.GlassUV - uv1).magnitude * 1000f:F1} mm on the lens in 1.5 s after wear; paused {GameManager.Paused}");
+
+        // the peel
+        if (!g.Alive || !g.OnGlass) { Debug.Log("[GOLIATH b40] SOAK peel FAILED: the crawler left the glass first"); yield break; }
+        Transform head = recognizer != null ? recognizer.Head : null;
+        var hp = new HandState { Mid = g.Centre, Gap = 0.015f, CurlNow = 0.16f };
+        Take(hp, g, g.DistanceTo(hp.Mid), float.PositiveInfinity, false, 0.9f, true, false, Time.unscaledTime);
+        soakHand = hp;
+        Vector3 from = hp.Mid;
+        Vector3 pull = head != null ? (head.forward * 0.6f - head.up * 0.8f).normalized : Vector3.down;
+        float p0 = Time.unscaledTime;
+        bool shot = false;
+        while (hp.Peeling && g.Alive && Time.unscaledTime - p0 < 12f)
+        {
+            float t = Time.unscaledTime - p0;
+            // drag 60% of the peel in 0.6 s, hold there 4 s (the mid-peel shot), then finish it
+            float dist = t < 0.6f ? peelM * 0.6f * (t / 0.6f) : t < 4.6f ? peelM * 0.6f : peelM * (0.6f + (t - 4.6f) * 1.2f);
+            hp.Mid = from + pull * dist;
+            if (!shot && t >= 0.9f)
+            {
+                shot = true;
+                Debug.Log($"[GOLIATH b40] SOAK peel: {g.name} stretched 60% off the glass: SHOT mid-peel now");
+            }
+            SoakStep(hp);
+            yield return null;
+        }
+        bool peeled = g.Alive && g.Held && hp.Held == g && !g.OnGlass;
+        for (int i = 0; i < 30 && peeled; i++) { SoakStep(hp); yield return null; }
+        Debug.Log($"[GOLIATH b40] SOAK peel {(peeled ? "PASSED" : "FAILED")}: {g.name} {(peeled ? "peeled off the glass into the hand" : "still " + g.Where)}");
+        if (hp.Held != null) Let(hp, Vector3.zero);
+        soakHand = null;
     }
 
     void ShowBubble(HandState h, string line)

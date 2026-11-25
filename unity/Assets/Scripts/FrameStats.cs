@@ -6,11 +6,11 @@ using UnityEngine;
 /// </summary>
 public static class FrameCost
 {
-    public const int Voice = 0, Trap = 1, Ward = 2, Grave = 3, Halloween = 4, Arrows = 5, Smug = 6, Scan = 7, Squeeze = 8, Ghosts = 9;
-    public static readonly string[] Names = { "voice", "trap", "ward", "grave", "halloween+bats", "arrows", "smug roast", "scan offer+audit", "squeeze", "ghost updates" };
-    public static readonly long[] Ticks = new long[10];
-    public static readonly long[] Peak = new long[10];
-    static readonly long[] frame = new long[10];
+    public const int Voice = 0, Trap = 1, Ward = 2, Grave = 3, Halloween = 4, Arrows = 5, Smug = 6, Scan = 7, Squeeze = 8, Ghosts = 9, Touch = 10;
+    public static readonly string[] Names = { "voice", "trap", "ward", "grave", "halloween+bats", "arrows", "smug roast", "scan offer+audit", "squeeze", "ghost updates", "hand touch+palm" };
+    public static readonly long[] Ticks = new long[11];
+    public static readonly long[] Peak = new long[11];
+    static readonly long[] frame = new long[11];
     static int frameNo = -1;
 
     public static void Add(int id, long ticks)
@@ -102,6 +102,27 @@ public class FrameStats : MonoBehaviour
                 // Brief 34: -e goliath_b34 1: play starts (endless lives) and every new behaviour is placed in view
                 string b34 = intent.Call<string>("getStringExtra", "goliath_b34");
                 if (!string.IsNullOrEmpty(b34)) StartCoroutine(B34());
+                // Brief 28: -e goliath_argue 1: a scripted utterance through the whole local-AI chain (VAD, whisper, LLM, piper)
+                string argue = intent.Call<string>("getStringExtra", "goliath_argue");
+                if (!string.IsNullOrEmpty(argue))
+                {
+                    GhostArgue ga = GetComponent<GhostArgue>();
+                    if (ga != null) StartCoroutine(ga.Soak());
+                }
+                // Brief 40: -e goliath_b40 1: 20 synthetic reaches, the floor-clamp audit, the glass crawl, the pause, the peel
+                string b40 = intent.Call<string>("getStringExtra", "goliath_b40");
+                if (!string.IsNullOrEmpty(b40))
+                {
+                    GhostGrab gg = GetComponent<GhostGrab>();
+                    if (gg != null) StartCoroutine(gg.Soak40());
+                }
+                // Brief 39: -e goliath_b39 1: the glove over a held ghost, a dent, 3 riders on a still palm, a handful thrown
+                string b39 = intent.Call<string>("getStringExtra", "goliath_b39");
+                if (!string.IsNullOrEmpty(b39))
+                {
+                    HandTouch touch = GetComponent<HandTouch>();
+                    if (touch != null) touch.Soak39();
+                }
             }
         }
         catch (System.Exception e)

@@ -109,6 +109,13 @@ public class FrameStats : MonoBehaviour
                     GhostArgue ga = GetComponent<GhostArgue>();
                     if (ga != null) StartCoroutine(ga.Soak());
                 }
+                // Brief 40: -e goliath_b40 1: 20 synthetic reaches, the floor-clamp audit, the glass crawl, the pause, the peel
+                string b40 = intent.Call<string>("getStringExtra", "goliath_b40");
+                if (!string.IsNullOrEmpty(b40))
+                {
+                    GhostGrab gg = GetComponent<GhostGrab>();
+                    if (gg != null) StartCoroutine(gg.Soak40());
+                }
                 // Brief 39: -e goliath_b39 1: the glove over a held ghost, a dent, 3 riders on a still palm, a handful thrown
                 string b39 = intent.Call<string>("getStringExtra", "goliath_b39");
                 if (!string.IsNullOrEmpty(b39))

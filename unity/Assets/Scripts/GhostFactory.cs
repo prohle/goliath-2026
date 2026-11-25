@@ -90,6 +90,15 @@ public class GhostFactory : MonoBehaviour
     [Tooltip("At most this many ghosts on the player at once; the rest wait at waitReachM, watching.")]
     [SerializeField] int maxClimbers = 4;
     [SerializeField] float waitReachM = 0.55f;
+    [Tooltip("Brief 40, the founder: floor ghosts end up inside full arm reach. Horizontal distance from the head; a floor " +
+             "ghost never stands, lures, waits or idles farther out (elevated ghosts, archers and fleeing ones are exempt).")]
+    [SerializeField] float armReachM = 0.75f;
+    [Tooltip("Brief 40, the glass crawl: at most this many ghosts on the headset's front glass at once...")]
+    [SerializeField] int maxGlass = 2;
+    [Tooltip("...a climber at bite height tops out onto the glass instead with this chance, when a slot is free...")]
+    [SerializeField] float glassChance = 0.35f;
+    [Tooltip("...and no sooner than this after the last one latched.")]
+    [SerializeField] float glassEveryS = 15f;
     [Tooltip("A ghost walking off furniture within this horizontal distance of the player leaps at them...")]
     [SerializeField] float leapMaxM = 1.6f;
     [Tooltip("...when the drop is at least this deep (a table, a seat; not a kerb in the mesh).")]
@@ -303,6 +312,24 @@ public class GhostFactory : MonoBehaviour
     Material litShared;
     Material glowShared;
     Material voidShared;
+    Material sceneryVoid;
+
+    /// <summary>Brief 39, no alpha on a living monster: the eye and void slots draw with GOLIATH/Monster Glow
+    /// (opaque, Geometry+1, Blend Off, ZWrite On). Missing shader: URP/Unlit forced opaque, logged loud.</summary>
+    Material MonsterGlow(string role)
+    {
+        Shader s = Shader.Find("GOLIATH/Monster Glow");
+        Material m;
+        if (s != null) m = new Material(s) { renderQueue = 2001, name = "Monster " + role };
+        else
+        {
+            Debug.LogError($"[GOLIATH opaque] GOLIATH/Monster Glow missing from the build: the {role} slot falls back to URP/Unlit forced opaque");
+            m = new Material(unlitMaterial) { name = "Monster " + role + " (fallback)" };
+            if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 0f);
+            RestoreOpaque(m);
+        }
+        return m;
+    }
     Material vertexShared;
     Transform horde;
     FlickRecognizer recognizer;
@@ -340,7 +367,7 @@ public class GhostFactory : MonoBehaviour
     /// <summary>Brief 26: game over. The horde stays where it is, watching; nothing marches or attacks.</summary>
     public bool Frozen { get; set; }
     /// <summary>The march multiplier every ghost applies: the gear's speed, 0 while frozen.</summary>
-    public float MarchK => Frozen ? 0f : SpeedMul;
+    public float MarchK => Frozen || GameManager.Paused ? 0f : SpeedMul;
     public float AttackCooldownS => attackCooldownS / Mathf.Max(SpeedMul, 0.1f);
     public float RecoilUpMps => recoilUpMps;
     public float PlayerRadiusM => playerRadiusM;
@@ -348,6 +375,24 @@ public class GhostFactory : MonoBehaviour
     /// <summary>Brief 31: metres above the floor where a climber bites (never under 0.5 m).</summary>
     public float BiteHeightM => Mathf.Max(biteHeightK * (HeadLocal.y - FloorY), 0.5f);
     public float WaitReachM => waitReachM;
+    /// <summary>Brief 40: the floor ghosts' arm-reach envelope, horizontal metres from the head.</summary>
+    public float ArmReachM => armReachM;
+    /// <summary>Brief 40: ghosts on the headset's front glass now (counted each frame, plus this frame's new ones).</summary>
+    public int GlassCount { get; private set; }
+    float glassLastAt = -1e9f;
+    /// <summary>Brief 40: a climber at bite height asks; true takes a glass slot (it climbs on to the lens).
+    /// force: the soak (no roll, no spacing).</summary>
+    public bool TryGlass(bool force = false)
+    {
+        if (GlassCount >= maxGlass) return false;
+        float now = Time.unscaledTime;
+        if (!force && (now - glassLastAt < glassEveryS || UnityEngine.Random.value >= glassChance)) return false;
+        glassLastAt = now;
+        GlassCount++;
+        return true;
+    }
+    /// <summary>Brief 40: the head (the HMD's tracked pose, the centre eye) the glass crawlers are parented to.</summary>
+    public Transform HeadTransform => recognizer != null ? recognizer.Head : null;
     public float LeapMaxM => leapMaxM;
     public float LeapMinDropM => leapMinDropM;
     public float DropRadiusM => dropRadiusM;
@@ -660,15 +705,15 @@ public class GhostFactory : MonoBehaviour
         }
         litShared = new Material(ghostMaterial);
         litShared.EnableKeyword("_EMISSION");
-        // Brief 31: opaque flesh on the URP/Lit fallback too (the crawler and the base bodies). It keeps the
-        // transparent-surface variant (the opaque one may be stripped from the build), drawn in the opaque range.
-        // Brief 38: and it no longer BLENDS at all: One/Zero on colour and alpha, so whatever alpha the
-        // variant computes, the body replaces what is behind it and the passthrough mask is 1.
+        // Brief 31: opaque flesh on the URP/Lit fallback too (the crawler and the base bodies). Brief 38: One/Zero.
+        // Brief 39, no alpha: M_Ghost is an opaque asset now (the opaque variant ships), and RestoreOpaque drops
+        // the transparent-surface keyword: no blend factor and no blend keyword on any living pixel.
         RestoreOpaque(litShared);
         litShared.renderQueue = 2450;
         if (litShared.HasProperty("_Smoothness")) litShared.SetFloat("_Smoothness", 0.22f); // matte flesh, no glassy highlight
-        glowShared = new Material(unlitMaterial);
-        voidShared = new Material(unlitMaterial);
+        glowShared = MonsterGlow("eye");
+        voidShared = MonsterGlow("void");
+        sceneryVoid = new Material(unlitMaterial); // brief 39: mounds and cracks keep their alpha fade (scenery, not a monster)
         if (vertexColourMaterial != null) vertexShared = new Material(vertexColourMaterial);
         else Debug.LogError("GhostFactory: Vertex Colour Material (M_GhostVC) is not assigned; creatures fall back to M_Ghost and render in their material colour only.");
 
@@ -681,10 +726,14 @@ public class GhostFactory : MonoBehaviour
 
     void Update()
     {
-        int climbers = 0;
+        int climbers = 0, glass = 0;
         for (int i = 0; i < live.Count; i++)
+        {
             if (live[i].Alive && live[i].Latched) climbers++;
+            if (live[i].Alive && (live[i].OnGlass || live[i].GlassBound)) glass++;
+        }
         ClimberCount = climbers;
+        GlassCount = glass;
         OpaqueTick();
         if (Mathf.Abs(ghostHeightM - targetHeightM) > 1e-5f)
             ghostHeightM = Mathf.SmoothDamp(ghostHeightM, targetHeightM, ref heightVel, resizeSmoothS, Mathf.Infinity, Time.unscaledDeltaTime);
@@ -833,7 +882,7 @@ public class GhostFactory : MonoBehaviour
         {
             if (mounds.Count >= moundPool) return;
             if (vertexShared == null) return;
-            m = GraveMound.Create(horde, vertexShared, voidShared);
+            m = GraveMound.Create(horde, vertexShared, sceneryVoid);
             mounds.Add(m);
         }
         m.Play(at, moundRadiusK * bodyHeight, moundHeightK * bodyHeight, riseDelayS, riseS);
@@ -850,8 +899,8 @@ public class GhostFactory : MonoBehaviour
             if (!cracks[i].Playing) { c = cracks[i]; break; }
         if (c == null)
         {
-            if (cracks.Count >= moundPool || voidShared == null) return;
-            c = WallCrack.Create(horde, voidShared);
+            if (cracks.Count >= moundPool || sceneryVoid == null) return;
+            c = WallCrack.Create(horde, sceneryVoid);
             cracks.Add(c);
         }
         c.Play(seam, normal, bodyHeight, riseDelayS, riseS * CrackRiseK);
@@ -909,6 +958,13 @@ public class GhostFactory : MonoBehaviour
         int hp = rec != null ? Mathf.Clamp(rec.hp, 1, 5) : 1;
         float meshK = (fromGlb ? meshScale : 1f) * size;
 
+        // Brief 40: nobody lives under the floor: a lure spot, an edge spot or a furniture miss under the floor plane
+        // stands on it instead (risers start under it by design: the mound clip-hides them; cracks are in a wall).
+        if (!rise && crackNormal == Vector3.zero && local.y < FloorY)
+        {
+            Debug.Log($"[GOLIATH clamp] spawn ({source}) {(FloorY - local.y) * 100f:F1} cm under the floor {FloorY:F2}: onto it");
+            local.y = FloorY;
+        }
         GameObject root = new GameObject(rec != null ? $"Ghost {rec.id:000} {rec.name}" : crawlerGlb ? "Ghost crawler" : "Ghost");
         root.transform.SetParent(horde, false);
         GameObject bodyGo = new GameObject("Body");
@@ -1125,8 +1181,8 @@ public class GhostFactory : MonoBehaviour
     /// Brief 38: a live ghost renders 100% opaque; the only transparency in its life is death's dither.
     /// Every body (lit) slot must draw in the opaque range (queue under 2500; alpha-clip is fine), with no
     /// blending and depth written; every slot of a settled ghost (not rising, cracking out or entombed)
-    /// must hold alpha 1 in its property block, and an eye or wound slot may only add to the passthrough
-    /// mask (alpha source One). A violation is logged and corrected on the spot. Returns the violations.
+    /// must hold alpha 1 in its property block. Brief 39: the same opaque rules for EVERY slot (eyes, glow,
+    /// void too) plus no transparent-surface keyword. A violation is logged and corrected on the spot.
     /// </summary>
     public int GuardOpaque(Ghost g, string why)
     {
@@ -1148,21 +1204,18 @@ public class GhostFactory : MonoBehaviour
             r.GetPropertyBlock(probe, i);
             float a = probe.isEmpty ? 1f : probe.GetColor(BaseColorId).a;
             string fault = null;
-            if (role == SlotRole.Lit)
-            {
-                if (m.renderQueue >= 2500) fault = "transparent queue";
-                else if (Blends(m)) fault = "alpha blend";
-                else if (m.HasProperty("_ZWrite") && m.GetFloat("_ZWrite") < 0.5f) fault = "no depth write";
-            }
-            else if (m.HasProperty("_SrcBlendAlpha") && m.GetFloat("_SrcBlendAlpha") != (float)UnityEngine.Rendering.BlendMode.One)
-                fault = "eye/wound slot thins the passthrough mask";
+            // Brief 39, no alpha: EVERY slot of a living monster (body, eyes, glow, void) draws in the opaque range,
+            // never blends, writes depth and carries no transparent-surface keyword.
+            if (m.renderQueue >= 2500) fault = "transparent queue";
+            else if (Blends(m)) fault = "alpha blend";
+            else if (m.HasProperty("_ZWrite") && m.GetFloat("_ZWrite") < 0.5f) fault = "no depth write";
+            else if (TransparentKeyword(m) is string kw) fault = "blend keyword " + kw;
             if (fault == null && settled && a < 0.999f) fault = "alpha below 1";
             if (fault == null) continue;
             bad++;
             Debug.LogWarning($"[GOLIATH opaque] VIOLATION {g.name} slot {i} ({role}, {m.shader.name}) queue={m.renderQueue} alpha={a:F3}: " +
                              $"{fault} (at {why}); restored opaque");
-            if (role == SlotRole.Lit) RestoreOpaque(m);
-            else if (m.HasProperty("_SrcBlendAlpha")) m.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
+            RestoreOpaque(m);
             repaint |= a < 0.999f;
         }
         if (repaint) g.ForceRepaint();
@@ -1175,15 +1228,27 @@ public class GhostFactory : MonoBehaviour
         m.HasProperty("_DstBlend") && m.GetFloat("_DstBlend") != (float)UnityEngine.Rendering.BlendMode.Zero ||
         m.HasProperty("_DstBlendAlpha") && m.GetFloat("_DstBlendAlpha") != (float)UnityEngine.Rendering.BlendMode.Zero;
 
-    /// <summary>A body material back to opaque: no blending, depth on, the opaque range.</summary>
+    static readonly string[] BlendKeywords = { "_SURFACE_TYPE_TRANSPARENT", "_ALPHAPREMULTIPLY_ON", "_ALPHAMODULATE_ON" };
+
+    /// <summary>Brief 39: the first transparent-surface keyword the material carries, null when none.</summary>
+    static string TransparentKeyword(Material m)
+    {
+        for (int i = 0; i < BlendKeywords.Length; i++)
+            if (m.IsKeywordEnabled(BlendKeywords[i])) return BlendKeywords[i];
+        return null;
+    }
+
+    /// <summary>A monster material back to opaque: no blending, depth on, the opaque range, no blend keyword.</summary>
     static void RestoreOpaque(Material m)
     {
+        for (int i = 0; i < BlendKeywords.Length; i++) m.DisableKeyword(BlendKeywords[i]);
+        if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 0f);
         if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
         if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.Zero);
         if (m.HasProperty("_SrcBlendAlpha")) m.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
         if (m.HasProperty("_DstBlendAlpha")) m.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.Zero);
         if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 1f);
-        if (m.renderQueue >= 2500) m.renderQueue = m.HasProperty("_DstBlend") ? 2450 : 2000;
+        if (m.renderQueue >= 2500) m.renderQueue = 2001;
     }
 
     /// <summary>Brief 38: every live ghost every opaqueCheckEveryS, and the invariant's clean (or not) log.</summary>
@@ -1234,6 +1299,32 @@ public class GhostFactory : MonoBehaviour
 
     /// <summary>Brief 26: a ghost arrived at the player. True when that was an attack (a life lost):
     /// the ghost hops back. False (not playing, frozen): it stands there and watches.</summary>
+    /// <summary>Brief 40: where the floor ghosts stand relative to the arm-reach envelope (logged at each wave
+    /// start and 10 s into it): the horizontal distance from the head of every ghost walking the floor.</summary>
+    public void LogStandoff(string when)
+    {
+        int n = 0, standing = 0, outside = 0, outsideStanding = 0, elevated = 0;
+        float min = float.PositiveInfinity, max = 0f, sum = 0f;
+        for (int i = 0; i < live.Count; i++)
+        {
+            Ghost g = live[i];
+            if (!g.FloorBound) continue;
+            if (!g.OnTheFloor || g.Archer) { elevated++; continue; }
+            float d = Flat(g.transform.localPosition - HeadLocal);
+            n++;
+            sum += d;
+            min = Mathf.Min(min, d);
+            max = Mathf.Max(max, d);
+            bool st = g.Standing;
+            if (st) standing++;
+            if (d > armReachM) { outside++; if (st) outsideStanding++; }
+        }
+        Debug.Log(n == 0 ? $"[GOLIATH reach] {when}: no ghost on the floor ({elevated} elevated/archers, exempt)"
+            : $"[GOLIATH reach] {when}: {n} floor ghosts {min:F2}-{max:F2} m from the head (mean {sum / n:F2}), envelope {armReachM:F2} m: " +
+              $"{standing} standing (stand-off), {outside} outside the envelope ({outsideStanding} of them standing still: must be 0), " +
+              $"{elevated} elevated/archers exempt");
+    }
+
     public bool Reached(Ghost g)
     {
         return game != null && game.GhostReached(g);

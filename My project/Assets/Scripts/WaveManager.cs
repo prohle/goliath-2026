@@ -121,6 +121,7 @@ public class WaveManager : MonoBehaviour
     GameManager game;
     int nextWitchWave = 2;
     float witchDue = -1f, covenDue = -1f;
+    float standoffDue = -1f; // brief 40: the floor stand-off log, 10 s into each wave
     bool covenDone;
     readonly System.Collections.Generic.List<float> spawnDist = new System.Collections.Generic.List<float>();
     int smugSpawned;
@@ -252,6 +253,8 @@ public class WaveManager : MonoBehaviour
                   $"{(walls ? $" ({crackShare * 100f:F0}% of them from wall cracks)" : " (no walls: floor only)")}, room {(room != null ? room.Source : "none")}; " +
                   $"far approach {farShare * 100f:F0}%, wall emergence {(walls ? wallShare * 100f : 0f):F0}%, smug {smugShare * 100f:F0}% (+ the five mini-bosses), " +
                   $"pumpkins {pumpkinShare * 100f:F0}%{(Wave >= nextWitchWave ? ", a witch" : "")}");
+        factory.LogStandoff($"wave {Wave} start");
+        standoffDue = 10f;
         if (Wave >= 2 && Wave >= nextWitchWave)
         {
             nextWitchWave = Wave + 2 + (rnd.Next() < 0.5f ? 1 : 0); // roughly one witch every 2-3 waves
@@ -281,6 +284,7 @@ public class WaveManager : MonoBehaviour
         float dtMs = Mathf.Min(Time.deltaTime * 1000f, 50f); // web main loop caps dt at 50 ms
         if (witchDue > 0f && (witchDue -= dtMs / 1000f) <= 0f) SpawnWitch(rnd.Next, false);
         if (covenDue > 0f && (covenDue -= dtMs / 1000f) <= 0f) SpawnCoven();
+        if (standoffDue > 0f && (standoffDue -= dtMs / 1000f) <= 0f) factory.LogStandoff($"wave {Wave}, 10 s in");
         if (pause > 0f)
         {
             pause -= dtMs;

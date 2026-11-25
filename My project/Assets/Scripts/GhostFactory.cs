@@ -90,6 +90,15 @@ public class GhostFactory : MonoBehaviour
     [Tooltip("At most this many ghosts on the player at once; the rest wait at waitReachM, watching.")]
     [SerializeField] int maxClimbers = 4;
     [SerializeField] float waitReachM = 0.55f;
+    [Tooltip("Brief 40, the founder: floor ghosts end up inside full arm reach. Horizontal distance from the head; a floor " +
+             "ghost never stands, lures, waits or idles farther out (elevated ghosts, archers and fleeing ones are exempt).")]
+    [SerializeField] float armReachM = 0.75f;
+    [Tooltip("Brief 40, the glass crawl: at most this many ghosts on the headset's front glass at once...")]
+    [SerializeField] int maxGlass = 2;
+    [Tooltip("...a climber at bite height tops out onto the glass instead with this chance, when a slot is free...")]
+    [SerializeField] float glassChance = 0.35f;
+    [Tooltip("...and no sooner than this after the last one latched.")]
+    [SerializeField] float glassEveryS = 15f;
     [Tooltip("A ghost walking off furniture within this horizontal distance of the player leaps at them...")]
     [SerializeField] float leapMaxM = 1.6f;
     [Tooltip("...when the drop is at least this deep (a table, a seat; not a kerb in the mesh).")]
@@ -358,7 +367,7 @@ public class GhostFactory : MonoBehaviour
     /// <summary>Brief 26: game over. The horde stays where it is, watching; nothing marches or attacks.</summary>
     public bool Frozen { get; set; }
     /// <summary>The march multiplier every ghost applies: the gear's speed, 0 while frozen.</summary>
-    public float MarchK => Frozen ? 0f : SpeedMul;
+    public float MarchK => Frozen || GameManager.Paused ? 0f : SpeedMul;
     public float AttackCooldownS => attackCooldownS / Mathf.Max(SpeedMul, 0.1f);
     public float RecoilUpMps => recoilUpMps;
     public float PlayerRadiusM => playerRadiusM;
@@ -366,6 +375,24 @@ public class GhostFactory : MonoBehaviour
     /// <summary>Brief 31: metres above the floor where a climber bites (never under 0.5 m).</summary>
     public float BiteHeightM => Mathf.Max(biteHeightK * (HeadLocal.y - FloorY), 0.5f);
     public float WaitReachM => waitReachM;
+    /// <summary>Brief 40: the floor ghosts' arm-reach envelope, horizontal metres from the head.</summary>
+    public float ArmReachM => armReachM;
+    /// <summary>Brief 40: ghosts on the headset's front glass now (counted each frame, plus this frame's new ones).</summary>
+    public int GlassCount { get; private set; }
+    float glassLastAt = -1e9f;
+    /// <summary>Brief 40: a climber at bite height asks; true takes a glass slot (it climbs on to the lens).
+    /// force: the soak (no roll, no spacing).</summary>
+    public bool TryGlass(bool force = false)
+    {
+        if (GlassCount >= maxGlass) return false;
+        float now = Time.unscaledTime;
+        if (!force && (now - glassLastAt < glassEveryS || UnityEngine.Random.value >= glassChance)) return false;
+        glassLastAt = now;
+        GlassCount++;
+        return true;
+    }
+    /// <summary>Brief 40: the head (the HMD's tracked pose, the centre eye) the glass crawlers are parented to.</summary>
+    public Transform HeadTransform => recognizer != null ? recognizer.Head : null;
     public float LeapMaxM => leapMaxM;
     public float LeapMinDropM => leapMinDropM;
     public float DropRadiusM => dropRadiusM;
@@ -699,10 +726,14 @@ public class GhostFactory : MonoBehaviour
 
     void Update()
     {
-        int climbers = 0;
+        int climbers = 0, glass = 0;
         for (int i = 0; i < live.Count; i++)
+        {
             if (live[i].Alive && live[i].Latched) climbers++;
+            if (live[i].Alive && (live[i].OnGlass || live[i].GlassBound)) glass++;
+        }
         ClimberCount = climbers;
+        GlassCount = glass;
         OpaqueTick();
         if (Mathf.Abs(ghostHeightM - targetHeightM) > 1e-5f)
             ghostHeightM = Mathf.SmoothDamp(ghostHeightM, targetHeightM, ref heightVel, resizeSmoothS, Mathf.Infinity, Time.unscaledDeltaTime);
@@ -927,6 +958,13 @@ public class GhostFactory : MonoBehaviour
         int hp = rec != null ? Mathf.Clamp(rec.hp, 1, 5) : 1;
         float meshK = (fromGlb ? meshScale : 1f) * size;
 
+        // Brief 40: nobody lives under the floor: a lure spot, an edge spot or a furniture miss under the floor plane
+        // stands on it instead (risers start under it by design: the mound clip-hides them; cracks are in a wall).
+        if (!rise && crackNormal == Vector3.zero && local.y < FloorY)
+        {
+            Debug.Log($"[GOLIATH clamp] spawn ({source}) {(FloorY - local.y) * 100f:F1} cm under the floor {FloorY:F2}: onto it");
+            local.y = FloorY;
+        }
         GameObject root = new GameObject(rec != null ? $"Ghost {rec.id:000} {rec.name}" : crawlerGlb ? "Ghost crawler" : "Ghost");
         root.transform.SetParent(horde, false);
         GameObject bodyGo = new GameObject("Body");
@@ -1261,6 +1299,32 @@ public class GhostFactory : MonoBehaviour
 
     /// <summary>Brief 26: a ghost arrived at the player. True when that was an attack (a life lost):
     /// the ghost hops back. False (not playing, frozen): it stands there and watches.</summary>
+    /// <summary>Brief 40: where the floor ghosts stand relative to the arm-reach envelope (logged at each wave
+    /// start and 10 s into it): the horizontal distance from the head of every ghost walking the floor.</summary>
+    public void LogStandoff(string when)
+    {
+        int n = 0, standing = 0, outside = 0, outsideStanding = 0, elevated = 0;
+        float min = float.PositiveInfinity, max = 0f, sum = 0f;
+        for (int i = 0; i < live.Count; i++)
+        {
+            Ghost g = live[i];
+            if (!g.FloorBound) continue;
+            if (!g.OnTheFloor || g.Archer) { elevated++; continue; }
+            float d = Flat(g.transform.localPosition - HeadLocal);
+            n++;
+            sum += d;
+            min = Mathf.Min(min, d);
+            max = Mathf.Max(max, d);
+            bool st = g.Standing;
+            if (st) standing++;
+            if (d > armReachM) { outside++; if (st) outsideStanding++; }
+        }
+        Debug.Log(n == 0 ? $"[GOLIATH reach] {when}: no ghost on the floor ({elevated} elevated/archers, exempt)"
+            : $"[GOLIATH reach] {when}: {n} floor ghosts {min:F2}-{max:F2} m from the head (mean {sum / n:F2}), envelope {armReachM:F2} m: " +
+              $"{standing} standing (stand-off), {outside} outside the envelope ({outsideStanding} of them standing still: must be 0), " +
+              $"{elevated} elevated/archers exempt");
+    }
+
     public bool Reached(Ghost g)
     {
         return game != null && game.GhostReached(g);

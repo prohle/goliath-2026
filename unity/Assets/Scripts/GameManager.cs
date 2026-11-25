@@ -102,6 +102,53 @@ public class GameManager : MonoBehaviour
     bool hudBuilt;
 
     public bool IsPlaying => state == State.Playing;
+
+    // ---------------------------------------------------------------- brief 40: the world waits for the player
+
+    /// <summary>Brief 40: the headset is off (its proximity sensor: OVRManager.isUserPresent). Every monster
+    /// freezes (Time.timeScale 0: no march, climb, attack, spawn or flight), the audio is paused to silence,
+    /// and it all resumes exactly where it was on wear. GhostReached refuses attacks while paused.</summary>
+    public static bool Paused { get; private set; }
+    float pausedAt;
+    float timeScaleWas = 1f;
+    string soakOff; // the soak's synthetic "headset off" (prox_close keeps the real sensor reading worn)
+
+    /// <summary>Brief 40, the soak: take the headset off (why != null) or put it back on (null).</summary>
+    public void SoakProximity(string why) => soakOff = why;
+
+    void PauseTick()
+    {
+        bool present = true;
+        string why = "proximity sensor: headset off";
+#if UNITY_ANDROID && !UNITY_EDITOR
+        present = OVRManager.instance == null || OVRManager.instance.isUserPresent;
+#endif
+        if (soakOff != null)
+        {
+            present = false;
+            why = soakOff;
+        }
+        if (!present == Paused) return;
+        if (!present)
+        {
+            Paused = true;
+            pausedAt = Time.unscaledTime;
+            timeScaleWas = Time.timeScale > 0f ? Time.timeScale : 1f;
+            Time.timeScale = 0f;
+            AudioListener.pause = true;
+            Debug.Log($"[GOLIATH pause] t={pausedAt:F2}: PAUSE ({why}): {factory.Live.Count} ghosts frozen where they are " +
+                      $"({factory.GlassCount} on the glass), waves held at wave {waves.Wave}, audio paused, state {state}");
+        }
+        else
+        {
+            Paused = false;
+            Time.timeScale = timeScaleWas;
+            AudioListener.pause = false;
+            Debug.Log($"[GOLIATH pause] t={Time.unscaledTime:F2}: RESUME on wear after {Time.unscaledTime - pausedAt:F1} s: " +
+                      $"{factory.Live.Count} ghosts carry on exactly where they stood, audio back");
+        }
+    }
+
     public int Score => score;
     public int Lives => lives;
 
@@ -329,7 +376,7 @@ public class GameManager : MonoBehaviour
     /// death. True when it cost a life (the ghost hops back); false outside play (it stands and watches).</summary>
     public bool GhostReached(Ghost g)
     {
-        if (!g.Alive || state != State.Playing) return false;
+        if (!g.Alive || state != State.Playing || Paused) return false;
         if (!soak) lives--;
         vignetteAt = Time.unscaledTime * 1000f;
         juice.LifeLost();
@@ -358,6 +405,7 @@ public class GameManager : MonoBehaviour
 
     void Update()
     {
+        PauseTick();
         if (!hudBuilt) BuildHud();
         if (!hudBuilt) return;
         float now = Time.unscaledTime * 1000f;
