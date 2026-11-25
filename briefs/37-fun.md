@@ -39,18 +39,40 @@ Runs after brief 34.
 - The pipe is translucent red glass with moving blood — creepy, diegetic, and readable from
   the corner of the eye. The wave counter and score stay top-right.
 
-## 3. The power brew (the founder's spell)
+## 3. The two-hand spells (the founder's spec, 25 Nov, replacing the old power brew)
 
-- **Palm up, hand open, still** → the brew begins: a small orb of pale fire grows in the open
-  palm over ~2.5 s (hum rising, motes spiralling in, the glove glowing) — cancel by closing the
-  hand early (safe, no cost).
-- **Flick/throw the charged hand** → the orb flies: a fat slow arc of force that **splats on
-  impact**: every ghost within ~40 cm is knocked flat and killed (the full kill juice, the
-  ground-shake), survivors flee screaming. A direct hit on a smug ghost breaks its smugness.
-- **Cost:** the brew drains a third of the blood pipe — it is a panic button, not a spam
-  weapon. Cooldown ~5 s. The witch is weak to it (knocked off her broom).
-- The orb's magic language matches the trap circle (pale-gold arcane glow) — one spell system
-  visually.
+> i get the tornado the bigger i hold my right hand power the bigger the tornado get, i can then
+> release it, it will help me suck all ghost in its part and destroy it (squished), when i open
+> the palm on the left hand side up, it will spawn a galaxy look alike and i can throw in a
+> direction and it will have a circumference sphere than destroy all touch (20 inches diameter).
+
+- **RIGHT palm-up open → the Tornado.** A twister spawns above the right palm and GROWS with
+  hold time (cap ~8 s: from a curl of wind to a proper narrow funnel, dust and motes spiralling
+  up it). Hold steady to charge; tilting or closing the hand cancels safely. **Release: the
+  tornado launches in the facing direction**, travels the room, and VACUUMS — every ghost
+  near its path is pulled in and squished (the kill juice per ghost, one burst pop per cluster
+  it catches), dissipating at the far wall or after ~5 s.
+- **LEFT palm-up open → the Galaxy.** A spiral galaxy swirls above the left palm — star-speckled
+  disc, slowly turning, unmistakably a little galaxy. Closing the hand and flinging throws it:
+  **on impact it blooms into a ~20-inch (50 cm) sphere of destruction** — a wave of violet
+  galactic light, and every ghost it touches dies. Cooldown ~8 s so it cannot be spammed.
+- **Both spells:** the magic language matches the trap circle (pale-gold arcane + starlight);
+  the gear cog keeps priority near its controls (a pinch near the cog is the gear, never a
+  spell); kills score style points (TORNADO +5/ghost, GALAXY +5/ghost); both work on smug
+  ghosts (they break smugness), and the witch is knocked off her broom by either.
+- No blood-pipe cost: the founder's spec charges by time (tornado) and cooldown (galaxy), not
+  health. The old "brew costs a third of the blood pipe" rule is DEAD.
+- Log charge/launch/impact (`[GOLIATH tornado]`, `[GOLIATH galaxy]`) with kill counts.
+
+## 4. The garlic must be findable; spawns respect the founder's floor
+
+- The founder reports not seeing the garlic in the current build: audit the ward spawn
+  (`[GOLIATH ward]` lines — did it spawn at all this build?), and enforce 35's placement rule
+  (in the initial gaze cone, softly glowing, HUD-named for 20 s). A ward that failed to spawn
+  logs WHY.
+- **All ghosts start at least 10 inches (25 cm) from the player** — the founder's floor.
+  Audit every spawn type's minimum distance (ring, edges, risers, walls, furniture, lures):
+  none may materialize closer than 25 cm to the head.
 
 ## 4. Style scoring (teach the verbs through play)
 
