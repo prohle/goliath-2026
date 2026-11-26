@@ -25,13 +25,13 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
-    - _CentreAlpha: 0.06
-    - _RimAlpha: 0.9
-    - _RimEdge: 0.5
+    - _CentreAlpha: 0.015
+    - _RimAlpha: 0.32
+    - _RimEdge: 0.55
     - _RimPower: 2.2
-    - _RimSoft: 0.14
+    - _RimSoft: 0.3
     m_Colors:
-    - _Color: {r: 0.05, g: 0.06, b: 0.08, a: 1}
-    - _RimColor: {r: 0.015, g: 0.018, b: 0.026, a: 1}
+    - _Color: {r: 0.92, g: 0.95, b: 1, a: 1}
+    - _RimColor: {r: 1, g: 1, b: 1, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

@@ -1494,12 +1494,12 @@ public class RoomScene : MonoBehaviour
 
     /// <summary>Where the gaze ray from eye along fwd meets a wall plane (inside its seam's span and height),
     /// for the showcase. False when it meets none within 4 m.</summary>
-    public bool GazeOnWall(Vector3 eye, Vector3 fwd, out Vector3 point, out Vector3 normal, out Vector3 along)
+    public bool GazeOnWall(Vector3 eye, Vector3 fwd, out Vector3 point, out Vector3 normal, out Vector3 along, float maxM = 4f)
     {
         point = default;
         normal = Vector3.forward;
         along = Vector3.right;
-        float best = 4f;
+        float best = maxM; // brief 44: the Director looks across the room, up to 9.5 m
         bool found = false;
         foreach (Wall w in wallList)
         {

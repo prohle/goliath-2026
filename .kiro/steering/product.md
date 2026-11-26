@@ -33,13 +33,18 @@ many engines, one ghost. Two artifacts:
   On the Quest, ghosts die only by: **throw** (released fast: 1 damage on landing), **squash** (an
   open hand pushed down onto it), **squish** (crushed in the hand that holds it), **pull-apart** (two
   hands hold it and tear), the **fist smash** (a fist pounded on the ground, radius, 3 s cooldown),
-  and, from brief 27, the trap and the burial. **The bare air flick is not a kill** - it draws a
+  and, from brief 27, the trap and the burial (brief 44: the grave is a swirling black hole on the floor; a
+  ghost dropped onto the rendered disc spirals in and dies). **The bare air flick is not a kill** - it draws a
   trail, nothing more. No other way to kill.
 - **Ghosts are individuals.** Each comes from its own corner of the room (never the same edge twice
   in a row), some rise out of the floor through a dirt mound, each hesitates on its own clock, and
   every free ghost watches the player's eyes (look down at the floor: the ghost there looks up).
-- **Arriving is an attack, never a death.** A ghost that reaches the player costs a life and hops
-  back. On the third life the horde stays, frozen and watching; a grab restarts. Never a mass delete.
+- **Arriving is an attack, never a death.** A ghost that reaches the player lands its attack and hops
+  back. Brief 44 (founder, 25 Nov): no lives, no game over, no restart, no vignette: an endless toy.
+- **The Combat Director (brief 44, the founder's spec).** Exactly 4 ghosts alive at a time (a spawn only
+  replaces a kill). One attack token (`availableTokens = 1`, two in the Climax): token-less ghosts stalk
+  at about 4 m and never charge. Spawns tear in (1.5 s) 5-9 m out, never under 2.5 m, inside the 180 deg
+  in front of the headset until the pacing feels good. Nothing blocks the view; no glass crawl.
 - **Three repel items, no more:** garlic, cross, grave - each an AoE knockback with its own cooldown,
   dropped at the cursor. They push, they never kill.
 - **Ghosts argue when lifted.** On the web: a frozen haiku corpus through the browser's speech
@@ -52,8 +57,8 @@ many engines, one ghost. Two artifacts:
   shouts get instant corpus replies, and a squish mid-word is the rudest interruption. Mic denied: the
   game runs without arguing. Replies are 1-2 sentences.
 - **Never build menus, levels or story.** No start button: the first grab starts. Endless waves,
-  one score. The one allowed control is **the gear**: an in-world cog on the left wrist, pinch it
-  for two sliders (ghost size 5-45 cm, default 11 cm; attack speed 0-2x). No screens, no overlays.
+  one score. The one allowed control is **the gear**: an in-world cog (brief 44: world-anchored
+  low-left in front of the player, no longer on the wrist), pinch it for two sliders (ghost size 5-45 cm, default 11 cm; attack speed 0-2x). No screens, no overlays.
 - **Never let a kill feel weak.** A kill squashes, shakes, thuds, and scores within 50 ms of the
   gesture. If juice is missing, the game is not done.
 - **Never claim the web build is the MR build.** The video shows the Quest footage; the URL is labelled
@@ -62,6 +67,5 @@ many engines, one ghost. Two artifacts:
 
 ## Voice
 
-One sentence of setup, then noise: "Grab one." No lore text on screen beyond the score, the wave and
-"GAME OVER — grab a ghost to restart". Ghosts are 11 cm by default and held near the face: every
+One sentence of setup, then noise: "Grab one." No lore text on screen beyond the score and the wave. Ghosts are 11 cm by default and held near the face: every
 detail must read at 30-40 cm.

@@ -9,17 +9,20 @@
 // hand mostly go through"): the body is all but clear (the real hand dominates) and the silhouette carries a crisp
 // dark outline: a smoothstep band of the Fresnel term (_RimEdge, _RimSoft) instead of a soft power falloff, dark,
 // no glow.
+// Brief 44 (the founder: "remove the dark rim... make it very faint nearly none existent... replace the dark rim around
+// the hand to be white and it should wrap around the hand accurately"): the body is near-invisible (1.5%), the rim a very
+// faint WHITE band (32%, soft), on the OVRHand skinned mesh itself (the tracked hand's own skin: the wrap is exact).
 Shader "GOLIATH/Ghost Hand"
 {
     Properties
     {
-        _Color("Glove Colour", Color) = (0.05, 0.06, 0.08, 1)
-        _RimColor("Boundary Colour", Color) = (0.015, 0.018, 0.026, 1)
-        _CentreAlpha("Centre Opacity", Range(0, 1)) = 0.06
-        _RimAlpha("Boundary Opacity", Range(0, 1)) = 0.9
+        _Color("Glove Colour", Color) = (0.92, 0.95, 1, 1)
+        _RimColor("Boundary Colour", Color) = (1, 1, 1, 1)
+        _CentreAlpha("Centre Opacity", Range(0, 1)) = 0.015
+        _RimAlpha("Boundary Opacity", Range(0, 1)) = 0.32
         _RimPower("Boundary Width (power, legacy)", Range(0.5, 8)) = 2.2
-        _RimEdge("Boundary Start (1 - N.V)", Range(0, 1)) = 0.5
-        _RimSoft("Boundary Softness", Range(0.01, 0.5)) = 0.14
+        _RimEdge("Boundary Start (1 - N.V)", Range(0, 1)) = 0.55
+        _RimSoft("Boundary Softness", Range(0.01, 0.5)) = 0.3
     }
     SubShader
     {

@@ -3,64 +3,66 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// Brief 27, the grave (the founder: "a hole to put them in and glide dirt on top to grave them"). At boot
-/// a dark rectangular pit opens in open floor in front of the player (four corner raycasts must all find
-/// the bare floor): inward-facing earth walls fading to black, a lumpy dirt rim, a leaning headstone at
-/// the far end and the spoil heap along one side. No collider: a ghost DROPPED (or thrown) whose feet
-/// come down inside the opening falls on in (Ghost.Entomb, cut at the floor line, out of sight, its
-/// gurgles muffled); one dropped beside it just lands. Then one slow horizontal pass of a flat palm over
-/// the pit (entering from one side, crossing at least closeAt of it, under passMaxH, under passMaxMps)
-/// slides a dirt layer across behind the hand; it closes into a mound with a thump: every ghost in it is
-/// buried - the full kill juice, the biggest shake (the signature kill). After holdS the mound sinks and
-/// the pit is open again. Logged as "[GOLIATH grave]".
+/// Brief 44, the grave is a black hole (the founder: "the blackhole so i can drop the ghosts it should look like a
+/// black hold swirling on a flat surface"; and "a hole for me to drop them in is not accurately placed"). It replaces
+/// brief 27's dirt pit and its palm pass.
+///
+/// At boot a swirling black hole opens on a flat, bare patch of floor in front of the player, in the gaze (the same
+/// search as the old pit: the centre and its rim must all hit the bare floor). Its look, all procedural and unlit:
+/// an outer shadow that darkens the floor around it, three accretion rings textured with a spiral of hot white-gold
+/// at the throat through violet to indigo at the rim, each turning at its own rate (inner fastest, so the arms shear
+/// into a vortex), a thin photon ring pulsing at the throat, and the event horizon: an opaque black funnel (a hole in
+/// the passthrough).
+///
+/// What you see is what you touch: the capture volume IS the rendered disc. A falling ghost (dropped or thrown) is
+/// taken the moment the bottom of its visual bounds comes down to the disc's plane with the centre of its footprint
+/// over the disc (within the rendered radius R plus a third of its own half-width: visibly on the swirl). Beside it,
+/// it lands. Taken, it spirals in round the centre, tumbling and shrinking, faster and faster, down through the
+/// horizon (Ghost.Vortex), and dies there: the burial, a sanctioned kill (scored, the big shake, a thump). A smug
+/// ghost is not taken (it is intangible until roasted). Every take, and every landing that missed the edge by under
+/// 15 cm, logs the geometry against the drawn edge. Logged as "[GOLIATH grave]".
 /// </summary>
 [RequireComponent(typeof(GhostFactory), typeof(HandPose))]
 public class Grave : MonoBehaviour
 {
-    [Tooltip("Pit length = max(minLengthM, lengthPerHeight x the ghost height); width 0.55 of it.")]
-    [SerializeField] float minLengthM = 0.30f;
-    [SerializeField] float lengthPerHeight = 2.6f;
-    [SerializeField] float passMaxH = 0.5f;
-    [SerializeField] float passMarginM = 0.08f;
-    [SerializeField] float passMaxMps = 2.5f;
-    [SerializeField] float closeAt = 0.85f;
-    [SerializeField] float buriedShakeK = 2.5f;
-    [SerializeField] float holdS = 2f;
+    [Tooltip("The disc's rendered (and capture) radius = max(holeRadiusMinM, holeRadiusPerHeight x the ghost height).")]
+    [SerializeField] float holeRadiusMinM = 0.16f;
+    [SerializeField] float holeRadiusPerHeight = 1.5f;
+    [Tooltip("A take needs the footprint's centre within R + this share of the ghost's half-width (visibly on the swirl).")]
+    [SerializeField] float footprintK = 0.35f;
+    [SerializeField] float swallowShakeK = 1.8f;
 
-    enum State { Unplaced, Open, Passing, Retract, Closing, Settling }
+    enum State { Unplaced, Open }
 
     GhostFactory factory;
     GameManager game;
-    GhostGrab grab;
-    HandPose pose;
     GhostVoices voices;
     TrapCircle trap;
     FlickRecognizer recognizer;
     State state = State.Unplaced;
-    Transform root, lid, heap;
-    float L, W, D;
+    Transform root, core, photon, halo;
+    readonly Transform[] rings = new Transform[3];
+    static readonly float[] RingSpin = { 2.6f, 1.5f, 0.75f };
+    Material photonMat;
+    float R, discY;
+    float bootAt;
+    int swallowed;
     readonly List<Ghost> tombs = new List<Ghost>();
     readonly List<Ghost> killBuf = new List<Ghost>();
-    HandPose.Hand passHand;
-    int axis;      // 0 = across x, 2 = along z
-    float sign;
-    float progress, shown, stateT, offAt = -1f, emptyLogAt, nextDirt;
-    float bootAt;
-    int buried;
+    readonly Dictionary<Ghost, float> missLogged = new Dictionary<Ghost, float>();
     static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
-    static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
-    static readonly int GlowColorId = Shader.PropertyToID("_GlowColor");
-    static readonly int ClipYId = Shader.PropertyToID("_ClipY");
+    static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
 
-    public bool Open => state == State.Open || state == State.Passing || state == State.Retract;
+    public bool Open => state == State.Open;
     public int Tombs => tombs.Count;
+    /// <summary>Brief 44: the rendered radius, which is the capture radius (metres).</summary>
+    public float Radius => R;
+    public Vector3 Centre => root != null ? root.position : Vector3.zero;
 
     void Awake()
     {
         factory = GetComponent<GhostFactory>();
         game = GetComponent<GameManager>();
-        grab = GetComponent<GhostGrab>();
-        pose = GetComponent<HandPose>();
         voices = GetComponent<GhostVoices>();
         trap = GetComponent<TrapCircle>();
         recognizer = GetComponent<FlickRecognizer>();
@@ -75,7 +77,6 @@ public class Grave : MonoBehaviour
     {
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         float now = Time.unscaledTime;
-        float dt = Mathf.Min(Time.deltaTime, 0.05f);
         if (state == State.Unplaced)
         {
             RoomScene room = factory.Room;
@@ -84,212 +85,89 @@ public class Grave : MonoBehaviour
             FrameCost.Add(FrameCost.Grave, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             return;
         }
+        float dt = Time.deltaTime;
+        for (int i = 0; i < rings.Length; i++) rings[i].localRotation *= Quaternion.Euler(0f, -RingSpin[i] * Mathf.Rad2Deg * dt, 0f);
+        float pulse = 0.75f + 0.25f * Mathf.Sin(now * 5.3f) * Mathf.Sin(now * 1.7f);
+        photonMat.SetColor(BaseColorId, new Color(1f, 0.86f, 0.62f, 0.85f * pulse));
+        photon.localRotation *= Quaternion.Euler(0f, -3.5f * Mathf.Rad2Deg * dt, 0f);
+        killBuf.Clear();
         for (int i = tombs.Count - 1; i >= 0; i--)
-            if (tombs[i] == null || !tombs[i].Alive) tombs.RemoveAt(i); // dismissed on a restart
-        stateT += dt;
-        switch (state)
         {
-            case State.Open: Watch(now); break;
-            case State.Passing: Pass(now); break;
-            case State.Retract:
-                progress = 0f;
-                if (shown <= 0.01f) state = State.Open;
-                break;
-            case State.Closing: Close(now); break;
-            case State.Settling: Settle(); break;
+            Ghost g = tombs[i];
+            if (g == null || !g.Alive) { tombs.RemoveAt(i); continue; }
+            if (!g.VortexDone) continue;
+            tombs.RemoveAt(i);
+            g.Unearth(root.position + Vector3.up * 0.01f); // the burst comes out of the throat
+            killBuf.Add(g);
         }
-        if (state == State.Passing || state == State.Retract) shown = Mathf.MoveTowards(shown, progress, dt * (state == State.Retract ? 2.5f : 6f));
-        if (state != State.Closing && state != State.Settling) ShowLid(shown, 1f);
+        if (killBuf.Count > 0) Swallow(now);
         FrameCost.Add(FrameCost.Grave, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
     }
 
-    // ------------------------------------------------------------------ the drop
+    // ------------------------------------------------------------------ the take
 
-    /// <summary>Ghost.Fly, as a falling ghost reaches the floor at Horde-local p: inside the opening it is
-    /// swallowed (true); anywhere else it lands as usual (false).</summary>
+    /// <summary>Ghost.Fly, every frame of a fall (and at the landing): true when the black hole takes it. The rule is
+    /// the rendered disc: the bottom of its visual bounds down at the disc's plane, the centre of its footprint within
+    /// R + footprintK x its half-width of the centre.</summary>
     public bool TryTake(Ghost g, Vector3 localP)
     {
-        if (!Open || g == null || !g.Alive || root == null) return false;
-        Vector3 world = factory.Horde.TransformPoint(localP);
-        Vector3 l = root.InverseTransformPoint(world);
-        if (Mathf.Abs(l.x) > W * 0.5f + 0.015f || Mathf.Abs(l.z) > L * 0.5f + 0.015f) return false;
-        if (Mathf.Abs(l.y) > 0.12f) return false; // the pit is in this floor, not under a table top
-        float inset = Mathf.Max(W * 0.5f - 0.3f * g.HeightM, 0f);
-        Vector3 bottom = root.TransformPoint(new Vector3(Mathf.Clamp(l.x, -inset, inset), -D * 0.92f,
-                                                         Mathf.Clamp(l.z, -L * 0.5f + 0.3f * g.HeightM, L * 0.5f - 0.3f * g.HeightM)));
-        g.Entomb(bottom, root.position.y + 0.001f);
+        if (!Open || g == null || !g.Alive || root == null || g.InVortex || g.Held || !g.FromHand) return false;
+        Bounds b = g.VisualBounds;
+        Vector3 c = root.position;
+        float half = Mathf.Max(b.extents.x, b.extents.z);
+        float dx = b.center.x - c.x, dz = b.center.z - c.z;
+        float off = Mathf.Sqrt(dx * dx + dz * dz);
+        float edge = R + footprintK * half;
+        if (off > R + half + 0.15f) return false; // nowhere near
+        Vector3 feet = factory.Horde.TransformPoint(localP);
+        bool down = b.min.y <= discY + 0.025f || feet.y <= discY + 0.005f;
+        if (!down) return false;
+        if (off > edge || g.Smug)
+        {
+            // landing beside it (or a smug one bounced): log the miss against the drawn edge, once per ghost per second
+            if (feet.y <= discY + 0.01f && (!missLogged.TryGetValue(g, out float at) || Time.unscaledTime - at > 1f))
+            {
+                missLogged[g] = Time.unscaledTime;
+                Debug.Log($"[GOLIATH grave] t={Time.unscaledTime:F2}: {g.name} lands {(off - R) * 100f:F1} cm outside the rendered edge " +
+                          $"(footprint centre {off * 100f:F1} cm from the centre, R {R * 100f:F1} cm, half-width {half * 100f:F1} cm, take edge {edge * 100f:F1} cm)" +
+                          $"{(g.Smug ? ": SMUG, it bounces off the hole" : ": beside it, not taken")}");
+                if (g.Smug) g.Rebuff();
+            }
+            return false;
+        }
+        g.Vortex(c, discY);
         tombs.Add(g);
-        if (voices != null) voices.Say(g, VoiceKind.Death);
-        Debug.Log($"[GOLIATH grave] t={Time.unscaledTime:F2}: {g.name} FALLS INTO the grave ({l.x * 100f:F0}, {l.z * 100f:F0} cm off its centre), " +
-                  $"{tombs.Count} in the pit; a palm pass over it buries");
+        if (voices != null)
+        {
+            voices.Play(Sfx.Whoosh, c, 1f, 0.45f);
+            voices.Say(g, VoiceKind.Scream);
+        }
+        Motes m = trap != null ? trap.Motes : null;
+        if (m != null)
+            for (int i = 0; i < 14; i++)
+            {
+                float a = Random.value * Mathf.PI * 2f;
+                Vector3 rim = c + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * R * Random.Range(0.6f, 1f) + Vector3.up * 0.01f;
+                Vector3 inward = (c - rim).normalized * 0.25f + Vector3.Cross(Vector3.up, c - rim).normalized * 0.35f;
+                m.Emit(rim, inward, new Color(0.7f, 0.45f, 1f, 0.9f), Random.Range(0.004f, 0.009f), 0.5f, 0f, 0.4f);
+            }
+        Debug.Log($"[GOLIATH grave] t={Time.unscaledTime:F2}: {g.name} TAKEN by the black hole: its footprint centre {off * 100f:F1} cm from the centre, " +
+                  $"{(R - off) * 100f:F1} cm inside the rendered edge (R {R * 100f:F1} cm; take edge {edge * 100f:F1} cm = R + {footprintK:F2} x its " +
+                  $"{half * 100f:F1} cm half-width), its soles {(b.min.y - discY) * 100f:F1} cm over the disc: it spirals in");
         return true;
     }
 
-    // ------------------------------------------------------------------ the palm pass
-
-    bool Flat(HandPose.Hand h) => h.Tracked && h.Flat && !(h.Ovr != null && grab != null && grab.Busy(h.Ovr));
-
-    bool InZone(Vector3 l) =>
-        Mathf.Abs(l.x) <= W * 0.5f + passMarginM && Mathf.Abs(l.z) <= L * 0.5f + passMarginM && l.y >= -0.02f && l.y <= passMaxH;
-
-    float Half(int ax) => (ax == 0 ? W : L) * 0.5f + passMarginM * 0.5f;
-
-    float Progress(Vector3 l) => Mathf.Clamp01((l[axis] * sign + Half(axis)) / (2f * Half(axis)));
-
-    void Watch(float now)
+    void Swallow(float now)
     {
-        IReadOnlyList<HandPose.Hand> hands = pose.Hands;
-        for (int i = 0; i < hands.Count; i++)
-        {
-            HandPose.Hand h = hands[i];
-            if (!Flat(h)) continue;
-            Vector3 l = root.InverseTransformPoint(h.Palm);
-            if (!InZone(l)) continue;
-            if (tombs.Count == 0)
-            {
-                if (now >= emptyLogAt)
-                {
-                    emptyLogAt = now + 3f;
-                    Debug.Log($"[GOLIATH grave] t={now:F2}: a palm passes over the EMPTY pit: nothing to bury (drop a ghost in first)");
-                }
-                return;
-            }
-            Vector3 v = root.InverseTransformVector(h.PalmVel);
-            if (new Vector2(v.x, v.z).magnitude < 0.08f) continue; // it must be moving to say which way
-            axis = Mathf.Abs(v.x) >= Mathf.Abs(v.z) ? 0 : 2;
-            sign = Mathf.Sign(v[axis]);
-            float p0 = Progress(l);
-            if (p0 > 0.35f) continue; // it must come in from one side, not land in the middle
-            passHand = h;
-            progress = p0;
-            shown = 0f;
-            offAt = -1f;
-            state = State.Passing;
-            stateT = 0f;
-            OrientLid();
-            if (voices != null) voices.Play(Sfx.Dirt, root.position, 0.8f);
-            nextDirt = now + 0.45f;
-            Debug.Log($"[GOLIATH grave] t={now:F2}: {h.Side} palm PASS begins along {(axis == 0 ? "the width" : "the length")} " +
-                      $"at {l.y * 100f:F0} cm over the pit, {new Vector2(v.x, v.z).magnitude:F2} m/s, {tombs.Count} in it");
-            return;
-        }
-    }
-
-    void Pass(float now)
-    {
-        HandPose.Hand h = passHand;
-        bool ok = h != null && Flat(h);
-        Vector3 l = ok ? root.InverseTransformPoint(h.Palm) : Vector3.zero;
-        if (ok && !InZone(l)) ok = false;
-        if (ok)
-        {
-            offAt = -1f;
-            float speed = new Vector2(h.PalmVel.x, h.PalmVel.z).magnitude;
-            if (speed <= passMaxMps) progress = Mathf.Max(progress, Progress(l)); // a slow pass drags the earth
-            if (now >= nextDirt && voices != null)
-            {
-                nextDirt = now + 0.45f;
-                voices.Play(Sfx.Dirt, h.Palm, 0.6f, Random.Range(0.9f, 1.1f));
-            }
-            Motes m = trap != null ? trap.Motes : null;
-            if (m != null && Random.value < 0.7f)
-                m.Emit(LidEdgeWorld(shown) + Random.insideUnitSphere * 0.01f, Vector3.up * 0.06f + Random.insideUnitSphere * 0.05f,
-                       new Color(0.32f, 0.22f, 0.13f, 0.9f), Random.Range(0.004f, 0.008f), 0.4f, 1.2f, 1f);
-        }
-        else if (offAt < 0f) offAt = now;
-        if (progress >= closeAt)
-        {
-            state = State.Closing;
-            stateT = 0f;
-            Debug.Log($"[GOLIATH grave] t={now:F2}: the dirt covers {progress * 100f:F0}% of the pit: the mound CLOSES");
-            return;
-        }
-        if (offAt >= 0f && now - offAt > 0.25f)
-        {
-            Debug.Log($"[GOLIATH grave] t={now:F2}: the palm left at {progress * 100f:F0}% (needs {closeAt * 100f:F0}%): the dirt slides back");
-            state = State.Retract;
-            stateT = 0f;
-        }
-    }
-
-    void Close(float now)
-    {
-        // the layer runs home, the mound heaves up (easeOutBack), the heap is spent
-        shown = Mathf.MoveTowards(shown, 1f, Time.deltaTime * 8f);
-        float k = Mathf.Clamp01(stateT / 0.3f);
-        float heave = 1f + 1.3f * EaseOutBack(k);
-        ShowLid(shown, heave);
-        heap.localScale = new Vector3(1f, Mathf.Lerp(1f, 0.35f, k), 1f);
-        if (stateT >= 0.12f && tombs.Count > 0) Bury(now);
-        if (stateT >= 0.3f + holdS)
-        {
-            state = State.Settling;
-            stateT = 0f;
-        }
-    }
-
-    void Settle()
-    {
-        float k = Mathf.Clamp01(stateT / 0.6f);
-        ShowLid(1f - k, 2.3f * (1f - k));
-        heap.localScale = new Vector3(1f, Mathf.Lerp(0.35f, 1f, k), 1f);
-        if (k < 1f) return;
-        shown = progress = 0f;
-        state = State.Open;
-        Debug.Log($"[GOLIATH grave] t={Time.unscaledTime:F2}: the mound settles: the grave is open again ({buried} buried so far)");
-    }
-
-    /// <summary>Everyone in the pit dies under the mound: up to its surface for the burst, the full kill juice,
-    /// the biggest shake, the grave's thump and a spray of earth.</summary>
-    void Bury(float now)
-    {
-        killBuf.Clear();
-        for (int i = 0; i < tombs.Count; i++)
-        {
-            Ghost g = tombs[i];
-            if (g == null || !g.Alive) continue;
-            Vector3 l = root.InverseTransformPoint(g.transform.position);
-            g.Unearth(root.TransformPoint(new Vector3(l.x, 0.01f + 0.03f * L, l.z)));
-            killBuf.Add(g);
-        }
-        tombs.Clear();
-        if (voices != null) voices.Play(Sfx.Thump, root.position, 1f);
-        Motes m = trap != null ? trap.Motes : null;
-        if (m != null)
-            for (int i = 0; i < 40; i++)
-                m.Emit(root.TransformPoint(new Vector3(Random.Range(-W, W) * 0.5f, 0.03f * L, Random.Range(-L, L) * 0.5f)),
-                       Vector3.up * Random.Range(0.3f, 0.9f) + Random.insideUnitSphere * 0.25f,
-                       new Color(0.3f, 0.2f, 0.12f, 1f), Random.Range(0.005f, 0.012f), Random.Range(0.4f, 0.8f), 3.5f, 0.5f);
-        if (killBuf.Count == 0) return;
-        buried += killBuf.Count;
-        if (game != null && game.IsPlaying) game.InstantKills(killBuf, true, buriedShakeK);
+        swallowed += killBuf.Count;
+        if (voices != null) voices.Play(Sfx.Thump, root.position, 1f, 0.6f);
+        if (game != null && game.IsPlaying) game.InstantKills(killBuf, true, swallowShakeK);
         else foreach (Ghost g in killBuf) g.Kill();
-        Debug.Log($"[GOLIATH grave] t={now:F2}: BURIED {killBuf.Count} ghost(s): scored, the biggest shake (x{buriedShakeK:F1}); {buried} buried so far");
+        Debug.Log($"[GOLIATH grave] t={now:F2}: the black hole SWALLOWS {killBuf.Count} ghost(s) through the horizon: buried, scored, " +
+                  $"the big shake (x{swallowShakeK:F1}); {swallowed} so far");
     }
 
-    // ------------------------------------------------------------------ the dirt layer
-
-    /// <summary>The lid's frame for this pass: its +z along the pass, its origin on the entry edge.</summary>
-    void OrientLid()
-    {
-        Vector3 dir = (axis == 0 ? Vector3.right : Vector3.forward) * sign;
-        lid.localRotation = Quaternion.LookRotation(dir, Vector3.up);
-        lid.localPosition = -dir * (axis == 0 ? W : L) * 0.5f - dir * 0.01f;
-    }
-
-    void ShowLid(float k, float heave)
-    {
-        bool on = k > 0.005f;
-        if (lid.gameObject.activeSelf != on) lid.gameObject.SetActive(on);
-        if (!on) return;
-        float across = (axis == 0 ? L : W) + 0.03f;
-        float along = ((axis == 0 ? W : L) + 0.02f) * k;
-        lid.localScale = new Vector3(across, Mathf.Max(heave, 0.05f), Mathf.Max(along, 1e-3f));
-    }
-
-    Vector3 LidEdgeWorld(float k) => lid.TransformPoint(new Vector3(Random.Range(-0.4f, 0.4f), 0.02f, 1f));
-
-    // ------------------------------------------------------------------ placement and meshes
+    // ------------------------------------------------------------------ placement
 
     void Place()
     {
@@ -298,15 +176,11 @@ public class Grave : MonoBehaviour
         Vector3 fwd = head.forward;
         fwd.y = 0f;
         fwd = fwd.sqrMagnitude > 1e-6f ? fwd.normalized : Vector3.forward;
-        L = Mathf.Max(minLengthM, lengthPerHeight * factory.GhostHeightM);
-        W = 0.55f * L;
-        D = 0.5f * L;
+        R = Mathf.Max(holeRadiusMinM, holeRadiusPerHeight * factory.GhostHeightM);
         float floor = factory.FloorY;
         Vector3 at = default;
-        Quaternion rot = Quaternion.identity;
         bool found = false;
-        // Brief 35: the founder never found it. 0.7-1.25 m out on the floor is 55-65 deg under a standing
-        // eye: below the view. Now the bare patch nearest the centre of the gaze, 1.1-2.2 m out.
+        // Brief 35: the bare patch nearest the centre of the gaze, 1.1-2.3 m out (in view, not under the feet)
         Vector3 look = head.forward;
         float bestView = float.MaxValue;
         float[] degs = { 0f, 15f, -15f, 30f, -30f, 45f, -45f };
@@ -317,12 +191,10 @@ public class Grave : MonoBehaviour
             {
                 Vector3 dir = Quaternion.Euler(0f, deg, 0f) * fwd;
                 Vector3 c = eye + dir * dist;
-                Quaternion q = Quaternion.LookRotation(dir, Vector3.up); // the long axis away from the player
                 float view = Vector3.Angle(look, new Vector3(c.x, floor, c.z) - eye) + 3f * dist; // a nearer one wins a tie
-                if (view >= bestView || !Bare(c, q, floor)) continue;
+                if (view >= bestView || !Bare(c, floor, out float y)) continue;
                 bestView = view;
-                at = new Vector3(c.x, floor, c.z);
-                rot = q;
+                at = new Vector3(c.x, y, c.z);
                 found = true;
             }
         }
@@ -330,308 +202,222 @@ public class Grave : MonoBehaviour
         {
             at = eye + fwd * 1.4f; // no clear patch (or no scan): open floor straight ahead, in view
             at.y = floor;
-            rot = Quaternion.LookRotation(fwd, Vector3.up);
         }
+        discY = at.y;
         string by = factory.Room != null ? factory.Room.NearestFurniture(at, 1.2f) : "";
         Where = (by.Length > 0 ? "by the " + by : "on the floor") + " " + Wards.Bearing(at - eye, fwd);
-        root = new GameObject("Grave").transform;
-        root.SetPositionAndRotation(at, rot);
-        Material m = factory.VertexMaterial != null ? factory.VertexMaterial : factory.UnlitMaterial;
-        Make("Grave Pit", root, PitMesh(L, W, D), m);
-        heap = Make("Grave Heap", root, HeapMesh(L, W), m).transform;
-        heap.localPosition = new Vector3(W * 0.5f + 0.13f * L + 0.11f * L, 0f, 0f);
-        lid = Make("Grave Earth", root, LidMesh(L), m).transform;
-        lid.gameObject.SetActive(false);
+        Build(at);
         state = State.Open;
-        Debug.Log($"[GOLIATH grave] the grave opens {(found ? "on bare floor" : "on the floor (no clear patch found: in front)")} " +
-                  $"at {at.ToString("F2")}, {Vector3.Distance(new Vector3(eye.x, at.y, eye.z), at):F2} m from the eye: " +
-                  $"pit {L * 100f:F0} x {W * 100f:F0} cm, {D * 100f:F0} cm deep, headstone at the far end, the heap on its right; " +
-                  $"{Vector3.Angle(look, at - eye):F0} deg from the gaze, {Where}");
+        Debug.Log($"[GOLIATH grave] the BLACK HOLE opens {(found ? "on bare flat floor" : "on the floor (no clear patch found: in front)")} " +
+                  $"at {at.ToString("F3")}, {Vector3.Distance(new Vector3(eye.x, at.y, eye.z), at):F2} m from the eye, {Vector3.Angle(look, at - eye):F0} deg " +
+                  $"from the gaze, {Where}: rendered radius {R * 100f:F1} cm = the capture radius (horizon {0.42f * R * 100f:F1} cm), " +
+                  $"the disc's plane at y {discY:F3} (floor {floor:F3})");
     }
 
-    /// <summary>Open floor: the centre, the four corners and the heap all hit the bare floor (no furniture).</summary>
-    bool Bare(Vector3 c, Quaternion q, float floor)
+    /// <summary>Flat, bare floor under the whole disc and its shadow: the centre and eight points round 1.25 R.</summary>
+    bool Bare(Vector3 c, float floor, out float y)
     {
-        float hx = W * 0.5f + 0.13f * L, hz = L * 0.5f + 0.13f * L;
-        Vector3[] pts = { Vector3.zero, new Vector3(hx, 0, hz), new Vector3(-hx, 0, hz), new Vector3(hx, 0, -hz), new Vector3(-hx, 0, -hz),
-                          new Vector3(hx + 0.22f * L, 0, 0) };
-        foreach (Vector3 o in pts)
+        y = floor;
+        float rr = 1.25f * R;
+        float sum = 0f;
+        int hits = 0;
+        for (int i = -1; i < 8; i++)
         {
-            Vector3 p = c + q * o;
+            Vector3 p = i < 0 ? c : c + new Vector3(Mathf.Cos(i * Mathf.PI / 4f), 0f, Mathf.Sin(i * Mathf.PI / 4f)) * rr;
             p.y = floor + 1.2f;
             if (!Physics.Raycast(p, Vector3.down, out RaycastHit hit, 2f, RoomScene.Mask, QueryTriggerInteraction.Ignore)) continue; // no scan: the tracking floor
-            if (Mathf.Abs(hit.point.y - floor) > 0.03f || hit.normal.y < 0.9f) return false;
+            if (Mathf.Abs(hit.point.y - floor) > 0.03f || hit.normal.y < 0.95f) return false;
+            sum += hit.point.y;
+            hits++;
         }
+        if (hits > 0) y = sum / hits; // the disc sits exactly on what the rays met
         return true;
     }
 
-    GameObject Make(string nm, Transform parent, Mesh mesh, Material m)
+    // ------------------------------------------------------------------ the look
+
+    void Build(Vector3 at)
+    {
+        root = new GameObject("Black Hole").transform;
+        root.position = at;
+        Material unlit = factory.UnlitMaterial;
+        Texture2D swirl = SwirlTexture();
+        Texture2D shadow = ShadowTexture();
+        halo = Layer("Shadow", Annulus(R * 0.9f, R * 1.3f, R * 1.3f, 72), unlit, shadow, Color.white, 2990, 0.0015f);
+        for (int i = 0; i < rings.Length; i++)
+        {
+            float r0 = R * (i == 0 ? 0.40f : i == 1 ? 0.56f : 0.76f), r1 = R * (i == 0 ? 0.62f : i == 1 ? 0.82f : 1.0f);
+            rings[i] = Layer("Accretion " + i, Annulus(r0, r1, R, 72), unlit, swirl, new Color(1f, 1f, 1f, i == 2 ? 0.9f : 1f), 2991 + i, 0.002f + 0.0006f * i);
+            rings[i].localRotation = Quaternion.Euler(0f, i * 47f, 0f);
+        }
+        photon = Layer("Photon Ring", Annulus(R * 0.415f, R * 0.45f, R, 72), unlit, null, new Color(1f, 0.86f, 0.62f, 0.85f), 2995, 0.0045f);
+        photonMat = photon.GetComponent<MeshRenderer>().sharedMaterial;
+        core = Layer("Event Horizon", Funnel(R * 0.43f, R * 0.22f), unlit, null, Color.black, 2996, 0.004f);
+    }
+
+    Transform Layer(string nm, Mesh mesh, Material unlit, Texture2D tex, Color c, int queue, float lift)
     {
         var go = new GameObject(nm);
-        go.transform.SetParent(parent, false);
+        go.transform.SetParent(root, false);
+        go.transform.localPosition = Vector3.up * lift;
         go.AddComponent<MeshFilter>().sharedMesh = mesh;
         var mr = go.AddComponent<MeshRenderer>();
+        var m = new Material(unlit) { renderQueue = queue };
+        if (tex != null)
+        {
+            m.SetTexture(BaseMapId, tex);
+            m.mainTexture = tex;
+        }
+        m.SetColor(BaseColorId, c);
         mr.sharedMaterial = m;
         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         mr.receiveShadows = false;
-        var b = new MaterialPropertyBlock();
-        b.SetColor(BaseColorId, Color.white);
-        b.SetColor(EmissionColorId, new Color(0.015f, 0.01f, 0.008f, 1f));
-        b.SetColor(GlowColorId, Color.black);
-        b.SetFloat(ClipYId, -1000f);
-        mr.SetPropertyBlock(b);
-        return go;
+        return go.transform;
     }
 
-    static Color Dirt(System.Random r, float darkK)
+    /// <summary>A flat ring r0..r1 facing up, its UVs planar over a disc of radius uvR (the swirl's polar frame).</summary>
+    static Mesh Annulus(float r0, float r1, float uvR, int n)
     {
-        float k = 0.82f + 0.36f * (float)r.NextDouble();
-        Color c = Color.Lerp(new Color(0.27f, 0.18f, 0.11f), new Color(0.03f, 0.02f, 0.015f), darkK) * k;
-        if (darkK < 0.3f && r.NextDouble() < 0.08) c = new Color(0.3f, 0.07f, 0.05f) * k; // wet, red-brown
-        c.a = 1f;
-        return c;
-    }
-
-    /// <summary>The pit (walls facing in, darkening to black, a black floor), its lumpy rim and the headstone.</summary>
-    static Mesh PitMesh(float L, float W, float D)
-    {
-        var v = new List<Vector3>();
-        var c = new List<Color>();
-        var t = new List<int>();
-        var r = new System.Random(2727);
-        float hx = W * 0.5f, hz = L * 0.5f;
-        // the walls: 4 sides x 6 columns x 5 rows, facing into the pit
-        Vector3[] a = { new Vector3(-hx, 0, -hz), new Vector3(hx, 0, -hz), new Vector3(hx, 0, hz), new Vector3(-hx, 0, hz) };
-        const int cols = 6, rows = 5;
-        for (int s = 0; s < 4; s++)
+        var v = new Vector3[(n + 1) * 2];
+        var uv = new Vector2[v.Length];
+        var t = new int[n * 6];
+        for (int i = 0; i <= n; i++)
         {
-            Vector3 p0 = a[s], p1 = a[(s + 1) % 4];
-            Vector3 inward = Vector3.Cross(p1 - p0, Vector3.up).normalized; // the rectangle runs anticlockwise from above: this points in
-            int o = v.Count;
-            for (int y = 0; y <= rows; y++)
-                for (int x = 0; x <= cols; x++)
-                {
-                    float u = x / (float)cols, k = y / (float)rows;
-                    bool edge = x == 0 || x == cols || y == 0;
-                    Vector3 p = Vector3.Lerp(p0, p1, u) + Vector3.down * (D * k);
-                    if (!edge) p += inward * (float)(r.NextDouble() - 0.5) * 0.06f * D; // clods in the wall
-                    v.Add(p);
-                    c.Add(Dirt(r, 0.25f + 0.75f * k));
-                }
-            for (int y = 0; y < rows; y++)
-                for (int x = 0; x < cols; x++)
-                {
-                    int i0 = o + y * (cols + 1) + x, i1 = i0 + 1, i2 = i0 + cols + 1, i3 = i2 + 1;
-                    t.Add(i0); t.Add(i2); t.Add(i1); // facing into the pit
-                    t.Add(i1); t.Add(i2); t.Add(i3);
-                }
-        }
-        // the bottom: black
-        int b0 = v.Count;
-        v.Add(new Vector3(-hx, -D, -hz)); v.Add(new Vector3(hx, -D, -hz)); v.Add(new Vector3(hx, -D, hz)); v.Add(new Vector3(-hx, -D, hz));
-        for (int i = 0; i < 4; i++) c.Add(new Color(0.01f, 0.008f, 0.006f, 1f));
-        t.Add(b0); t.Add(b0 + 2); t.Add(b0 + 1);
-        t.Add(b0); t.Add(b0 + 3); t.Add(b0 + 2);
-        // the rim: a lumpy band round the opening, up to rimH and back down to the floor
-        float rimW = 0.13f * L, rimH = 0.05f * L;
-        const int ring = 56;
-        int r0 = v.Count;
-        float[] off = { 0f, 0.35f, 1f };
-        float[] hgt = { 0.004f, 1f, 0f };
-        for (int j = 0; j < 3; j++)
-            for (int i = 0; i <= ring; i++)
-            {
-                float ang = i / (float)ring * Mathf.PI * 2f;
-                Vector3 dir = new Vector3(Mathf.Sin(ang), 0f, Mathf.Cos(ang));
-                // the rectangle's edge in this direction, rounded at the corners
-                float sx = Mathf.Abs(dir.x) > 1e-4f ? hx / Mathf.Abs(dir.x) : 1e9f, sz = Mathf.Abs(dir.z) > 1e-4f ? hz / Mathf.Abs(dir.z) : 1e9f;
-                Vector3 e = dir * Mathf.Min(sx, sz);
-                float lump = 0.75f + 0.5f * (float)r.NextDouble();
-                Vector3 p = e + dir * (rimW * off[j] * (j == 1 ? lump : 1f)) + Vector3.up * (j == 1 ? rimH * hgt[j] * lump : rimH * hgt[j]);
-                v.Add(p);
-                c.Add(Dirt(r, j == 0 ? 0.5f : 0f));
-            }
-        for (int j = 0; j < 2; j++)
-            for (int i = 0; i < ring; i++)
-            {
-                int i0 = r0 + j * (ring + 1) + i, i1 = i0 + 1, i2 = i0 + ring + 1, i3 = i2 + 1;
-                t.Add(i0); t.Add(i2); t.Add(i1);
-                t.Add(i1); t.Add(i2); t.Add(i3);
-            }
-        Headstone(v, c, t, new Vector3(0f, 0f, hz + rimW * 0.75f), 0.62f * W, 0.5f * L, 0.08f * L, r);
-        var m = new Mesh { name = "Grave Pit" };
-        m.SetVertices(v);
-        m.SetColors(c);
-        m.SetTriangles(t, 0);
-        m.RecalculateNormals();
-        m.RecalculateBounds();
-        return m;
-    }
-
-    /// <summary>A round-topped slab, leaning back, weathered grey with moss at its foot and dark blotches.</summary>
-    static void Headstone(List<Vector3> v, List<Color> c, List<int> t, Vector3 foot, float w, float h, float thick, System.Random r)
-    {
-        const int arc = 12;
-        var outline = new List<Vector2> { new Vector2(-w * 0.5f, -0.03f * h), new Vector2(w * 0.5f, -0.03f * h) };
-        float sh = h - w * 0.5f;
-        outline.Add(new Vector2(w * 0.5f, sh));
-        for (int i = 1; i < arc; i++)
-        {
-            float a = i / (float)arc * Mathf.PI;
-            outline.Add(new Vector2(Mathf.Cos(a) * w * 0.5f, sh + Mathf.Sin(a) * w * 0.5f));
-        }
-        outline.Add(new Vector2(-w * 0.5f, sh));
-        Quaternion lean = Quaternion.Euler(-8f, 0f, 4f);
-        int n = outline.Count;
-        Color Stone(float y)
-        {
-            float k = 0.85f + 0.25f * (float)r.NextDouble();
-            Color s = new Color(0.42f, 0.42f, 0.4f) * k;
-            if (y < 0.2f * h) s = Color.Lerp(new Color(0.2f, 0.27f, 0.12f), s, y / (0.2f * h)); // moss
-            if (r.NextDouble() < 0.12) s *= 0.6f;
-            s.a = 1f;
-            return s;
-        }
-        for (int face = 0; face < 2; face++)
-        {
-            float z = face == 0 ? -thick * 0.5f : thick * 0.5f;
-            int o = v.Count;
-            Vector3 cen = foot + lean * new Vector3(0f, sh * 0.6f, z);
-            v.Add(cen);
-            c.Add(Stone(sh * 0.6f));
-            for (int i = 0; i < n; i++)
-            {
-                v.Add(foot + lean * new Vector3(outline[i].x, outline[i].y, z));
-                c.Add(Stone(outline[i].y));
-            }
-            for (int i = 0; i < n; i++)
-            {
-                int a0 = o + 1 + i, a1 = o + 1 + (i + 1) % n;
-                if (face == 0) { t.Add(o); t.Add(a1); t.Add(a0); }
-                else { t.Add(o); t.Add(a0); t.Add(a1); }
-            }
-        }
-        int s0 = v.Count;
-        for (int i = 0; i < n; i++)
-        {
-            Vector3 p = new Vector3(outline[i].x, outline[i].y, 0f);
-            v.Add(foot + lean * (p + Vector3.back * thick * 0.5f));
-            v.Add(foot + lean * (p + Vector3.forward * thick * 0.5f));
-            Color sc = Stone(outline[i].y) * 0.85f;
-            sc.a = 1f;
-            c.Add(sc);
-            c.Add(sc);
+            float a = i / (float)n * Mathf.PI * 2f;
+            Vector3 d = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
+            v[i * 2] = d * r0;
+            v[i * 2 + 1] = d * r1;
+            uv[i * 2] = new Vector2(0.5f + d.x * r0 / (2f * uvR), 0.5f + d.z * r0 / (2f * uvR));
+            uv[i * 2 + 1] = new Vector2(0.5f + d.x * r1 / (2f * uvR), 0.5f + d.z * r1 / (2f * uvR));
         }
         for (int i = 0; i < n; i++)
         {
-            int a0 = s0 + i * 2, a1 = s0 + ((i + 1) % n) * 2;
-            t.Add(a0); t.Add(a1); t.Add(a0 + 1);
-            t.Add(a1); t.Add(a1 + 1); t.Add(a0 + 1);
+            int a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+            t[i * 6] = a; t[i * 6 + 1] = c; t[i * 6 + 2] = b;
+            t[i * 6 + 3] = b; t[i * 6 + 4] = c; t[i * 6 + 5] = d;
         }
+        var m = new Mesh { name = "Annulus", vertices = v, uv = uv, triangles = t };
+        m.RecalculateNormals();
+        m.RecalculateBounds();
+        return m;
     }
 
-    /// <summary>The spoil heap beside the pit: a long lumpy mound of fresh earth.</summary>
-    static Mesh HeapMesh(float L, float W)
+    /// <summary>The event horizon: a black disc that sinks to a throat depth at its centre (a well, read at an angle).</summary>
+    static Mesh Funnel(float r, float depth)
     {
-        var v = new List<Vector3>();
-        var c = new List<Color>();
+        const int n = 64, rows = 6;
+        var v = new List<Vector3> { new Vector3(0f, -depth, 0f) };
         var t = new List<int>();
-        var r = new System.Random(2728);
-        const int nx = 6, nz = 12;
-        float hw = 0.11f * L, hl = 0.48f * L, hh = 0.11f * L;
-        for (int z = 0; z <= nz; z++)
-            for (int x = 0; x <= nx; x++)
+        for (int j = 1; j <= rows; j++)
+        {
+            float k = j / (float)rows;
+            float y = -depth * (1f - k) * (1f - k);
+            for (int i = 0; i < n; i++)
             {
-                float u = x / (float)nx * 2f - 1f, w = z / (float)nz * 2f - 1f;
-                float d = Mathf.Clamp01(1f - (u * u + w * w * 0.9f));
-                float lump = 0.8f + 0.4f * (float)r.NextDouble();
-                v.Add(new Vector3(u * hw, hh * Mathf.Pow(d, 0.7f) * (d > 0f ? lump : 0f), w * hl));
-                c.Add(Dirt(r, 0f));
+                float a = i / (float)n * Mathf.PI * 2f;
+                v.Add(new Vector3(Mathf.Cos(a) * r * k, y, Mathf.Sin(a) * r * k));
             }
-        for (int z = 0; z < nz; z++)
-            for (int x = 0; x < nx; x++)
+        }
+        for (int i = 0; i < n; i++) { t.Add(0); t.Add(1 + (i + 1) % n); t.Add(1 + i); }
+        for (int j = 1; j < rows; j++)
+        {
+            int o0 = 1 + (j - 1) * n, o1 = 1 + j * n;
+            for (int i = 0; i < n; i++)
             {
-                int i0 = z * (nx + 1) + x, i1 = i0 + 1, i2 = i0 + nx + 1, i3 = i2 + 1;
-                t.Add(i0); t.Add(i2); t.Add(i1);
-                t.Add(i1); t.Add(i2); t.Add(i3);
+                int i1 = (i + 1) % n;
+                t.Add(o0 + i); t.Add(o0 + i1); t.Add(o1 + i);
+                t.Add(o0 + i1); t.Add(o1 + i1); t.Add(o1 + i);
             }
-        var m = new Mesh { name = "Grave Heap" };
+        }
+        var m = new Mesh { name = "Event Horizon" };
         m.SetVertices(v);
-        m.SetColors(c);
         m.SetTriangles(t, 0);
         m.RecalculateNormals();
         m.RecalculateBounds();
         return m;
     }
 
-    /// <summary>The dirt layer, unit across (x -0.5..0.5) and along (z 0..1), a lumpy top up to 1 x 0.06 L
-    /// (the transform's y scale heaves it into the mound), its leading edge rounded off.</summary>
-    static Mesh LidMesh(float L)
+    /// <summary>The accretion swirl, 256 px: four log-spiral arms, hot white-gold at the throat (r 0.42) through
+    /// violet to a dark indigo rim, the alpha full to 0.9 R and gone at R (the visible edge is the capture edge).</summary>
+    static Texture2D SwirlTexture()
     {
-        var v = new List<Vector3>();
-        var c = new List<Color>();
-        var t = new List<int>();
-        var r = new System.Random(2729);
-        const int nx = 8, nz = 12;
-        float top = 0.06f * L;
-        for (int z = 0; z <= nz; z++)
-            for (int x = 0; x <= nx; x++)
+        const int N = 256;
+        var tex = new Texture2D(N, N, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, anisoLevel = 4 };
+        var px = new Color[N * N];
+        Color hot = new Color(1f, 0.82f, 0.55f), violet = new Color(0.52f, 0.16f, 0.78f), indigo = new Color(0.07f, 0.02f, 0.16f);
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++)
             {
-                float u = x / (float)nx - 0.5f, w = z / (float)nz;
-                float edge = Mathf.Clamp01((1f - w) / 0.15f);
-                float side = Mathf.Clamp01((0.5f - Mathf.Abs(u)) / 0.12f);
-                float y = top * (0.6f + 0.5f * (float)r.NextDouble()) * Mathf.Sqrt(edge * side) * (0.75f + 0.25f * Mathf.Sin(w * 9f + u * 7f));
-                v.Add(new Vector3(u, y, w));
-                c.Add(Dirt(r, 0.05f));
+                float u = (x + 0.5f) / N * 2f - 1f, w = (y + 0.5f) / N * 2f - 1f;
+                float r = Mathf.Sqrt(u * u + w * w);
+                float th = Mathf.Atan2(w, u);
+                float arm = 0.5f + 0.5f * Mathf.Cos(4f * th + 7.5f * Mathf.Log(Mathf.Max(r, 0.05f)));
+                arm = Mathf.Pow(arm, 2.2f);
+                float fine = 0.5f + 0.5f * Mathf.Cos(11f * th + 16f * Mathf.Log(Mathf.Max(r, 0.05f)) + 1.3f);
+                float k = Mathf.InverseLerp(0.42f, 1f, r);
+                Color c = k < 0.35f ? Color.Lerp(hot, violet, k / 0.35f) : Color.Lerp(violet, indigo, (k - 0.35f) / 0.65f);
+                float lum = Mathf.Lerp(0.35f, 1.15f, arm) * (0.85f + 0.15f * fine) * Mathf.Lerp(1.4f, 0.8f, k);
+                c *= lum;
+                float a = r < 0.4f ? 0f : r > 1f ? 0f : r > 0.9f ? 1f - (r - 0.9f) / 0.1f : 1f;
+                a *= Mathf.Lerp(0.78f, 1f, arm);
+                c.a = Mathf.Clamp01(a);
+                px[y * N + x] = c;
             }
-        for (int z = 0; z < nz; z++)
-            for (int x = 0; x < nx; x++)
-            {
-                int i0 = z * (nx + 1) + x, i1 = i0 + 1, i2 = i0 + nx + 1, i3 = i2 + 1;
-                t.Add(i0); t.Add(i2); t.Add(i1);
-                t.Add(i1); t.Add(i2); t.Add(i3);
-            }
-        var m = new Mesh { name = "Grave Earth" };
-        m.SetVertices(v);
-        m.SetColors(c);
-        m.SetTriangles(t, 0);
-        m.RecalculateNormals();
-        m.RecalculateBounds();
-        return m;
+        tex.SetPixels(px);
+        tex.Apply(true);
+        return tex;
     }
 
-    static float EaseOutBack(float k)
+    /// <summary>The shadow round it: black, its alpha 0.65 at 0.9 R falling to 0 at 1.3 R (the floor darkens toward it).</summary>
+    static Texture2D ShadowTexture()
     {
-        const float c = 1.7f;
-        return 1f + (c + 1f) * Mathf.Pow(k - 1f, 3f) + c * Mathf.Pow(k - 1f, 2f);
+        const int N = 128;
+        var tex = new Texture2D(N, N, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+        var px = new Color[N * N];
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++)
+            {
+                float u = (x + 0.5f) / N * 2f - 1f, w = (y + 0.5f) / N * 2f - 1f;
+                float r = Mathf.Sqrt(u * u + w * w) * 1.3f; // in units of R
+                float a = r < 0.9f ? 0.65f : r > 1.3f ? 0f : 0.65f * (1f - (r - 0.9f) / 0.4f) * (1f - (r - 0.9f) / 0.4f);
+                px[y * N + x] = new Color(0f, 0f, 0.01f, a);
+            }
+        tex.SetPixels(px);
+        tex.Apply(false);
+        return tex;
     }
 
     // ------------------------------------------------------------------ the off-head soak
 
-    /// <summary>Brief 27 soak: drop a ghost beside the pit (it must land), drop one over it (it must fall in),
-    /// then a synthetic flat palm passes across the pit at 15 cm, 0.6 m/s: it must bury.</summary>
+    /// <summary>Brief 44 soak: a ghost dropped with its centre 2 cm inside the rendered edge must be taken and swallowed
+    /// (the burial kill); one dropped with its footprint 3 cm past the take edge must land beside it. "SHOT" marks the screenshot.</summary>
     public IEnumerator Soak()
     {
         float w0 = Time.unscaledTime;
         while (state == State.Unplaced && Time.unscaledTime - w0 < 10f) yield return null;
         if (root == null)
         {
-            Debug.Log("[GOLIATH grave] SOAK FAILED: the grave never opened");
+            Debug.Log("[GOLIATH grave] SOAK FAILED: the black hole never opened");
             yield break;
         }
-        // beside: 0.25 m off the pit's side
-        Ghost side = Pick();
-        if (side != null)
+        Vector3 eye = factory.HeadWorld;
+        Vector3 side = Vector3.Cross(Vector3.up, new Vector3(root.position.x - eye.x, 0f, root.position.z - eye.z)).normalized;
+        Debug.Log($"[GOLIATH grave] SOAK SHOT blackhole now: the disc at {root.position.ToString("F2")}, R {R * 100f:F1} cm, {Vector3.Distance(eye, root.position):F2} m from the eye");
+        yield return new WaitForSecondsRealtime(2.5f);
+        // beside: the footprint centre 3 cm past the take edge
+        Ghost b = Pick();
+        if (b != null)
         {
-            Vector3 at = root.TransformPoint(new Vector3(-(W * 0.5f + 0.25f), 0f, 0f));
-            side.Grab(at + Vector3.up * 0.25f);
+            float half = b.VisualHalfWidth;
+            Vector3 at = root.position + side * (R + footprintK * half + 0.03f);
+            b.Grab(at + Vector3.up * 0.25f);
             yield return null;
-            side.Drop(Vector3.zero, false);
+            b.Drop(Vector3.zero, false);
             float s0 = Time.unscaledTime;
-            while (side != null && side.Alive && side.Flying && Time.unscaledTime - s0 < 2f) yield return null;
-            Debug.Log(side != null && side.Alive && !side.Entombed
-                ? $"[GOLIATH grave] SOAK beside PASSED: {side.name} dropped 25 cm beside the pit just landed"
-                : "[GOLIATH grave] SOAK beside FAILED: a ghost dropped beside the pit was swallowed");
+            while (b != null && b.Alive && b.Flying && Time.unscaledTime - s0 < 2f) yield return null;
+            Debug.Log(b != null && b.Alive && !b.Entombed
+                ? $"[GOLIATH grave] SOAK beside PASSED: {b.name} dropped with its footprint 3 cm past the take edge landed beside the hole"
+                : "[GOLIATH grave] SOAK beside FAILED: a ghost dropped beside the black hole was taken");
         }
         Ghost g = Pick();
         if (g == null)
@@ -639,42 +425,19 @@ public class Grave : MonoBehaviour
             Debug.Log("[GOLIATH grave] SOAK FAILED: no free ghost to drop in");
             yield break;
         }
-        g.Grab(root.position + Vector3.up * 0.3f);
+        int before = swallowed;
+        Vector3 inAt = root.position - side * (R - 0.02f);
+        g.Grab(inAt + Vector3.up * 0.25f);
         yield return null;
         g.Drop(Vector3.zero, false);
         float t0 = Time.unscaledTime;
-        while (tombs.Count == 0 && Time.unscaledTime - t0 < 2f) yield return null;
-        if (tombs.Count == 0)
-        {
-            Debug.Log($"[GOLIATH grave] SOAK FAILED: {g.name} dropped over the pit did not fall in");
-            yield break;
-        }
-        yield return new WaitForSeconds(0.8f);
-        int before = buried;
-        HandPose.Hand h = pose.AddSynthetic("SoakPalm");
-        float span = W * 0.5f + passMarginM;
-        float p0 = Time.unscaledTime;
-        const float passS = 1.2f;
-        while (Time.unscaledTime - p0 < passS + 0.3f && buried == before)
-        {
-            float k = Mathf.Clamp01((Time.unscaledTime - p0) / passS);
-            Vector3 palm = root.TransformPoint(new Vector3(Mathf.Lerp(-span, span, k), 0.15f, 0f));
-            h.Tracked = true;
-            h.Flat = true;
-            h.Pointing = false;
-            h.PalmVel = (palm - h.Palm) / Mathf.Max(Time.deltaTime, 1e-3f);
-            if (k == 0f) h.PalmVel = root.right * (2f * span / passS);
-            h.Palm = palm;
-            h.Tip = palm + root.right * 0.08f;
-            h.TipVel = h.PalmVel;
-            yield return null;
-        }
-        float c0 = Time.unscaledTime;
-        while (buried == before && Time.unscaledTime - c0 < 1f) yield return null;
-        pose.Remove(h);
-        Debug.Log(buried > before
-            ? $"[GOLIATH grave] SOAK PASSED: {g.name} fell in, a palm pass closed the mound, {buried - before} buried"
-            : $"[GOLIATH grave] SOAK FAILED: the palm pass did not bury (state {state}, progress {progress:F2})");
+        while (!g.InVortex && g.Alive && Time.unscaledTime - t0 < 2f) yield return null;
+        bool taken = g.InVortex;
+        if (taken) Debug.Log($"[GOLIATH grave] SOAK SHOT spiral now: {g.name} spiralling down the black hole");
+        while (swallowed == before && Time.unscaledTime - t0 < 4f) yield return null;
+        Debug.Log(taken && swallowed > before
+            ? $"[GOLIATH grave] SOAK PASSED: {g.name} dropped 2 cm inside the rendered edge was taken, spiralled in and swallowed (a kill)"
+            : $"[GOLIATH grave] SOAK FAILED: {g.name} dropped 2 cm inside the rendered edge: taken {taken}, swallowed {swallowed > before}");
     }
 
     Ghost Pick()
@@ -685,7 +448,7 @@ public class Grave : MonoBehaviour
         for (int i = 0; i < live.Count; i++)
         {
             Ghost g = live[i];
-            if (!g.Alive || g.Held || g.Trapped || g.Entombed || g.Burrowing || g.Flying || !g.Upright) continue;
+            if (!g.Alive || g.Held || g.Trapped || g.Entombed || g.Burrowing || g.Flying || g.Smug || g.Lure) continue;
             float d = (g.transform.position - root.position).sqrMagnitude;
             if (d < bd)
             {

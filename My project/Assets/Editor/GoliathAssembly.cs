@@ -494,19 +494,20 @@ public static class GoliathAssembly
         hand.renderQueue = (int)RenderQueue.Transparent + 100;
         // Brief 30: the ghost glove. Written every run, so an older saved material (brief 23's 15% centre)
         // cannot keep the hand nearly invisible.
-        // Brief 43: near-clear body (the real hand dominates), a crisp dark rim on the silhouette, no glow.
-        hand.SetColor("_Color", new Color(0.05f, 0.06f, 0.08f, 1f));
-        hand.SetColor("_RimColor", new Color(0.015f, 0.018f, 0.026f, 1f));
-        hand.SetFloat("_CentreAlpha", 0.06f);
-        hand.SetFloat("_RimAlpha", 0.9f);
+        // Brief 44 (the founder): the dark rim is gone. A near-invisible body and a very faint WHITE rim, soft, on the
+        // OVRHand skinned mesh (the tracked hand's own skin: the wrap is exact).
+        hand.SetColor("_Color", new Color(0.92f, 0.95f, 1f, 1f));
+        hand.SetColor("_RimColor", new Color(1f, 1f, 1f, 1f));
+        hand.SetFloat("_CentreAlpha", 0.015f);
+        hand.SetFloat("_RimAlpha", 0.32f);
         hand.SetFloat("_RimPower", 2.2f);
-        hand.SetFloat("_RimEdge", 0.5f);
-        hand.SetFloat("_RimSoft", 0.14f);
+        hand.SetFloat("_RimEdge", 0.55f);
+        hand.SetFloat("_RimSoft", 0.3f);
         EditorUtility.SetDirty(hand);
         AssetDatabase.SaveAssets();
         Done("Materials: M_Ghost (URP/Lit, OPAQUE, front face, emission), M_Unlit (URP/Unlit, transparent alpha, both faces), " +
              "M_GhostVC (GOLIATH/Ghost Vertex Colour: the creatures' COLOR_0 palette, depth pre-pass), " +
-             "M_GhostHand (GOLIATH/Ghost Hand: brief 43's clear glove, 6% centre, a crisp dark 90% rim)");
+             "M_GhostHand (GOLIATH/Ghost Hand: brief 44's glove, 1.5% centre, a very faint white 32% rim)");
     }
 
     // Step 5b ----------------------------------------------------------------------------------------
@@ -788,6 +789,8 @@ public static class GoliathAssembly
         // Brief 28: the local AI (whisper + llama + piper on-device) and the argument it drives
         game.AddComponent<LocalAI>();
         game.AddComponent<GhostArgue>();
+        // Brief 44: the Combat Director (tokens, the stalk, four at a time, the sectors, the entry tear)
+        game.AddComponent<CombatDirector>();
         SetSerialized(factory, "ghostMaterial", p => p.objectReferenceValue = ghost);
         SetSerialized(factory, "unlitMaterial", p => p.objectReferenceValue = unlit);
         SetSerialized(factory, "vertexColourMaterial", p => p.objectReferenceValue =
@@ -799,7 +802,7 @@ public static class GoliathAssembly
             for (int i = 0; i < glbs.Count; i++) p.GetArrayElementAtIndex(i).objectReferenceValue = glbs[i];
         });
         Done("Game at origin: FlickRecognizer, FlickSweep, GhostFactory, WaveManager, KillJuice, GameManager, " +
-             "RoomScene, GhostGrab, GhostHands, HandSmash, GhostGear, FrameStats, HandPose, GhostVoices, TrapCircle, Wards, Grave, LocalAI, GhostArgue; " +
+             "RoomScene, GhostGrab, GhostHands, HandSmash, GhostGear, FrameStats, HandPose, GhostVoices, TrapCircle, Wards, Grave, LocalAI, GhostArgue, CombatDirector; " +
              "GhostFactory ghostMaterial = M_Ghost, unlitMaterial = M_Unlit, models = " + glbs.Count + " glbs (" +
              CreatureCount(glbs) + " creatures)");
 

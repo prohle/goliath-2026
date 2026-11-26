@@ -385,11 +385,18 @@ public class GhostFactory : MonoBehaviour
     public float ArmReachM => armReachM;
     /// <summary>Brief 40: ghosts on the headset's front glass now (counted each frame, plus this frame's new ones).</summary>
     public int GlassCount { get; private set; }
+    /// <summary>Brief 44: the glass-crawl-on-lens feature existed to block the view; it is forbidden now.</summary>
+    public const bool GlassRemoved = true;
+    /// <summary>Brief 44: tokens, the stalk, the cap of 4, the sectors and the entry tear.</summary>
+    public CombatDirector Director { get; private set; }
+    Ghost splitting; // brief 44: a smug split's parent does not count against the cap
     float glassLastAt = -1e9f;
     /// <summary>Brief 40: a climber at bite height asks; true takes a glass slot (it climbs on to the lens).
     /// force: the soak (no roll, no spacing).</summary>
     public bool TryGlass(bool force = false)
     {
+        // Brief 44, the founder: "the ghost should never block the user view": the glass crawl is REMOVED.
+        if (GlassRemoved) return false;
         if (GlassCount >= maxGlass) return false;
         float now = Time.unscaledTime;
         if (!force && (now - glassLastAt < glassEveryS || UnityEngine.Random.value >= glassChance)) return false;
@@ -682,6 +689,7 @@ public class GhostFactory : MonoBehaviour
         Arrows = GetComponent<Arrows>() ?? gameObject.AddComponent<Arrows>();
         Roast = GetComponent<SmugRoast>() ?? gameObject.AddComponent<SmugRoast>();
         if (GetComponent<ScanOffer>() == null) gameObject.AddComponent<ScanOffer>();
+        Director = GetComponent<CombatDirector>() ?? gameObject.AddComponent<CombatDirector>(); // brief 44
         horde = new GameObject("Horde").transform;
         targetHeightM = ghostHeightM;
         block = new MaterialPropertyBlock();
@@ -959,6 +967,7 @@ public class GhostFactory : MonoBehaviour
                       Vector3 crackNormal = default)
     {
         if (live.Count >= capacity) return false;
+        if (Director != null && !Director.HasRoom(splitting)) return false; // brief 44: exactly 4 alive at most, every moment
         Model model = ModelFor(rec, crawlerGlb);
         bool fromGlb = true;
         if (model == null)
@@ -1398,7 +1407,9 @@ public class GhostFactory : MonoBehaviour
 
     public bool Reached(Ghost g)
     {
-        return game != null && game.GhostReached(g);
+        bool hit = game != null && game.GhostReached(g);
+        if (hit && Director != null) Director.Return(g, "hit: the attack landed"); // brief 44: then the 1 s cooldown
+        return hit;
     }
 
     /// <summary>
@@ -1426,6 +1437,7 @@ public class GhostFactory : MonoBehaviour
         float h = g.HeightM;
         float speedK = 1.5f * (waves != null ? waves.SpeedFor(Mathf.Max(waves.Wave, 1)) : 1f);
         int made = 0;
+        splitting = g;
         for (int k = -1; k <= 1; k += 2)
         {
             Vector3 p = at + side * (k * h * 0.55f);
@@ -1436,6 +1448,7 @@ public class GhostFactory : MonoBehaviour
             c.ScaleTo(0.6f, true);
             made++;
         }
+        splitting = null;
         if (Voices != null) Voices.Play(Sfx.Pop, g.Centre, 0.9f, 1.3f);
         if (waves != null && !g.Extra) waves.Adopt(made - 1); // two replace one in the count
         Debug.Log($"[GOLIATH smug] t={Time.unscaledTime:F2}: {g.name} SPLITS into {made} smaller, faster, non-smug copies (they cannot split again)");

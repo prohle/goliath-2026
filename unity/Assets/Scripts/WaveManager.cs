@@ -167,10 +167,16 @@ public class WaveManager : MonoBehaviour
 
     /// <summary>Brief 42: the room is up (anchors or depth) or both reads failed, or 20 s passed since launch.</summary>
     bool RoomSettled => room == null || room.Settled || Time.realtimeSinceStartup > 20f;
-    /// <summary>Brief 42: no room at all (no anchors and no depth): the only case a spawn may touch the floor.</summary>
-    bool FloorAllowed => room == null || !room.Ready;
+    /// <summary>Brief 42: no room at all (no anchors and no depth): the only case a spawn may touch the floor.
+    /// Brief 44 (feet on ground): also a room read with no usable plane (no wall, ceiling or top): the floor beats the void.</summary>
+    bool FloorAllowed => room == null || !room.Ready || (room.WallCount == 0 && !room.HasCeiling && room.ObstacleCount == 0);
+    /// <summary>Brief 44: the room is read (anchors or depth), both reads failed, or 20 s passed since launch.</summary>
+    public bool RoomIsSettled => RoomSettled;
 
-    public int Wave { get; private set; }
+    CombatDirector director;
+    int waveN;
+    /// <summary>The HUD's wave: brief 44, the Director's encounter number.</summary>
+    public int Wave => director != null ? Mathf.Max(director.Encounter, 1) : waveN;
     public bool Running { get; private set; }
     /// <summary>Ghosts of the current wave still alive or unspawned.</summary>
     public int Remaining => size - spawned + alive;
@@ -180,6 +186,7 @@ public class WaveManager : MonoBehaviour
         factory = GetComponent<GhostFactory>();
         room = GetComponent<RoomScene>();
         game = GetComponent<GameManager>();
+        director = GetComponent<CombatDirector>();
     }
 
     /// <summary>Brief 29: a smug split: the pair replaces the one in the wave's count.</summary>
@@ -192,7 +199,7 @@ public class WaveManager : MonoBehaviour
     /// restart) that count as wave 1's first spawns.</summary>
     public void Begin(int adopt = 0)
     {
-        Wave = 0;
+        waveN = 0;
         pause = 0f;
         lureLeft = 0;
         Running = true;
@@ -207,7 +214,7 @@ public class WaveManager : MonoBehaviour
     public void BeginAt(int n)
     {
         Begin();
-        Wave = Mathf.Max(n, 1) - 1;
+        waveN = Mathf.Max(n, 1) - 1;
         NextWave();
     }
 
@@ -231,6 +238,8 @@ public class WaveManager : MonoBehaviour
 
     void NextWave()
     {
+        if (director == null) director = GetComponent<CombatDirector>();
+        if (director != null) return; // brief 44: the Director's encounters are the waves
         string last = "";
         foreach (var kv in mix) last += $"{(last.Length > 0 ? ", " : "")}{kv.Key} {kv.Value}";
         if (Wave > 0) Debug.Log($"[GOLIATH wave] wave {Wave} actual mix: {(last.Length > 0 ? last : "nothing spawned")}, {smugSpawned} smug");
@@ -245,7 +254,7 @@ public class WaveManager : MonoBehaviour
         spawnDist.Clear();
         smugSpawned = 0;
         mix.Clear();
-        Wave++;
+        waveN++;
         size = waveBase + wavePerN * Wave;
         spawned = 0;
         clock = 0f;
@@ -279,6 +288,10 @@ public class WaveManager : MonoBehaviour
 
     void Update()
     {
+        // Brief 44: the CombatDirector owns every spawn (four at a time, by sector, through the entry tear). The old wave
+        // timers, the lures, the witch's and the coven's schedules are off while it runs (the coven alone would break the cap).
+        if (director == null) director = GetComponent<CombatDirector>();
+        if (director != null) return;
         if (!Running)
         {
             if (lureLeft <= 0) return;
@@ -1056,6 +1069,287 @@ public class WaveManager : MonoBehaviour
         Count(rise ? "riser" : fromRoom ? "floor edge" : "ring");
         return factory.Spawn(p, speedMul, rec, crawl, r, up, rise, false,
                              fromRoom ? (room.MeshMode ? "mesh edge" : "box edge") : "ring");
+    }
+
+    // ---------------------------------------------------------------- brief 44: the Director's spawns
+
+    /// <summary>Brief 44: one directed spawn, planned (where, on what, which bearing) before its entry tear plays,
+    /// executed when the tear is open.</summary>
+    public class Plan
+    {
+        public string Kind = "";   // air, floor, wall, wall crack, top, ceiling, hang
+        public Vector3 P, N = Vector3.forward, Up = Vector3.up, Anchor, TearAt;
+        public float Alt, Rope, Linger, Yaw, Dist, Wanted, RoomM, SizeK = 1f;
+        public Bestiary.Record Rec;
+        public bool Crawl, Lure, Witch;
+        public string Sector = "", Role = "", Who = "";
+    }
+
+    int crawlerCursor;
+    int casterN;
+
+    /// <summary>Brief 44: [GOLIATH room] the surface budget, once per launch when the room settles: what the ghosts may
+    /// stand on (brief 42's strata) and whether the floor is the base walking layer (no usable plane: the floor beats the void).</summary>
+    public void LogSurfaceBudget()
+    {
+        bool up = room != null && room.Ready;
+        Debug.Log($"[GOLIATH room] surface budget: source {(room != null ? room.Source : "none")}{(up && room.DepthMode ? " (depth-mesh fallback)" : "")}; " +
+                  $"walls {(up ? room.WallCount : 0)}, ceiling {(up && room.HasCeiling ? "yes" : "no")}, furniture tops {(up ? room.ObstacleCount : 0)}, " +
+                  $"floor {(FloorAllowed ? "ON as the base walking layer (" + (up ? "the room has no usable wall, ceiling or top" : "no room read") + ")" : "lava (the strata carry everyone)")}, " +
+                  $"the player's capsule always; walking needs a surface under the feet (Ghost.FeetProbe: an AIR VIOLATION is logged and corrected)");
+    }
+
+    /// <summary>Brief 44: the Director's role picks the creature. Tease: an easy one (hp 1; a flyer when there is no room
+    /// yet); Crawler: a crawler body (the crawler glb or a crawler record); Rusher: a fast walker; Caster: an archer, or
+    /// the witch one time in three; else the next of the 100 in order (every individual keeps coming).</summary>
+    public Bestiary.Record PickRecord(CombatDirector.Role role, bool lure, out bool crawl)
+    {
+        crawl = false;
+        Bestiary.Record[] all = Bestiary.Records;
+        if (all.Length == 0) return null;
+        // the lure must come into arm's reach so the first grab can start play: always a flyer (brief 42: no room needed)
+        if (lure) return NextWhere(x => x.flies && string.IsNullOrEmpty(x.locomotion));
+        switch (role)
+        {
+            case CombatDirector.Role.Tease:
+                if (room == null || !room.Ready) return NextWhere(x => x.flies && string.IsNullOrEmpty(x.locomotion));
+                return NextWhere(x => x.hp <= 1 && string.IsNullOrEmpty(x.locomotion));
+            case CombatDirector.Role.Crawler:
+                var crawlers = new System.Collections.Generic.List<Bestiary.Record>();
+                foreach (Bestiary.Record x in all) if (x.archetype == "crawler") crawlers.Add(x);
+                crawlerCursor++;
+                if (factory.HasCrawler && (crawlers.Count == 0 || crawlerCursor % (crawlers.Count + 1) == 0))
+                {
+                    crawl = true;
+                    return null;
+                }
+                for (int c = 0; c < crawlers.Count; c++)
+                {
+                    Bestiary.Record cr = crawlers[(crawlerCursor + c) % crawlers.Count];
+                    if (!AliveNow(cr)) return cr;
+                }
+                if (factory.HasCrawler) { crawl = true; return null; }
+                return NextWhere(x => !x.flies && !AliveNow(x));
+            case CombatDirector.Role.Rusher:
+                return NextWhere(x => !x.flies && string.IsNullOrEmpty(x.locomotion) && x.speed >= 1.1f);
+            case CombatDirector.Role.Caster:
+                if (++casterN % 3 == 0 && Bestiary.Special("broom") is Bestiary.Record w) return w;
+                return NextWhere(x => x.archer && !x.flies);
+            default:
+                return NextWhere(x => !AliveNow(x)); // never the same creature twice on the board
+        }
+    }
+
+    bool AliveNow(Bestiary.Record rec)
+    {
+        foreach (Ghost g in factory.Live) if (g.Alive && g.Record == rec) return true;
+        return false;
+    }
+
+    /// <summary>The habitat order for a creature (brief 42's strata, by body and theme).</summary>
+    string[] StrataOrder(bool crawlerBody, Bestiary.Record rec, float u)
+    {
+        string theme = rec != null ? rec.theme : "";
+        if (rec != null && rec.archer && !crawlerBody) return new[] { "top", "wall", "emerge" };
+        if (crawlerBody) return u < 0.45f ? new[] { "wall", "ceiling", "emerge", "top" } : u < 0.85f ? new[] { "ceiling", "wall", "top" } : new[] { "emerge", "wall", "top" };
+        switch (theme)
+        {
+            case "The Hanged": return u < 0.6f ? new[] { "hang", "ceiling", "wall" } : new[] { "ceiling", "hang", "wall" };
+            case "The Anatomised": return u < 0.75f ? new[] { "top", "wall", "emerge" } : new[] { "wall", "top", "emerge" };
+            case "The Drowned": return u < 0.55f ? new[] { "lowwall", "lowemerge", "top" } : new[] { "lowemerge", "lowwall", "top" };
+            case "The Buried Alive": return u < 0.7f ? new[] { "emerge", "lowemerge", "wall", "top" } : new[] { "wall", "emerge", "top" };
+            case "The Starved": return u < 0.55f ? new[] { "wall", "ceiling", "top" } : new[] { "ceiling", "wall", "top" };
+            default: return u < 0.35f ? new[] { "wall", "emerge", "top", "ceiling" } : u < 0.6f ? new[] { "emerge", "wall", "top", "ceiling" }
+                                     : u < 0.8f ? new[] { "top", "wall", "emerge", "ceiling" } : new[] { "ceiling", "wall", "top", "emerge" };
+        }
+    }
+
+    /// <summary>
+    /// Brief 44: a spawn point for rec inside the bearing range lo..hi (degrees from the headset's flat gaze, right
+    /// positive), wanted wantMin-wantMax m out, clamped to the room's depth along that bearing (a chest-height ray onto
+    /// the room), never under minM. Anchored to brief 42's strata (walls, cracks, tops, the ceiling, ropes; flyers in
+    /// the air; the floor only when FloorAllowed). Up to 10 bearings are tried (none within 15 deg of the last spawn).
+    /// </summary>
+    public bool PlanDirected(Bestiary.Record rec, bool crawl, CombatDirector.Role role, float lo, float hi, float minM,
+                             float wantMin, float wantMax, float noRoomDepth, float lastYaw, Func<float> r, out Plan plan)
+    {
+        plan = null;
+        Vector3 head = factory.HeadLocal;
+        Vector3 fwd = factory.HeadForwardLocal;
+        fwd.y = 0f;
+        fwd = fwd.sqrMagnitude > 1e-6f ? fwd.normalized : Vector3.forward;
+        bool roomUp = room != null && room.Ready;
+        bool witch = rec != null && rec.locomotion == "broom";
+        bool flies = witch || (rec != null && rec.flies && !crawl);
+        bool hop = rec != null && rec.locomotion == "hop";
+        bool front = crawl || (rec != null && rec.archetype == "crawler");
+        string[] order = flies ? new[] { "air" } : hop ? new[] { "top", "floor" }
+            : FloorAllowed ? new[] { "floor" } : StrataOrder(front, rec, r());
+        // brief 44, floor beats void: a room with no wall and no ceiling (the depth fallback found only tops) keeps the
+        // floor as the last layer when no top is in the sector
+        if (!flies && !FloorAllowed && roomUp && room.WallCount == 0 && !room.HasCeiling && Array.IndexOf(order, "floor") < 0)
+        {
+            Array.Resize(ref order, order.Length + 1);
+            order[order.Length - 1] = "floor";
+        }
+        float floor = factory.FloorY;
+        float chest = Mathf.Max(head.y - 0.3f, floor + 1.0f);
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            float yaw = Mathf.Lerp(lo, hi, r());
+            if (yaw > 180f) yaw -= 360f;
+            if (attempt < 6 && lastYaw < 900f && Mathf.Abs(Mathf.DeltaAngle(yaw, lastYaw)) < 15f) continue;
+            Vector3 dir = Quaternion.Euler(0f, yaw, 0f) * fwd;
+            float roomM = noRoomDepth;
+            if (roomUp)
+            {
+                Vector3 o = horde().TransformPoint(new Vector3(head.x, chest, head.z));
+                roomM = Physics.Raycast(o, horde().TransformDirection(dir), out RaycastHit hit, wantMax + 0.5f, RoomScene.Mask, QueryTriggerInteraction.Ignore)
+                    ? hit.distance : wantMax + 0.5f;
+            }
+            float wanted = Mathf.Lerp(wantMin, wantMax, r());
+            foreach (string k in order)
+            {
+                Plan p = TryKind(k, rec, crawl, witch, head, dir, yaw, lo, hi, minM, wanted, wantMax, roomM, floor, chest, r);
+                if (p == null) continue;
+                p.Rec = rec;
+                p.Crawl = crawl;
+                p.Witch = witch;
+                p.Yaw = yaw;
+                p.Wanted = wanted;
+                p.RoomM = roomM;
+                p.Dist = Flat(p.P - head);
+                p.SizeK = rec != null && rec.size > 0f ? rec.size : 1f;
+                p.Who = rec != null ? $"Ghost {rec.id:000} {rec.name}" : crawl ? "Ghost crawler" : "Ghost";
+                p.Linger = wallLingerS * (1f + r());
+                plan = p;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    Transform horde() => factory.Horde;
+
+    Plan TryKind(string kind, Bestiary.Record rec, bool crawl, bool witch, Vector3 head, Vector3 dir, float yaw, float lo, float hi,
+                 float minM, float wanted, float wantMax, float roomM, float floor, float chest, Func<float> r)
+    {
+        switch (kind)
+        {
+            case "air":
+            {
+                float d = Mathf.Min(wanted, roomM - 0.4f);
+                if (d < minM) return null;
+                float alt = witch ? Mathf.Lerp(1.4f, 1.8f, r()) : Mathf.Clamp(head.y - floor - Mathf.Lerp(0.15f, 0.45f, r()), 0.8f, 1.9f);
+                Vector3 p = new Vector3(head.x + dir.x * d, floor + alt, head.z + dir.z * d);
+                return new Plan { Kind = "air", P = p, TearAt = p - Vector3.up * 0.1f, Alt = alt };
+            }
+            case "floor":
+            {
+                float d = Mathf.Min(wanted, roomM - 0.35f);
+                if (d < minM) return null;
+                Vector3 p = new Vector3(head.x + dir.x * d, floor, head.z + dir.z * d);
+                RoomSurface g = factory.GroundSurface(new Vector3(p.x, floor + 0.5f, p.z));
+                if (g.Normal.y < 0.9f || Mathf.Abs(g.Point.y - floor) > 0.05f) return null; // furniture there: not the floor
+                p.y = g.Point.y;
+                return new Plan { Kind = "floor", P = p, TearAt = p, Up = Vector3.up };
+            }
+            case "top":
+            {
+                float half = Mathf.Max(12f, (hi - lo) * 0.5f);
+                if (!room.TryPickTop(head, dir, half, minM, Mathf.Min(wantMax, roomM + 0.3f), r, out Vector3 p, out Vector3 up)) return null;
+                float py = Vector3.SignedAngle(factory.HeadForwardLocal.x * Vector3.right + factory.HeadForwardLocal.z * Vector3.forward,
+                                               new Vector3(p.x - head.x, 0f, p.z - head.z), Vector3.up);
+                if (!InRange(py, lo - 5f, hi + 5f)) return null;
+                return new Plan { Kind = "top", P = p, TearAt = p, Up = up };
+            }
+            case "ceiling":
+            case "hang":
+            {
+                float d = Mathf.Min(wanted, roomM - 0.5f);
+                if (d < minM) return null;
+                Vector3 p = new Vector3(head.x + dir.x * d, head.y, head.z + dir.z * d);
+                if (!room.CeilingAt(p, out float y)) return null;
+                if (kind == "ceiling")
+                {
+                    p.y = y;
+                    return new Plan { Kind = "ceiling", P = p, TearAt = p - Vector3.up * 0.3f, Up = Vector3.down };
+                }
+                float feet = Mathf.Min(head.y + 0.5f * factory.GhostHeightM * (rec != null && rec.size > 0f ? rec.size : 1f), y - 0.1f);
+                Vector3 anchor = new Vector3(p.x, y, p.z);
+                p.y = feet;
+                return new Plan { Kind = "hang", P = p, TearAt = p, Anchor = anchor, Rope = y - feet };
+            }
+            default: // wall, emerge, lowwall, lowemerge
+            {
+                if (room.WallCount == 0) return null;
+                Vector3 eye = horde().TransformPoint(new Vector3(head.x, chest, head.z));
+                if (!room.GazeOnWall(eye, horde().TransformDirection(dir), out Vector3 wp, out Vector3 wn, out _, wantMax + 0.5f)) return null;
+                wp = horde().InverseTransformPoint(wp);
+                wn = horde().InverseTransformDirection(wn);
+                if (Flat(wp - head) < minM) return null;
+                bool low = kind.StartsWith("low");
+                float y = low ? floor + Mathf.Lerp(0.2f, 0.5f, r()) : floor + Mathf.Lerp(0.5f, Mathf.Max(0.6f, Mathf.Min(1.7f, head.y - floor - 0.1f)), r());
+                Vector3 p = room.ClampOnWall(wp, wn, new Vector3(wp.x, y, wp.z)) + wn * 0.005f;
+                if (room.ArtAhead(p, 0.04f, out _)) return null;
+                bool crack = kind.EndsWith("emerge") && factory.CanRise(rec, crawl) && r() < 0.6f;
+                return new Plan { Kind = crack ? "wall crack" : "wall", P = p, N = wn, TearAt = p + wn * 0.02f };
+            }
+        }
+    }
+
+    static bool InRange(float yaw, float lo, float hi)
+    {
+        if (hi > 180f) return yaw >= lo || yaw <= hi - 360f; // the behind sector wraps
+        return yaw >= lo && yaw <= hi;
+    }
+
+    /// <summary>Brief 44: the tear is open: the ghost steps out of it (factory.Spawn, which still enforces the cap).</summary>
+    public Ghost ExecutePlan(Plan plan)
+    {
+        if (plan == null) return null;
+        Func<float> r = rnd.Next;
+        float speedMul = SpeedFor(Wave) * (plan.Role == "Tease" ? 0.75f : 1f);
+        Bestiary.Record rec = plan.Rec;
+        string src = "director " + plan.Kind + " " + plan.Sector.ToLowerInvariant();
+        bool ok;
+        switch (plan.Kind)
+        {
+            case "air": ok = factory.Spawn(plan.P, speedMul, rec, false, r, Vector3.up, false, plan.Lure, src); break;
+            case "floor": ok = factory.Spawn(plan.P, speedMul, rec, plan.Crawl, r, Vector3.up, false, plan.Lure, src); break;
+            case "wall": ok = factory.Spawn(plan.P, speedMul, rec, plan.Crawl, r, plan.N, false, plan.Lure, src); break;
+            case "wall crack": ok = factory.Spawn(plan.P, speedMul, rec, plan.Crawl, r, Vector3.up, false, plan.Lure, src, plan.N); break;
+            case "top": ok = factory.Spawn(plan.P, speedMul, rec, plan.Crawl, r, plan.Up, false, plan.Lure, src); break;
+            case "ceiling": ok = factory.Spawn(plan.P, speedMul, rec, plan.Crawl, r, Vector3.down, false, plan.Lure, src); break;
+            case "hang": ok = factory.Spawn(plan.P, speedMul, rec, plan.Crawl, r, Vector3.up, false, plan.Lure, src); break;
+            default: ok = false; break;
+        }
+        if (!ok) return null;
+        Ghost g = factory.LastSpawned;
+        switch (plan.Kind)
+        {
+            case "air":
+                if (plan.Witch) g.Ride(plan.Alt, Mathf.Max(1.4f, plan.Dist * 0.6f), r() < 0.5f);
+                else g.HoverAt(plan.Alt);
+                break;
+            case "wall": g.OnWall(plan.N, plan.Linger); break;
+            case "top": g.PerchFor(2f + 3f * r()); break;
+            case "ceiling": g.OnCeiling(plan.Linger); break;
+            case "hang": g.HangFrom(plan.Anchor, plan.Rope, hangMaxS * (1f + 0.6f * r())); break;
+        }
+        Count(plan.Kind);
+        spawnDist.Add(Flat(g.transform.position - factory.HeadWorld));
+        lastSpawn = plan.P;
+        hasLast = true;
+        lastAngle = Mathf.Atan2(plan.P.z - factory.HeadLocal.z, plan.P.x - factory.HeadLocal.x);
+        // brief 29: about one in three is smug, the five mini-bosses always (never the lure, never the Tease's easy one)
+        if (rec != null && !plan.Crawl && !plan.Lure && plan.Role != "Tease" && (rec.MiniBoss || r() < smugShare))
+        {
+            g.MakeSmug();
+            smugSpawned++;
+            Debug.Log($"[GOLIATH smug] {g.name} spawns SMUG{(rec.MiniBoss ? " (a mini-boss: always)" : "")}: \"{rec.excuse}\"");
+        }
+        return g;
     }
 }
 

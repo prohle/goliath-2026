@@ -423,9 +423,8 @@ public class GhostGrab : MonoBehaviour
 
         float strength = h.Hand.GetFingerPinchStrength(OVRHand.HandFinger.Index);
         if (logPinches) LogTips(h, thumb, index, gap, now);
-        // Brief 43: the RESTART button owns a pinch on it after game over (no ghost grasp needed to play again).
-        bool restartHot = game != null && h.Held == null && h.Prop == null && h.ArrowHeld == null && game.RestartHot(mid);
-        bool gearHot = restartHot || gear != null && h.Held == null && gear.Hot(mid);
+        // Brief 44: no game over, no RESTART button. The gear's controls own a pinch on them (the lenient capture).
+        bool gearHot = gear != null && h.Held == null && gear.Hot(mid, factory.HeadWorld);
         float gd = float.PositiveInfinity, runnerUp = float.PositiveInfinity;
         // Brief 31: offer anything within the assist radius; whether it may be taken depends on the pinch age.
         Ghost smugNear = null;
@@ -442,7 +441,7 @@ public class GhostGrab : MonoBehaviour
 
         bool byStrength = strength > grabStrength;
         bool byGap = gap < proximityPinchM && (h.Held != null || g != null || w != null || h.Prop != null || arrow != null ||
-                                               h.ArrowHeld != null || smugNear != null || restartHot);
+                                               h.ArrowHeld != null || smugNear != null || gearHot);
         bool closing = h.Held != null && h.CurlNow < squishCurlM + 0.02f && h.CurlNow < h.CurlAtGrab - closingCurlM;
         if (!h.Pinching && (byStrength || byGap))
         {
@@ -452,11 +451,6 @@ public class GhostGrab : MonoBehaviour
             h.Took = h.Held != null || h.Prop != null || h.ArrowHeld != null;
             h.MissAt = h.Took || gearHot ? 0f : now + assistWindowS + 0.02f;
             if (logPinches) LogPinch(h, "start", gap, strength, mid, now, byStrength, byGap);
-            if (restartHot)
-            {
-                h.Took = true;
-                game.PressRestart($"{Side(h)} pinch at {mid.ToString("F3")}");
-            }
             // Brief 29: a fresh pinch on a smug ghost (and nothing takeable nearer) goes straight through it.
             if (g == null && smugNear != null && h.Held == null && h.Prop == null && h.ArrowHeld == null)
             {
@@ -1715,23 +1709,6 @@ public class GhostGrab : MonoBehaviour
         soakHand = null;
     }
 
-    /// <summary>Brief 43, the RESTART button: game over, the button stands in front of the eyes; a pinch on it (the
-    /// same RestartHot/PressRestart the hands use) starts a new run without touching a ghost.</summary>
-    public IEnumerator Soak43Restart()
-    {
-        if (game == null) yield break;
-        game.SoakGameOver();
-        yield return new WaitForSecondsRealtime(0.5f);
-        Vector3? at = game.RestartAt;
-        Debug.Log($"[GOLIATH b43] SOAK restart SHOT button now: game over {game.Over}, the RESTART button {(at.HasValue ? "at " + at.Value.ToString("F2") : "MISSING")}");
-        yield return new WaitForSecondsRealtime(2.5f);
-        if (!at.HasValue) { Debug.Log("[GOLIATH b43] SOAK restart FAILED: no button"); yield break; }
-        bool hot = game.RestartHot(at.Value + new Vector3(0.01f, -0.01f, 0f));
-        bool pressed = hot && game.PressRestart("the soak's synthetic pinch");
-        yield return null;
-        Debug.Log($"[GOLIATH b43] SOAK restart {(pressed && game.IsPlaying ? "PASSED" : "FAILED")}: pinch on the button hot {hot}, restarted {pressed}, playing {game.IsPlaying} (no ghost grasped)");
-    }
-
     // ---------------------------------------------------------------- brief 40: the soak (adb extra goliath_b40)
 
     HandState reachHand;
@@ -1906,7 +1883,7 @@ public class GhostGrab : MonoBehaviour
         yield return new WaitForSecondsRealtime(0.1f);
         Vector2 uv1 = g.GlassUV;
         for (int i = 0; i < who.Count; i++) before[i] = who[i] != null ? who[i].transform.localPosition : before[i];
-        int lives0 = game != null ? game.Lives : 0;
+        int lives0 = game != null ? game.Attacks : 0;
         yield return new WaitForSecondsRealtime(4f);
         float moved = 0f;
         for (int i = 0; i < who.Count; i++)
@@ -1915,7 +1892,7 @@ public class GhostGrab : MonoBehaviour
         bool frozen = moved < 1e-4f && uvMoved < 1e-5f && factory.Live.Count == n0 && GameManager.Paused && AudioListener.pause;
         Debug.Log($"[GOLIATH b40] SOAK pause {(frozen ? "PASSED" : "FAILED")}: 4 s off-head: {who.Count} ghosts moved at most {moved * 1000f:F2} mm, " +
                   $"the glass crawler {uvMoved * 1000f:F3} mm on the lens (crawled {(uv1 - uv0).magnitude * 1000f:F1} mm before), live {n0} -> {factory.Live.Count} (no spawn), " +
-                  $"lives {lives0} -> {(game != null ? game.Lives : 0)}, paused {GameManager.Paused}, audio paused {AudioListener.pause}");
+                  $"lives {lives0} -> {(game != null ? game.Attacks : 0)}, paused {GameManager.Paused}, audio paused {AudioListener.pause}");
         if (game != null) game.SoakProximity(null);
         yield return new WaitForSecondsRealtime(1.5f);
         Debug.Log($"[GOLIATH b40] SOAK resume: the glass crawler moved {(g.GlassUV - uv1).magnitude * 1000f:F1} mm on the lens in 1.5 s after wear; paused {GameManager.Paused}");

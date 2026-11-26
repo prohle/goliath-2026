@@ -7,7 +7,7 @@ public enum VoiceKind : byte { Mutter, Moan, Spotted, Scream, Trapped, Burst, De
 
 /// <summary>Sounds that are not a ghost's voice: the seal's chime, the bubble's pop, a bang on the shell,
 /// dirt sliding, the grave closing.</summary>
-public enum Sfx : byte { Chime, Pop, Bang, Dirt, Thump, Boing, Squeak, Snicker, Cackle, Creak, Whoosh, Scuff, Squelch, Clatter, BatSqueak }
+public enum Sfx : byte { Chime, Pop, Bang, Dirt, Thump, Boing, Squeak, Snicker, Cackle, Creak, Whoosh, Scuff, Squelch, Clatter, BatSqueak, Tear }
 
 /// <summary>
 /// Brief 27, the defect "none of them has made noise yet". Every ghost speaks, non-verbally and in 3D.
@@ -607,7 +607,7 @@ public class GhostVoices : MonoBehaviour
         best.clip = c;
         best.pitch = pitch;
         best.volume = Mathf.Clamp01(volume * master);
-        best.minDistance = s == Sfx.Chime ? 1.2f : 1f;
+        best.minDistance = s == Sfx.Chime ? 1.2f : s == Sfx.Tear ? 4f : 1f; // brief 44: the tear carries across the room
         best.Play();
     }
 
@@ -1314,7 +1314,7 @@ public class GhostVoices : MonoBehaviour
         float len = s == Sfx.Chime ? 1.6f : s == Sfx.Pop ? 0.6f : s == Sfx.Bang ? 0.25f : s == Sfx.Dirt ? 0.7f
             : s == Sfx.Boing ? 0.45f : s == Sfx.Squeak ? 0.5f : s == Sfx.Snicker ? 0.7f : s == Sfx.Cackle ? 1.3f
             : s == Sfx.Creak ? 0.7f : s == Sfx.Whoosh ? 0.35f : s == Sfx.Scuff ? 0.12f : s == Sfx.Squelch ? 0.6f
-            : s == Sfx.Clatter ? 0.8f : s == Sfx.BatSqueak ? 0.5f : 0.7f;
+            : s == Sfx.Clatter ? 0.8f : s == Sfx.BatSqueak ? 0.5f : s == Sfx.Tear ? 1.8f : 0.7f;
         double ph = 0.0;
         int n = Mathf.CeilToInt(len * sr);
         var o = new float[n];
@@ -1465,6 +1465,22 @@ public class GhostVoices : MonoBehaviour
                         v += noise * 0.08f * Mathf.Exp(-t * 4f);
                         break;
                     }
+                case Sfx.Tear:
+                    {
+                        // brief 44, the tear in reality: a sub-bass swell (38 -> 55 Hz, beating), a slow rip of cloth (gated
+                        // crackle through a rising band) that peaks as the seam splits (~0.6 s), and a breathy exhale out of it
+                        float swell = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / 0.9f)) * (1f - Mathf.SmoothStep(1.2f, 1.8f, t));
+                        float f0 = Mathf.Lerp(38f, 55f, Mathf.Clamp01(t / 1.4f));
+                        ph += 2.0 * System.Math.PI * f0 / sr;
+                        float sub = (float)System.Math.Sin(ph) * (0.8f + 0.2f * Mathf.Sin(2f * Mathf.PI * 3.1f * t));
+                        float gate = Rand(ref seed) < Mathf.Lerp(0.002f, 0.05f, Mathf.Clamp01((t - 0.25f) / 0.4f)) ? 1f : 0f;
+                        lpState += (gate * (Rand(ref seed) * 2f - 1f) * 3f - lpState) * Mathf.Lerp(0.15f, 0.5f, Mathf.Clamp01(t / 0.7f));
+                        float ripEnv = Mathf.Exp(-Mathf.Pow((t - 0.62f) / 0.28f, 2f));
+                        lp2 += (noise - lp2) * 0.06f;
+                        float breath = lp2 * 2.2f * Mathf.Exp(-Mathf.Pow((t - 1.15f) / 0.3f, 2f));
+                        v = sub * swell * 0.9f + lpState * ripEnv * 0.7f + breath;
+                        break;
+                    }
                 case Sfx.BatSqueak:
                     {
                         // brief 32: a flutter of high squeaks
@@ -1485,7 +1501,7 @@ public class GhostVoices : MonoBehaviour
             o[i] = v;
         }
         if (s == Sfx.Chime) Reverb(o, 0.45f, 0.8f);
-        if (s == Sfx.Pop || s == Sfx.Thump || s == Sfx.Cackle) Reverb(o, 0.25f, 0.75f);
+        if (s == Sfx.Pop || s == Sfx.Thump || s == Sfx.Cackle || s == Sfx.Tear) Reverb(o, 0.25f, 0.75f);
         Normalise(o, 0.9f);
         if (s != Sfx.Squeak) Fade(o, sr); // the squeak loops
         return o;

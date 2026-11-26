@@ -6,7 +6,9 @@ using UnityEngine.Rendering.Universal;
 using UnityEngine.XR;
 
 /// <summary>
-/// Score, wave counter, three lives, the red vignette, game over and restart. No menus. Brief 26: the
+/// Score and wave counter. No menus. Brief 44 (the founder: "remove the game over features"): no lives, no game-over
+/// state, no restart flow, no red vignette, no hearts: an endless toy. An attack still lands (the squeal, the flinch)
+/// and the ghost hops back; nothing is ever lost. The old notes, for the history: Brief 26: the
 /// bare air flick does nothing; the game starts on the first successful grab. Before it, the lure
 /// (WaveManager.Lure) puts a few ghosts on the board and the HUD says "Grab one."; after it the bottom
 /// stays empty for good. The corner holds the score, the wave and three hearts, nothing else.
@@ -24,14 +26,7 @@ public class GameManager : MonoBehaviour
     enum State { Ready, Playing, Over }
 
     [Header("Rules")]
-    [Tooltip("product.md / tasks.md 2.2: three lives")]
-    [SerializeField] int startLives = 3;
-    [Tooltip("design.md juice table: life lost = red vignette 0.3 s")]
-    [SerializeField] float vignetteMs = 300f;
-    [Tooltip("A grab restarts only this long after game over (same length as the web WAVE_PAUSE_MS).")]
-    [SerializeField] float restartLockMs = 2000f;
     [SerializeField] string prompt = "Grab one.";
-    [SerializeField] string gameOverText = "GAME OVER \u2014 grab a ghost to restart";
     [Tooltip("Brief 31: shown (top centre, small) while the room could not be read, instead of a silent floor-ring fallback.")]
     [SerializeField] string noScanText = "no room scan \u2014 floor only";
     [Tooltip("Brief 31: one attack log line per ghost per this many seconds (they flooded logcat and rotated the buffer).")]
@@ -47,12 +42,6 @@ public class GameManager : MonoBehaviour
     [SerializeField] float messageFontPx = 28f;
     [SerializeField] float messageBottomPx = 24f;
     [SerializeField] Color messageColor = new Color32(0xe6, 0xff, 0xf0, 0xff); // #e6fff0
-    [SerializeField] Color vignetteColor = Color.red;
-    [Tooltip("Heart height in virtual web-screen px; the row sits under the wave counter.")]
-    [SerializeField] float heartPx = 16f;
-    [SerializeField] float heartGapPx = 6f;
-    [SerializeField] Color heartColor = new Color32(0xd0, 0x10, 0x1c, 0xff);
-    [SerializeField] Color heartLostColor = new Color32(0x50, 0x18, 0x1c, 0x60);
 
     [Header("Quest display (applied on device only)")]
     [SerializeField] float displayHz = 90f;
@@ -84,21 +73,14 @@ public class GameManager : MonoBehaviour
     int attacksUnlogged;
     int shownScore = -1;
     int shownWave = -1;
-    int shownLives = -1;
     State shownState = (State)(-1);
     bool shownPrompt;
-    readonly List<Material> heartMats = new List<Material>();
-    readonly List<MeshRenderer> hearts = new List<MeshRenderer>();
     bool everGrabbed;
-    Material vignetteMat;
-    MeshRenderer vignetteRenderer;
     readonly List<Ghost> killed = new List<Ghost>();
     State state = State.Ready;
     int score;
-    int lives;
+    int attacks; // brief 44: attacks that landed (nothing is lost by them)
     float popAt = -1e9f;
-    float vignetteAt = -1e9f;
-    float overAt = -1e9f;
     bool hudBuilt;
 
     public bool IsPlaying => state == State.Playing;
@@ -245,7 +227,8 @@ public class GameManager : MonoBehaviour
     }
 
     public int Score => score;
-    public int Lives => lives;
+    /// <summary>Brief 44: attacks that landed since the start (no lives: the count is all they cost).</summary>
+    public int Attacks => attacks;
 
     void Awake()
     {
@@ -342,44 +325,31 @@ public class GameManager : MonoBehaviour
 
     /// <summary>
     /// Brief 26, GhostGrab: a pinch closed on g. The first grab starts the game with the lure adopted
-    /// into wave 1; after game over (and restartLockMs) a grab restarts with a fresh board: every other
-    /// ghost sinks under the floor, g stays in the hand as wave 1's first.
+    /// into wave 1. Brief 44: there is no game over, so no restart.
     /// </summary>
     public void OnGrab(Ghost g)
     {
-        float now = Time.unscaledTime * 1000f;
         everGrabbed = true; // the prompt has done its job
         if (state == State.Ready)
         {
             Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: first grab ({g.name}): start, {factory.Live.Count} on the board adopted");
             StartGame(factory.Live.Count);
         }
-        else if (state == State.Over && now - overAt >= restartLockMs)
-        {
-            Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: grab after game over ({g.name}): restart, the others sink");
-            if (restartBtn != null) restartBtn.gameObject.SetActive(false);
-            factory.Dismiss(g);
-            StartGame(1);
-        }
     }
 
-    /// <summary>Brief 26, the perf soak (FrameStats, adb intent extra goliath_soak): play from wave n with
-    /// lives that never run out, so a full wave stays alive with nobody in the headset.</summary>
+    /// <summary>Brief 26, the perf soak (FrameStats, adb intent extra goliath_soak): play starts with nobody in the headset.</summary>
     public void Soak(int wave)
     {
         everGrabbed = true;
-        soak = true;
         StartGame(0);
         waves.BeginAt(wave);
-        Debug.Log($"[GOLIATH fps] soak: wave {wave}, {waves.Remaining} ghosts, lives never run out");
+        Debug.Log($"[GOLIATH fps] soak: play starts (the Director's encounters; no lives, brief 44)");
     }
-
-    bool soak;
 
     void StartGame(int adopt)
     {
         score = 0;
-        lives = startLives;
+        attacks = 0;
         state = State.Playing;
         factory.Frozen = false;
         waves.Begin(adopt);
@@ -400,6 +370,7 @@ public class GameManager : MonoBehaviour
         }
         if (killed.Count == 0) return;
         waves.Killed(Counted(killed));
+        Tell(killed);
         score += killed.Count * juice.PointsPerKill;
         popAt = Time.unscaledTime * 1000f;
         juice.Kill(killed);
@@ -422,6 +393,7 @@ public class GameManager : MonoBehaviour
         }
         if (killed.Count == 0) return;
         waves.Killed(Counted(killed));
+        Tell(killed);
         score += killed.Count * juice.PointsPerKill;
         popAt = Time.unscaledTime * 1000f;
         juice.Kill(killed, big, shakeK);
@@ -441,6 +413,14 @@ public class GameManager : MonoBehaviour
         return true;
     }
 
+    /// <summary>Brief 44: the Director hears every kill (the Tease ends when its ghost is banished).</summary>
+    void Tell(List<Ghost> ks)
+    {
+        CombatDirector d = factory.Director;
+        if (d == null) return;
+        for (int i = 0; i < ks.Count; i++) d.Killed(ks[i]);
+    }
+
     /// <summary>Kills that count toward the wave (a coven witch, a cluster pumpkin, a split's extra do not).</summary>
     int Counted(List<Ghost> ks)
     {
@@ -457,15 +437,13 @@ public class GameManager : MonoBehaviour
         popAt = Time.unscaledTime * 1000f;
     }
 
-    /// <summary>Brief 34: an archer's arrow hit the head: a life, the vignette, the squeal.</summary>
+    /// <summary>Brief 34: an archer's arrow hit the head: the squeal. Brief 44: no life is lost, no vignette.</summary>
     public void ArrowHit(string from)
     {
         if (state != State.Playing) return;
-        if (!soak) lives--;
-        vignetteAt = Time.unscaledTime * 1000f;
+        attacks++;
         juice.LifeLost();
-        Debug.Log($"[GOLIATH archer] t={Time.unscaledTime:F2}: an arrow from {from} HITS the head, lives {lives}");
-        if (lives <= 0) GameOver();
+        Debug.Log($"[GOLIATH archer] t={Time.unscaledTime:F2}: an arrow from {from} HITS the head ({attacks} attacks landed; no lives, brief 44)");
     }
 
     /// <summary>Called by GhostFactory when a ghost reaches the player. Brief 26: an attack, not a
@@ -473,140 +451,18 @@ public class GameManager : MonoBehaviour
     public bool GhostReached(Ghost g)
     {
         if (!g.Alive || state != State.Playing || Paused) return false;
-        if (!soak) lives--;
-        vignetteAt = Time.unscaledTime * 1000f;
+        attacks++;
         juice.LifeLost();
         float t = Time.unscaledTime;
-        if (t - g.AttackLogAt >= attackLogEveryS || lives <= 0)
+        if (t - g.AttackLogAt >= attackLogEveryS)
         {
             g.AttackLogAt = t;
-            Debug.Log($"[GOLIATH game] t={t:F2}: {g.name} attacked {g.Where}, lives {lives}" +
+            Debug.Log($"[GOLIATH game] t={t:F2}: {g.name} attacked {g.Where} ({attacks} attacks landed; no lives, brief 44)" +
                       (attacksUnlogged > 0 ? $" ({attacksUnlogged} more attacks unlogged since the last line)" : ""));
             attacksUnlogged = 0;
         }
         else attacksUnlogged++;
-        if (lives <= 0) GameOver();
         return true;
-    }
-
-    // ---------------------------------------------------------------- brief 43: the RESTART button
-
-    /// <summary>Brief 43 (the founder: "dont force people to grasp a ghost to restart"): game over puts a RESTART
-    /// button in the world, 42 cm ahead of the eyes and a little below them, facing you; it follows lazily if you
-    /// look away. A pinch on it (GhostGrab: RestartHot, PressRestart) starts a new run. The grab-restart stays.</summary>
-    Transform restartBtn;
-    Material restartRim;
-    float restartHoverAt = -1e9f;
-    const float BtnW = 0.17f, BtnH = 0.07f;
-
-    void BuildRestart()
-    {
-        var root = new GameObject("RESTART button").transform;
-        Material unlit = factory.UnlitMaterial;
-        GameObject rim = GameObject.CreatePrimitive(PrimitiveType.Quad);
-        Destroy(rim.GetComponent<Collider>());
-        rim.name = "rim";
-        rim.transform.SetParent(root, false);
-        rim.transform.localScale = new Vector3(BtnW + 0.008f, BtnH + 0.008f, 1f);
-        rim.transform.localPosition = new Vector3(0f, 0f, 0.001f);
-        restartRim = new Material(unlit) { renderQueue = 3990 };
-        restartRim.SetColor("_BaseColor", new Color(0.62f, 0.06f, 0.06f, 1f));
-        rim.GetComponent<MeshRenderer>().sharedMaterial = restartRim;
-        GameObject face = GameObject.CreatePrimitive(PrimitiveType.Quad);
-        Destroy(face.GetComponent<Collider>());
-        face.name = "face";
-        face.transform.SetParent(root, false);
-        face.transform.localScale = new Vector3(BtnW, BtnH, 1f);
-        var fm = new Material(unlit) { renderQueue = 3991 };
-        fm.SetColor("_BaseColor", new Color(0.05f, 0.02f, 0.025f, 1f));
-        face.GetComponent<MeshRenderer>().sharedMaterial = fm;
-        foreach (MeshRenderer mr in root.GetComponentsInChildren<MeshRenderer>())
-        {
-            mr.shadowCastingMode = ShadowCastingMode.Off;
-            mr.receiveShadows = false;
-        }
-        TextMeshPro big = juice.MakeText("RESTART", root, messageColor, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
-        big.fontSize = juice.FontSizeFor(34f, 0.42f);
-        big.text = "RESTART";
-        big.transform.localPosition = new Vector3(0f, 0.008f, -0.002f);
-        big.transform.localRotation = Quaternion.identity;
-        TextMeshPro small = juice.MakeText("pinch to restart", root, hudColor, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
-        small.fontSize = juice.FontSizeFor(14f, 0.42f);
-        small.text = "pinch to restart";
-        small.transform.localPosition = new Vector3(0f, -0.021f, -0.002f);
-        small.transform.localRotation = Quaternion.identity;
-        restartBtn = root;
-        root.gameObject.SetActive(false);
-    }
-
-    /// <summary>In front of the eyes, a little low, facing them (the quads' front is -z: it looks back along the gaze).</summary>
-    void PlaceRestart(bool force)
-    {
-        Transform head = recognizer.Head;
-        if (head == null || restartBtn == null) return;
-        Vector3 fwd = head.forward;
-        fwd.y = 0f;
-        fwd = fwd.sqrMagnitude > 1e-4f ? fwd.normalized : Vector3.forward;
-        Vector3 to = restartBtn.position - head.position;
-        if (!force && Vector3.Angle(head.forward, to) < 40f && to.magnitude < 0.8f) return;
-        Vector3 at = head.position + fwd * 0.42f + Vector3.down * 0.1f;
-        restartBtn.SetPositionAndRotation(at, Quaternion.LookRotation(at - head.position, Vector3.up));
-        if (force) Debug.Log($"[GOLIATH game] RESTART button at {at.ToString("F2")} (42 cm ahead, 10 cm under the eyes): pinch to restart");
-    }
-
-    /// <summary>GhostGrab, every free pinch point: true when it is on the RESTART button (the button owns the pinch).</summary>
-    public bool RestartHot(Vector3 p)
-    {
-        if (state != State.Over || restartBtn == null || !restartBtn.gameObject.activeSelf) return false;
-        Vector3 l = restartBtn.InverseTransformPoint(p);
-        bool hot = Mathf.Abs(l.x) < BtnW * 0.5f + 0.03f && Mathf.Abs(l.y) < BtnH * 0.5f + 0.03f && Mathf.Abs(l.z) < 0.07f;
-        if (hot) restartHoverAt = Time.unscaledTime;
-        return hot;
-    }
-
-    /// <summary>The RESTART button's centre (the soak pinches it), or null when not shown.</summary>
-    public Vector3? RestartAt => restartBtn != null && restartBtn.gameObject.activeSelf ? restartBtn.position : (Vector3?)null;
-    public bool Over => state == State.Over;
-
-    /// <summary>A pinch on RESTART: a new run. The frozen horde sinks under the floor (never a mass delete).</summary>
-    public bool PressRestart(string who)
-    {
-        float now = Time.unscaledTime * 1000f;
-        if (state != State.Over) return false;
-        if (now - overAt < restartLockMs)
-        {
-            Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: RESTART pinched ({who}) {(now - overAt) / 1000f:F1} s after game over: locked for {restartLockMs / 1000f:F1} s");
-            return false;
-        }
-        Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: RESTART pinched ({who}): a new run, the frozen horde sinks");
-        if (factory.Voices != null) factory.Voices.Play(Sfx.Pop, restartBtn.position, 1f, 1.2f);
-        restartBtn.gameObject.SetActive(false);
-        factory.Dismiss(null);
-        soak = false;
-        StartGame(0);
-        return true;
-    }
-
-    /// <summary>Brief 43, the soak: the third life goes now (game over with the button up).</summary>
-    public void SoakGameOver()
-    {
-        if (state != State.Playing) StartGame(0);
-        soak = false;
-        lives = 0;
-        GameOver();
-    }
-
-    void GameOver()
-    {
-        state = State.Over;
-        overAt = Time.unscaledTime * 1000f;
-        if (restartBtn == null) BuildRestart();
-        restartBtn.gameObject.SetActive(true);
-        PlaceRestart(true);
-        waves.Stop();
-        factory.Frozen = true; // the horde stays, watching
-        Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: GAME OVER, score {score}, wave {waves.Wave}, " +
-                  $"{factory.Live.Count} ghosts stay frozen");
     }
 
     void Update()
@@ -623,8 +479,7 @@ public class GameManager : MonoBehaviour
             shownState = state;
             scoreText.gameObject.SetActive(state != State.Ready);
             waveText.gameObject.SetActive(state == State.Playing);
-            centreText.text = state == State.Over ? "GAME OVER" : ""; // brief 43: the RESTART button carries the how
-            for (int i = 0; i < hearts.Count; i++) hearts[i].enabled = state != State.Ready;
+            centreText.text = ""; // brief 44: no game over
         }
         if (score != shownScore)
         {
@@ -644,12 +499,6 @@ public class GameManager : MonoBehaviour
             shownPrompt = showPrompt;
             messageText.text = showPrompt ? prompt : "";
         }
-        if (lives != shownLives)
-        {
-            shownLives = lives;
-            for (int i = 0; i < heartMats.Count; i++)
-                heartMats[i].SetColor("_BaseColor", i < lives ? heartColor : heartLostColor);
-        }
 
         bool noScan = room != null && room.NoScan;
         if (noScan != shownNoScan)
@@ -660,18 +509,6 @@ public class GameManager : MonoBehaviour
         }
 
         Guide();
-        if (state == State.Over && restartBtn != null && restartBtn.gameObject.activeSelf)
-        {
-            PlaceRestart(false);
-            bool hover = Time.unscaledTime - restartHoverAt < 0.15f;
-            restartRim.SetColor("_BaseColor", hover ? new Color(1f, 0.22f, 0.18f, 1f) : new Color(0.62f, 0.06f, 0.06f, 1f));
-        }
-
-        float v = now - vignetteAt;
-        Color c = vignetteColor;
-        c.a = v >= 0f && v < vignetteMs ? 1f - v / vignetteMs : 0f;
-        vignetteMat.SetColor("_BaseColor", c);
-        vignetteRenderer.enabled = c.a > 0f; // no full-screen overdraw while idle
     }
 
     /// <summary>Brief 35: once the wards and the grave are down, say where they are and the kill menu, GuideS seconds.</summary>
@@ -696,7 +533,7 @@ public class GameManager : MonoBehaviour
         guideText.text = "";
     }
 
-    // --- head-locked HUD: score and wave top-right, the prompt bottom-centre, the vignette ---
+    // --- head-locked HUD: score and wave top-right, the prompt bottom-centre (brief 44: no hearts, no vignette) ---
 
     void BuildHud()
     {
@@ -734,91 +571,8 @@ public class GameManager : MonoBehaviour
         guideText.rectTransform.sizeDelta = new Vector2(1.1f * d, 0.3f * d);
         guideText.text = "";
 
-        // Lives: three hearts right-aligned under the wave counter.
-        float hy = (halfH - hudTopPx - hudFontPx * 2.8f - heartPx * 0.5f) * m;
-        for (int i = 0; i < startLives; i++)
-        {
-            float hx = (halfW - hudRightPx - heartPx * 0.5f - i * (heartPx + heartGapPx)) * m;
-            BuildHeart(head, new Vector3(hx, hy, d), heartPx * m);
-        }
-
-        BuildVignette(head);
         hudBuilt = true;
     }
 
-    /// <summary>One head-locked heart: a fan of the classic heart curve, unlit, over the ghosts.</summary>
-    void BuildHeart(Transform head, Vector3 at, float height)
-    {
-        const int n = 32;
-        var verts = new Vector3[n + 1];
-        var tris = new int[n * 3];
-        verts[0] = new Vector3(0f, 0.1f, 0f);
-        for (int i = 0; i < n; i++)
-        {
-            float t = i / (float)n * Mathf.PI * 2f;
-            float x = 16f * Mathf.Pow(Mathf.Sin(t), 3f);
-            float y = 13f * Mathf.Cos(t) - 5f * Mathf.Cos(2f * t) - 2f * Mathf.Cos(3f * t) - Mathf.Cos(4f * t);
-            verts[i + 1] = new Vector3(x / 34f, (y + 2.5f) / 34f, 0f); // ~1 unit tall, centred
-            tris[i * 3] = 0;
-            tris[i * 3 + 1] = i + 1;
-            tris[i * 3 + 2] = (i + 1) % n + 1;
-        }
-        var mesh = new Mesh { name = "Heart", vertices = verts, triangles = tris };
-        mesh.RecalculateBounds();
-        var go = new GameObject("HUD Heart");
-        go.transform.SetParent(head, false);
-        go.transform.localPosition = at;
-        go.transform.localScale = Vector3.one * height;
-        go.AddComponent<MeshFilter>().sharedMesh = mesh;
-        var mr = go.AddComponent<MeshRenderer>();
-        var mat = new Material(factory.UnlitMaterial) { renderQueue = 4000 };
-        mat.SetColor("_BaseColor", heartColor);
-        mr.sharedMaterial = mat;
-        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        mr.receiveShadows = false;
-        heartMats.Add(mat);
-        hearts.Add(mr);
-    }
 
-    void BuildVignette(Transform head)
-    {
-        Camera cam = head.GetComponent<Camera>();
-        float near = cam != null ? cam.nearClipPlane : 0.1f;
-        float fov = cam != null ? cam.fieldOfView : 100f;
-        float d = near * 2f;
-        float h = 2f * d * Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad) * 1.5f;
-
-        GameObject q = GameObject.CreatePrimitive(PrimitiveType.Quad);
-        Destroy(q.GetComponent<Collider>());
-        q.name = "Vignette";
-        q.transform.SetParent(head, false);
-        q.transform.localPosition = new Vector3(0f, 0f, d);
-        q.transform.localScale = new Vector3(h * 2f, h, 1f);
-
-        const int size = 64;
-        Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
-        Color[] px = new Color[size * size];
-        for (int y = 0; y < size; y++)
-        {
-            for (int x = 0; x < size; x++)
-            {
-                float u = (x + 0.5f) / size - 0.5f;
-                float w = (y + 0.5f) / size - 0.5f;
-                float r = Mathf.Clamp01(Mathf.Sqrt(u * u + w * w) * 2f); // 0 centre, 1 at the edge midpoints
-                px[y * size + x] = new Color(1f, 1f, 1f, r * r);
-            }
-        }
-        tex.SetPixels(px);
-        tex.Apply();
-
-        vignetteMat = new Material(factory.UnlitMaterial);
-        vignetteMat.SetTexture("_BaseMap", tex);
-        vignetteMat.mainTexture = tex;
-        vignetteMat.renderQueue = 4000; // over the ghosts
-        vignetteRenderer = q.GetComponent<MeshRenderer>();
-        vignetteRenderer.sharedMaterial = vignetteMat;
-        vignetteRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        vignetteRenderer.receiveShadows = false;
-        vignetteRenderer.enabled = false;
-    }
 }

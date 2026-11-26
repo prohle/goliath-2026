@@ -425,6 +425,17 @@ public class HandTouch : MonoBehaviour
                     for (int t = 0; t < 5; t++)
                         if (p.Tips[t] != null) Press(g, p.TipPos[t], tipRadiusM, rad, p.Name, t);
                 Press(g, p.Centre, palmRadiusM, rad, p.Name, 5);
+                // Brief 44 (the founder: "the ghost go through my hands, there should be collision control"): the hand is
+                // solid. A hand moving slowly into a free ghost meets its visual bounds and pushes it out: the palm and the
+                // middle, ring and little tips (the thumb and index only dent: they are the pinch, and a pushed ghost
+                // would slide out of every grasp). A fast hand is a slap or a squash (HandSmash), never a shove.
+                if (!p.Pinching && !p.Holding && p.Vel.magnitude < blockMaxMps)
+                {
+                    if (!p.Synthetic)
+                        for (int t = 2; t < 5; t++)
+                            if (p.Tips[t] != null) Block(g, p.TipPos[t], tipRadiusM, p.Name, t);
+                    Block(g, p.Centre, palmRadiusM, p.Name, 5);
+                }
             }
         }
         for (int s = 0; s < soakTips.Count; s++)
@@ -435,6 +446,78 @@ public class HandTouch : MonoBehaviour
     }
 
     static readonly string[] PointNames = { "thumb tip", "index tip", "middle tip", "ring tip", "little tip", "palm" };
+
+    [Header("Brief 44: the hand is solid")]
+    [Tooltip("A hand slower than this pushes ghosts out of it; faster is a slap or a squash.")]
+    [SerializeField] float blockMaxMps = 0.6f;
+    float nextBlockLog;
+    /// <summary>Brief 44: shoves since launch (the soak's evidence).</summary>
+    public static int Blocks;
+
+    /// <summary>Brief 44: the sphere (at, r) against the ghost's visual bounds: inside or touching, the ghost moves out of it
+    /// along the shortest way (the box's nearest face; outside, straight away from the point). What you see is what blocks.</summary>
+    void Block(Ghost g, Vector3 at, float r, string hand, int point)
+    {
+        if (g.Held || g.Riding || g.Trapped || g.Entombed || g.Latched || g.Snapping) return;
+        Bounds b = g.VisualBounds;
+        Vector3 q = b.ClosestPoint(at);
+        Vector3 d = q - at;
+        float dist = d.magnitude;
+        Vector3 push;
+        if (dist > 1e-5f)
+        {
+            if (dist >= r) return;
+            push = d / dist * (r - dist);
+        }
+        else
+        {
+            // the point is inside the box: out through the nearest face
+            Vector3 lo = at - b.min, hi = b.max - at;
+            float m = lo.x; push = new Vector3(lo.x + r, 0f, 0f);
+            if (hi.x < m) { m = hi.x; push = new Vector3(-(hi.x + r), 0f, 0f); }
+            if (lo.z < m) { m = lo.z; push = new Vector3(0f, 0f, lo.z + r); }
+            if (hi.z < m) { m = hi.z; push = new Vector3(0f, 0f, -(hi.z + r)); }
+            if (lo.y < m) { m = lo.y; push = new Vector3(0f, lo.y + r, 0f); }
+            if (hi.y < m) { push = new Vector3(0f, -(hi.y + r), 0f); }
+        }
+        g.Shove(push, hand + " " + PointNames[point]);
+        Blocks++;
+        float now = Time.unscaledTime;
+        if (now >= nextBlockLog)
+        {
+            nextBlockLog = now + 1f;
+            Debug.Log($"[GOLIATH touch] {hand} t={now:F2}: {PointNames[point]} BLOCKS {g.name}: {push.magnitude * 100f:F1} cm out of the hand " +
+                      $"({g.Where}); the hand is solid ({Blocks} blocks so far)");
+        }
+    }
+
+    /// <summary>Brief 44 soak: a synthetic slow palm pushed into a free ghost's middle for 1 s: it must end outside the palm.</summary>
+    public IEnumerator Soak44Block(Ghost g)
+    {
+        if (g == null) yield break;
+        Vector3 eye = factory.HeadWorld;
+        Vector3 start = g.Centre + (eye - g.Centre).normalized * (g.VisualHalfWidth + palmRadiusM + 0.03f);
+        Vector3 goal = g.Centre;
+        int before = Blocks;
+        float t0 = Time.unscaledTime;
+        float minGap = float.MaxValue;
+        Vector3 from0 = g.transform.position;
+        while (Time.unscaledTime - t0 < 1.2f && g != null && g.Alive)
+        {
+            float k = Mathf.Clamp01((Time.unscaledTime - t0) / 1f);
+            Vector3 at = Vector3.Lerp(start, goal, k);
+            Block(g, at, palmRadiusM, "soak palm", 5);
+            Press(g, at, palmRadiusM, bodyRadiusK * g.HeightM, "soak palm", 5);
+            float gap = Ghost.BoxDistance(g.VisualBounds, at);
+            if (k >= 1f) minGap = Mathf.Min(minGap, gap);
+            yield return null;
+        }
+        if (g == null) yield break;
+        float moved = Vector3.Distance(from0, g.transform.position);
+        bool pass = Blocks > before && minGap > palmRadiusM * 0.5f;
+        Debug.Log($"[GOLIATH b44] SOAK hand collision {(pass ? "PASSED" : "FAILED")}: a slow synthetic palm pushed into {g.name}'s middle: " +
+                  $"{Blocks - before} blocks, the ghost moved {moved * 100f:F1} cm, the palm ends {minGap * 100f:F1} cm off its visual bounds (never inside)");
+    }
 
     void Press(Ghost g, Vector3 at, float pr, float rad, string hand, int point)
     {

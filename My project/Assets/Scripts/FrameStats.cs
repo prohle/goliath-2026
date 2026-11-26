@@ -142,6 +142,10 @@ public class FrameStats : MonoBehaviour
                 }
                 string b43 = intent.Call<string>("getStringExtra", "goliath_b43");
                 if (!string.IsNullOrEmpty(b43)) StartCoroutine(B43());
+                // Brief 44: -e goliath_b44 1: a full encounter under the Director (tokens, stalk orbits, the 1 s cooldown, the
+                // sectors, the four phases, the entry tears with SHOT lines), the menu pinches, the hand collision, the black hole
+                string b44 = intent.Call<string>("getStringExtra", "goliath_b44");
+                if (!string.IsNullOrEmpty(b44)) StartCoroutine(B44());
                 // Brief 39: -e goliath_b39 1: the glove over a held ghost, a dent, 3 riders on a still palm, a handful thrown
                 string b39 = intent.Call<string>("getStringExtra", "goliath_b39");
                 if (!string.IsNullOrEmpty(b39))
@@ -200,9 +204,78 @@ public class FrameStats : MonoBehaviour
         yield return new WaitForSecondsRealtime(1f);
         if (ga != null) yield return ga.SoakMic();
         yield return new WaitForSecondsRealtime(1f);
-        if (gg != null) yield return gg.Soak43Restart();
         Debug.Log($"[GOLIATH b43] SOAK done: {GhostGrab.Misses} misses, {GhostGrab.LenientTakes} lenient takes");
         EarProbe.Verbose = false;
+    }
+
+    /// <summary>Brief 44, the off-head proof. The room settles, play starts (the Director's Tease), and a full encounter
+    /// runs with nobody in the headset: the Tease's ghost is banished at 4 s, then one free ghost dies every 10 s so its
+    /// replacement tears in (a SHOT line 1 s into each tear). Then the menu pinches, the hand's collision, the black hole,
+    /// and the verdict lines.</summary>
+    System.Collections.IEnumerator B44()
+    {
+        RoomScene room = GetComponent<RoomScene>();
+        float w0 = Time.realtimeSinceStartup;
+        while (room != null && !room.Settled && Time.realtimeSinceStartup - w0 < 25f) yield return null;
+        yield return new WaitForSecondsRealtime(2f);
+        GameManager game = GetComponent<GameManager>();
+        CombatDirector dir = factory.Director;
+        Debug.Log($"[GOLIATH b44] SOAK start at t={Time.realtimeSinceStartup:F1} s: room {(room != null ? room.Source : "none")}, " +
+                  $"walls {(room != null ? room.WallCount : 0)}, ceiling {(room != null && room.HasCeiling)}, tops {(room != null ? room.ObstacleCount : 0)}");
+        if (game != null) game.Soak(1);
+        float t0 = Time.realtimeSinceStartup;
+        var kill = new System.Collections.Generic.List<Ghost>(1);
+        float[] at = { 4f, 14f, 24f, 34f, 44f, 54f };
+        int k = 0;
+        int tearShots = 0;
+        while (Time.realtimeSinceStartup - t0 < 64f)
+        {
+            float t = Time.realtimeSinceStartup - t0;
+            if (k < at.Length && t >= at[k])
+            {
+                k++;
+                Ghost victim = null;
+                foreach (Ghost g in factory.Live)
+                    if (g.Alive && !g.Held && !g.Smug && !g.Trapped && !g.Entombed && (victim == null || (k == 1 && g.HasToken))) victim = g;
+                if (victim != null && game != null)
+                {
+                    kill.Clear();
+                    kill.Add(victim);
+                    Debug.Log($"[GOLIATH b44] SOAK kill at {t:F0} s: {victim.name} ({victim.Where}) dies so a replacement tears in (phase {dir?.Now})");
+                    game.InstantKills(kill, false);
+                    StartCoroutine(TearShot(++tearShots));
+                }
+            }
+            yield return null;
+        }
+        Debug.Log($"[GOLIATH b44] SOAK encounter done: {(dir != null ? dir.Summary() : "no director")}");
+        GhostGear gear = GetComponent<GhostGear>();
+        if (gear != null) yield return gear.Soak44();
+        yield return new WaitForSecondsRealtime(1f);
+        HandTouch touch = GetComponent<HandTouch>();
+        Ghost target = null;
+        foreach (Ghost g in factory.Live)
+            if (g.Alive && !g.Held && !g.Trapped && !g.Entombed && !g.Latched && (g.Airborne || g.OnGround)) { target = g; break; }
+        if (touch != null && target != null) yield return touch.Soak44Block(target);
+        else Debug.Log("[GOLIATH b44] SOAK hand collision: no free ground or air ghost to push");
+        yield return new WaitForSecondsRealtime(1f);
+        Grave grave = GetComponent<Grave>();
+        if (grave != null) yield return grave.Soak();
+        yield return new WaitForSecondsRealtime(1f);
+        int sum = dir != null ? dir.SectorTally[0] + dir.SectorTally[1] + dir.SectorTally[2] + dir.SectorTally[3] : 0;
+        if (dir != null && sum > 0)
+            Debug.Log($"[GOLIATH b44] SOAK sectors: {sum} spawns: front {dir.SectorTally[0]} ({dir.SectorTally[0] * 100 / sum}%), left {dir.SectorTally[1]}, " +
+                      $"right {dir.SectorTally[2]} (flanks {(dir.SectorTally[1] + dir.SectorTally[2]) * 100 / sum}%), behind {dir.SectorTally[3]} (OFF)");
+        Debug.Log($"[GOLIATH b44] SOAK population: max alive {(dir != null ? dir.MaxAliveSeen : -1)} (cap {(dir != null ? dir.Cap : -1)}) " +
+                  $"{(dir != null && dir.MaxAliveSeen <= dir.Cap ? "PASSED" : "FAILED")}");
+        Debug.Log($"[GOLIATH b44] SOAK air violations: {CombatDirector.AirViolations} {(CombatDirector.AirViolations == 0 ? "PASSED" : "FAILED (each one logged as [GOLIATH floor] AIR VIOLATION and corrected)")}");
+        Debug.Log($"[GOLIATH b44] SOAK done: {(dir != null ? dir.Summary() : "")}");
+    }
+
+    System.Collections.IEnumerator TearShot(int n)
+    {
+        yield return new WaitForSecondsRealtime(0.7f + 1.0f); // the respawn gap, then a second into the 1.5 s tear
+        Debug.Log($"[GOLIATH b44] SOAK SHOT tear{n} now: a replacement mid-tear");
     }
 
     System.Collections.IEnumerator B34()
