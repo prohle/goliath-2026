@@ -31,27 +31,53 @@ place). Runs directly after brief 42.
   founder's next session has working voice + conversation again. If the mix probe can't
   find the silence, bisect: revert 39's level change and 40's duck separately.
 
-## 2. The held ghost acts (no morphing)
+## 2. The held ghost acts like a cat grasped at the neck (the founder's rule, verbatim)
 
-The founder's exact rule: lifted, "its size can't be deform, and its shape does not look
-erratic" — today's struggle is random-axis sine jitter + rotation jitter that reads as
-"blinking and flexing randomly, jagging around like morphing." Replace the noise with ACTING:
+> the ghost... must act like a cat being grasp at the neck, right now, it immediately flicks,
+> very bad experience.
 
-- **No scale deformation while held** (size/shape stays true; deformation is reserved for the
-  deliberate squeeze, brief 29's system).
-- **Struggle is performed, not jittered:** using the walk rig where present — legs kick and
-  pedal (the Flail system), the body twists away from the grip and arches, the arms push
-  against the pinch, the head shakes "no" or turns to look at the player while it argues, the
-  whole body does slow determined squirm cycles (1-2 Hz, deliberate) instead of 4 Hz random
-  jitter. Rig-less bodies: a slow pendulum writhe + lean-away, not wobble.
-- **"Disagree politely" mode:** when the AI/persona is talking (arguing), the struggle CALMS
-  to conversational gesturing — head shakes, shrug-like lifts, hands up — the bubble and voice
-  carrying the argument while the body gestures agreement/disagreement, not a seizure.
-- Smug ghosts held: smug composure (arms crossed stillness, slight smug tilt), struggling only
-  after they're roasted (brief 29's crack).
-- The randomness budget: pose variation between cycles yes, per-frame noise no. Log nothing
-  new here — the acceptance is a screenshot of a held ghost mid-ACT (a leg kick + head turn
-  reading clearly) and the founder's verdict.
+The reference is the scruff reflex: a cat picked up by the neck goes LIMP and placid. That is
+the held ghost. Today's struggle is random-axis sine jitter that reads as "flicking" — kill the
+jitter entirely and replace it with the scruff response:
+
+- **On grab:** one startle beat (a small flinch, ≤0.2 s), then the ghost goes limp — it hangs
+  with WEIGHT from the pinch point: limbs dangling soft, body curled slightly, a slow
+  pendulum settle as the grip moves (natural lag and sway from carry motion, the same ease a
+  hung cloth has — never stiff, never twitching).
+- **Held at rest:** stillness with life only — a slow breath bob, the head lifting to look at
+  the player (gaze), occasional ear-twitch equivalents (a finger curl, a leg re-tuck). No
+  per-frame noise, no flick, no scale change (size stays true — deformation is reserved for
+  the deliberate squeeze only).
+- **Talking:** it argues from the limp hold — head turns, small emphatic lifts of a hand, a
+  shake of the head at your worst points. Conversational gesturing from a settled body.
+- **Panic is earned, not default:** the thrash returns ONLY when squeezed toward the squish
+  threshold (then full pedaling panic), or roasted through smug composure. A calm hold never
+  escalates on its own.
+- Acceptance: held, the ghost visibly hangs limp with a slow sway — "a cat grasped at the
+  neck." Any flick reads as failure. Screenshot a held limp ghost mid-sway.
+
+## 3. The grasp, recalculated for face-height (the founder: "grasping is still not accurate
+for a ghost that in front of the player face, i cant grasp it, recalculate grasp ability")
+
+Brief 40's assist was tuned on floor-height synthetic reaches; the founder STILL cannot grasp a
+ghost directly in front of their face. Diagnose from their session's `[GOLIATH reach]`/grab
+logs (they are rich — pinches logged with nearest-ghost offsets), find why near-field,
+face-height captures fail (pinch-geometry inversion at <50 cm; the ray-from-palm degenerate
+when the hand is already beside the target; flyer/percher capture paths), and recalculate the
+capture cone so a face-height ghost in front of the player is graspable first-try, every try.
+Add a synthetic soak case: 20 reaches at 15-30 cm from the head at eye height — all capture.
+
+## 4. The restart button (the founder: "dont force people to grasp a ghost to restart")
+
+Game over shows a pinch-able **RESTART** button in the HUD ("pinch to restart"), always —
+no ghost-grasp required to start a new run. The grab-restart path can stay as an alternative.
+
+## 5. The glove: transparent with a dark premium rim
+
+The founder's visual direction: "the ghost hand should be transparent with rim in dark premium
+so user can see their real hand mostly go through." Re-tune the glove material: near-fully
+transparent body (the real hand dominates), a crisp dark rim outline on the silhouette
+(premium, subtle glow-free) — an elegant dark-edged ghost of the hand, not a pale glove.
 
 ## Verify
 

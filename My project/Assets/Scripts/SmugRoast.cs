@@ -121,10 +121,9 @@ public class SmugRoast : MonoBehaviour
                 Debug.Log("[GOLIATH smug] no microphone: the stare is the roast");
                 return;
             }
-            dev = Microphone.devices[0];
-            mic = Microphone.Start(dev, true, 1, 16000);
-            micOn = mic != null;
-            Debug.Log($"[GOLIATH smug] microphone '{dev}' on (16 kHz VAD): shout at a smug ghost to make it flinch");
+            dev = null; // brief 43: GhostArgue owns the device; the shout is read from its clip (GhostArgue.SharedMic)
+            micOn = true;
+            Debug.Log($"[GOLIATH smug] microphone '{Microphone.devices[0]}' shared with the ear (GhostArgue.SharedMic, 16 kHz): shout at a smug ghost to make it flinch");
         }
         catch (System.Exception e)
         {
@@ -190,6 +189,8 @@ public class SmugRoast : MonoBehaviour
 
     void Listen(float dt, float now, Vector3 eye)
     {
+        mic = GhostArgue.SharedMic;
+        if (mic == null) return;
         int pos = Microphone.GetPosition(dev);
         if (pos < buf.Length) return;
         mic.GetData(buf, pos - buf.Length);

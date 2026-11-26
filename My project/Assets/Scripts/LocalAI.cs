@@ -238,8 +238,13 @@ public class LocalAI : MonoBehaviour
         if (!BrainReady) { done(-1, 0f); return; }
         byte[] z = Z(chatml);
         int nice = niceValue;
+        int si = slot & 1;
+        int pg = Interlocked.Increment(ref prefixGen[si]);
         brainW.Run(() =>
         {
+            // brief 43: a persona whose conversation ended (or was replaced in its slot) before the brain got to it is
+            // skipped: twenty quick grabs queued twenty 6-7 s persona reads and the ghost in the hand waited minutes
+            if (Volatile.Read(ref prefixGen[si]) != pg) { Post(() => done(-2, 0f)); return; }
             var sw = System.Diagnostics.Stopwatch.StartNew();
             int n = Native.brain_prefix(z, slot, nice);
             float ms = sw.ElapsedMilliseconds;
@@ -295,6 +300,11 @@ public class LocalAI : MonoBehaviour
         });
         return gen;
     }
+
+    readonly int[] prefixGen = new int[2];
+
+    /// <summary>Brief 43: drop slot's queued persona read (its conversation ended before it ran).</summary>
+    public void CancelPrefix(int slot) => Interlocked.Increment(ref prefixGen[slot & 1]);
 
     /// <summary>Stops reply gen at its next token (a newer reply has already replaced it: nothing to do).</summary>
     public void CancelReply(int gen) => Interlocked.CompareExchange(ref replyGen, gen + 1, gen);

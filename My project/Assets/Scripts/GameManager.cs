@@ -116,18 +116,112 @@ public class GameManager : MonoBehaviour
     /// <summary>Brief 40, the soak: take the headset off (why != null) or put it back on (null).</summary>
     public void SoakProximity(string why) => soakOff = why;
 
+    // Brief 43: the pause is the prime suspect for "i cant hear any sound": AudioListener.pause silences the whole mix
+    // while Unity's mixer keeps streaming frames, and the sensor alone (OVRManager.isUserPresent) could hold it with
+    // the headset on the founder's head. Now the sensor must read "off" for offConfirmS WITH the head still (a worn
+    // headset never holds still to 1.5 mm / 0.3 deg for a second) and no hand tracked; any head motion or a tracked
+    // hand resumes at once. The mute is only ever the pause's: every frame out of pause forces it back off (logged).
+    const float OffConfirmS = 1f;
+    float sensorOffSince = -1f, stillSince = -1f, nextAudioLog;
+    Vector3 stillPos;
+    Quaternion stillRot = Quaternion.identity;
+    bool sensorWas = true;
+    int audioKey = -1;
+
+    bool HeadStill(float now)
+    {
+        Transform head = recognizer != null ? recognizer.Head : null;
+        if (head == null) return false;
+        bool moved = (head.position - stillPos).sqrMagnitude > 0.0015f * 0.0015f || Quaternion.Angle(head.rotation, stillRot) > 0.3f;
+        if (moved || stillSince < 0f)
+        {
+            stillPos = head.position;
+            stillRot = head.rotation;
+            stillSince = now;
+            return false;
+        }
+        return now - stillSince >= OffConfirmS;
+    }
+
+    static bool AnyHandTracked()
+    {
+        foreach (OVRHand h in OVRHandCache)
+            if (h != null && h.IsTracked) return true;
+        return false;
+    }
+
+    static OVRHand[] handCache;
+    static float handCacheAt = -1f;
+    static OVRHand[] OVRHandCache
+    {
+        get
+        {
+            if (handCache == null || Time.unscaledTime - handCacheAt > 5f)
+            {
+                handCache = FindObjectsByType<OVRHand>(FindObjectsSortMode.None);
+                handCacheAt = Time.unscaledTime;
+            }
+            return handCache;
+        }
+    }
+
+    /// <summary>Brief 43: the mix chain's state, logged at launch and on every change: the voices' master, the
+    /// listener's volume, the pause duck and its trigger.</summary>
+    public string AudioState()
+    {
+        GhostVoices v = factory != null ? factory.Voices : null;
+        return $"master {(v != null ? v.Master : -1f):F2} duck {(AudioListener.pause ? "ON (AudioListener.pause)" : "off")} " +
+               $"(listener volume {AudioListener.volume:F2}, game paused {Paused}, proximity sensor {(sensorWas ? "worn" : "OFF")}" +
+               $"{(sensorOffSince >= 0f ? $" for {Time.unscaledTime - sensorOffSince:F1} s" : "")}, trigger {(Paused ? "engaged" : sensorOffSince >= 0f ? "armed (head moving: ignored)" : "idle")}" +
+               $"{(DuckOff ? ", duck disabled by -e goliath_duck off" : "")}, timeScale {Time.timeScale:F2})";
+    }
+
+    /// <summary>Brief 43, the bisect: -e goliath_duck off never pauses the audio.</summary>
+    public static bool DuckOff;
+
+    void AudioWatch(float now)
+    {
+        if (!Paused && (AudioListener.pause || AudioListener.volume < 0.999f))
+        {
+            Debug.Log($"[GOLIATH audio] t={now:F2}: MUTE OUTSIDE A PAUSE found (pause {AudioListener.pause}, volume {AudioListener.volume:F2}): forced back on");
+            AudioListener.pause = false;
+            AudioListener.volume = 1f;
+        }
+        // allocation-free per frame: the line is built only when the state changes (and every 30 s)
+        GhostVoices v = factory != null ? factory.Voices : null;
+        int key = (AudioListener.pause ? 1 : 0) | (Paused ? 2 : 0) | (sensorWas ? 4 : 0) | (DuckOff ? 8 : 0) | (sensorOffSince >= 0f ? 16 : 0) |
+                  (Mathf.RoundToInt((v != null ? v.Master : -1f) * 100f) << 8);
+        if (key != audioKey || now >= nextAudioLog)
+        {
+            audioKey = key;
+            nextAudioLog = now + 30f;
+            Debug.Log($"[GOLIATH audio] t={now:F2}: {AudioState()}");
+        }
+    }
+
     void PauseTick()
     {
-        bool present = true;
-        string why = "proximity sensor: headset off";
+        float now = Time.unscaledTime;
+        bool sensor = true;
+        string why = "proximity sensor: headset off, the head still, no hand tracked";
 #if UNITY_ANDROID && !UNITY_EDITOR
-        present = OVRManager.instance == null || OVRManager.instance.isUserPresent;
+        sensor = OVRManager.instance == null || OVRManager.instance.isUserPresent;
 #endif
+        if (sensor != sensorWas)
+        {
+            sensorWas = sensor;
+            sensorOffSince = sensor ? -1f : now;
+            Debug.Log($"[GOLIATH pause] t={now:F2}: proximity sensor reads {(sensor ? "WORN" : "OFF")} (OVRManager.isUserPresent {sensor})");
+        }
+        bool still = HeadStill(now);
+        bool off = !sensor && sensorOffSince >= 0f && now - sensorOffSince >= OffConfirmS && still && !AnyHandTracked();
+        bool present = !off;
         if (soakOff != null)
         {
             present = false;
             why = soakOff;
         }
+        AudioWatch(now);
         if (!present == Paused) return;
         if (!present)
         {
@@ -135,7 +229,7 @@ public class GameManager : MonoBehaviour
             pausedAt = Time.unscaledTime;
             timeScaleWas = Time.timeScale > 0f ? Time.timeScale : 1f;
             Time.timeScale = 0f;
-            AudioListener.pause = true;
+            if (!DuckOff) AudioListener.pause = true;
             Debug.Log($"[GOLIATH pause] t={pausedAt:F2}: PAUSE ({why}): {factory.Live.Count} ghosts frozen where they are " +
                       $"({factory.GlassCount} on the glass), waves held at wave {waves.Wave}, audio paused, state {state}");
         }
@@ -144,6 +238,7 @@ public class GameManager : MonoBehaviour
             Paused = false;
             Time.timeScale = timeScaleWas;
             AudioListener.pause = false;
+            AudioListener.volume = 1f;
             Debug.Log($"[GOLIATH pause] t={Time.unscaledTime:F2}: RESUME on wear after {Time.unscaledTime - pausedAt:F1} s: " +
                       $"{factory.Live.Count} ghosts carry on exactly where they stood, audio back");
         }
@@ -262,6 +357,7 @@ public class GameManager : MonoBehaviour
         else if (state == State.Over && now - overAt >= restartLockMs)
         {
             Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: grab after game over ({g.name}): restart, the others sink");
+            if (restartBtn != null) restartBtn.gameObject.SetActive(false);
             factory.Dismiss(g);
             StartGame(1);
         }
@@ -393,10 +489,120 @@ public class GameManager : MonoBehaviour
         return true;
     }
 
+    // ---------------------------------------------------------------- brief 43: the RESTART button
+
+    /// <summary>Brief 43 (the founder: "dont force people to grasp a ghost to restart"): game over puts a RESTART
+    /// button in the world, 42 cm ahead of the eyes and a little below them, facing you; it follows lazily if you
+    /// look away. A pinch on it (GhostGrab: RestartHot, PressRestart) starts a new run. The grab-restart stays.</summary>
+    Transform restartBtn;
+    Material restartRim;
+    float restartHoverAt = -1e9f;
+    const float BtnW = 0.17f, BtnH = 0.07f;
+
+    void BuildRestart()
+    {
+        var root = new GameObject("RESTART button").transform;
+        Material unlit = factory.UnlitMaterial;
+        GameObject rim = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        Destroy(rim.GetComponent<Collider>());
+        rim.name = "rim";
+        rim.transform.SetParent(root, false);
+        rim.transform.localScale = new Vector3(BtnW + 0.008f, BtnH + 0.008f, 1f);
+        rim.transform.localPosition = new Vector3(0f, 0f, 0.001f);
+        restartRim = new Material(unlit) { renderQueue = 3990 };
+        restartRim.SetColor("_BaseColor", new Color(0.62f, 0.06f, 0.06f, 1f));
+        rim.GetComponent<MeshRenderer>().sharedMaterial = restartRim;
+        GameObject face = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        Destroy(face.GetComponent<Collider>());
+        face.name = "face";
+        face.transform.SetParent(root, false);
+        face.transform.localScale = new Vector3(BtnW, BtnH, 1f);
+        var fm = new Material(unlit) { renderQueue = 3991 };
+        fm.SetColor("_BaseColor", new Color(0.05f, 0.02f, 0.025f, 1f));
+        face.GetComponent<MeshRenderer>().sharedMaterial = fm;
+        foreach (MeshRenderer mr in root.GetComponentsInChildren<MeshRenderer>())
+        {
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+        }
+        TextMeshPro big = juice.MakeText("RESTART", root, messageColor, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
+        big.fontSize = juice.FontSizeFor(34f, 0.42f);
+        big.text = "RESTART";
+        big.transform.localPosition = new Vector3(0f, 0.008f, -0.002f);
+        big.transform.localRotation = Quaternion.identity;
+        TextMeshPro small = juice.MakeText("pinch to restart", root, hudColor, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
+        small.fontSize = juice.FontSizeFor(14f, 0.42f);
+        small.text = "pinch to restart";
+        small.transform.localPosition = new Vector3(0f, -0.021f, -0.002f);
+        small.transform.localRotation = Quaternion.identity;
+        restartBtn = root;
+        root.gameObject.SetActive(false);
+    }
+
+    /// <summary>In front of the eyes, a little low, facing them (the quads' front is -z: it looks back along the gaze).</summary>
+    void PlaceRestart(bool force)
+    {
+        Transform head = recognizer.Head;
+        if (head == null || restartBtn == null) return;
+        Vector3 fwd = head.forward;
+        fwd.y = 0f;
+        fwd = fwd.sqrMagnitude > 1e-4f ? fwd.normalized : Vector3.forward;
+        Vector3 to = restartBtn.position - head.position;
+        if (!force && Vector3.Angle(head.forward, to) < 40f && to.magnitude < 0.8f) return;
+        Vector3 at = head.position + fwd * 0.42f + Vector3.down * 0.1f;
+        restartBtn.SetPositionAndRotation(at, Quaternion.LookRotation(at - head.position, Vector3.up));
+        if (force) Debug.Log($"[GOLIATH game] RESTART button at {at.ToString("F2")} (42 cm ahead, 10 cm under the eyes): pinch to restart");
+    }
+
+    /// <summary>GhostGrab, every free pinch point: true when it is on the RESTART button (the button owns the pinch).</summary>
+    public bool RestartHot(Vector3 p)
+    {
+        if (state != State.Over || restartBtn == null || !restartBtn.gameObject.activeSelf) return false;
+        Vector3 l = restartBtn.InverseTransformPoint(p);
+        bool hot = Mathf.Abs(l.x) < BtnW * 0.5f + 0.03f && Mathf.Abs(l.y) < BtnH * 0.5f + 0.03f && Mathf.Abs(l.z) < 0.07f;
+        if (hot) restartHoverAt = Time.unscaledTime;
+        return hot;
+    }
+
+    /// <summary>The RESTART button's centre (the soak pinches it), or null when not shown.</summary>
+    public Vector3? RestartAt => restartBtn != null && restartBtn.gameObject.activeSelf ? restartBtn.position : (Vector3?)null;
+    public bool Over => state == State.Over;
+
+    /// <summary>A pinch on RESTART: a new run. The frozen horde sinks under the floor (never a mass delete).</summary>
+    public bool PressRestart(string who)
+    {
+        float now = Time.unscaledTime * 1000f;
+        if (state != State.Over) return false;
+        if (now - overAt < restartLockMs)
+        {
+            Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: RESTART pinched ({who}) {(now - overAt) / 1000f:F1} s after game over: locked for {restartLockMs / 1000f:F1} s");
+            return false;
+        }
+        Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: RESTART pinched ({who}): a new run, the frozen horde sinks");
+        if (factory.Voices != null) factory.Voices.Play(Sfx.Pop, restartBtn.position, 1f, 1.2f);
+        restartBtn.gameObject.SetActive(false);
+        factory.Dismiss(null);
+        soak = false;
+        StartGame(0);
+        return true;
+    }
+
+    /// <summary>Brief 43, the soak: the third life goes now (game over with the button up).</summary>
+    public void SoakGameOver()
+    {
+        if (state != State.Playing) StartGame(0);
+        soak = false;
+        lives = 0;
+        GameOver();
+    }
+
     void GameOver()
     {
         state = State.Over;
         overAt = Time.unscaledTime * 1000f;
+        if (restartBtn == null) BuildRestart();
+        restartBtn.gameObject.SetActive(true);
+        PlaceRestart(true);
         waves.Stop();
         factory.Frozen = true; // the horde stays, watching
         Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: GAME OVER, score {score}, wave {waves.Wave}, " +
@@ -417,7 +623,7 @@ public class GameManager : MonoBehaviour
             shownState = state;
             scoreText.gameObject.SetActive(state != State.Ready);
             waveText.gameObject.SetActive(state == State.Playing);
-            centreText.text = state == State.Over ? gameOverText : "";
+            centreText.text = state == State.Over ? "GAME OVER" : ""; // brief 43: the RESTART button carries the how
             for (int i = 0; i < hearts.Count; i++) hearts[i].enabled = state != State.Ready;
         }
         if (score != shownScore)
@@ -454,6 +660,12 @@ public class GameManager : MonoBehaviour
         }
 
         Guide();
+        if (state == State.Over && restartBtn != null && restartBtn.gameObject.activeSelf)
+        {
+            PlaceRestart(false);
+            bool hover = Time.unscaledTime - restartHoverAt < 0.15f;
+            restartRim.SetColor("_BaseColor", hover ? new Color(1f, 0.22f, 0.18f, 1f) : new Color(0.62f, 0.06f, 0.06f, 1f));
+        }
 
         float v = now - vignetteAt;
         Color c = vignetteColor;

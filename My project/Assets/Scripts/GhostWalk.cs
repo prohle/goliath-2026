@@ -287,6 +287,20 @@ public sealed class WalkLegs
         t[WalkRig.ArmB].localRotation = Quaternion.Euler(-80f * Mathf.Min(1f, k * 2f), 0f, 20f + 30f * k);
     }
 
+    /// <summary>Brief 43, the scruff hold: every limb set from Ghost.HeldShape (degrees; x negative = forward/up,
+    /// knees positive = bent; side: the limb swung sideways about z). The feet hang relaxed, toes a little down.</summary>
+    public void Dangle(float hipA, float kneeA, float hipB, float kneeB, float armA, float armB, float sideA, float sideB, float legSide)
+    {
+        t[WalkRig.ThighA].localRotation = Quaternion.Euler(hipA, 0f, legSide);
+        t[WalkRig.ShinA].localRotation = Quaternion.Euler(kneeA, 0f, 0f);
+        t[WalkRig.ThighB].localRotation = Quaternion.Euler(hipB, 0f, legSide);
+        t[WalkRig.ShinB].localRotation = Quaternion.Euler(kneeB, 0f, 0f);
+        t[WalkRig.FootA].localRotation = Quaternion.Euler(14f, 0f, 0f);
+        t[WalkRig.FootB].localRotation = Quaternion.Euler(14f, 0f, 0f);
+        t[WalkRig.ArmA].localRotation = Quaternion.Euler(armA, 0f, sideA);
+        t[WalkRig.ArmB].localRotation = Quaternion.Euler(armB, 0f, sideB);
+    }
+
     /// <summary>Held, flying or climbing: the legs kick in counter-phase, the knees pump, the arms paw.</summary>
     public void Flail(float timeS, float hz, float hipDeg, float kneeDeg, float armDeg)
     {

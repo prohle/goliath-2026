@@ -5,15 +5,21 @@
 // Drawn after the ghosts (Transparent+100). Brief 38: a ghost behind the hand is hidden by it (the real
 // hand shows through the glove exactly as it does over the empty room); a ghost in front stays whole.
 // Brief 39: the glove yields to a held ghost (GoliathHoldDist below): never drawn within 2 cm of what it holds.
+// Brief 43 (the founder: "the ghost hand should be transparent with rim in dark premium so user can see their real
+// hand mostly go through"): the body is all but clear (the real hand dominates) and the silhouette carries a crisp
+// dark outline: a smoothstep band of the Fresnel term (_RimEdge, _RimSoft) instead of a soft power falloff, dark,
+// no glow.
 Shader "GOLIATH/Ghost Hand"
 {
     Properties
     {
-        _Color("Glove Colour", Color) = (0.62, 0.78, 0.92, 1)
-        _RimColor("Boundary Colour", Color) = (0.86, 0.96, 1, 1)
-        _CentreAlpha("Centre Opacity", Range(0, 1)) = 0.42
-        _RimAlpha("Boundary Opacity", Range(0, 1)) = 0.95
-        _RimPower("Boundary Width (power)", Range(0.5, 8)) = 2.2
+        _Color("Glove Colour", Color) = (0.05, 0.06, 0.08, 1)
+        _RimColor("Boundary Colour", Color) = (0.015, 0.018, 0.026, 1)
+        _CentreAlpha("Centre Opacity", Range(0, 1)) = 0.06
+        _RimAlpha("Boundary Opacity", Range(0, 1)) = 0.9
+        _RimPower("Boundary Width (power, legacy)", Range(0.5, 8)) = 2.2
+        _RimEdge("Boundary Start (1 - N.V)", Range(0, 1)) = 0.5
+        _RimSoft("Boundary Softness", Range(0.01, 0.5)) = 0.14
     }
     SubShader
     {
@@ -27,6 +33,8 @@ Shader "GOLIATH/Ghost Hand"
             half _CentreAlpha;
             half _RimAlpha;
             half _RimPower;
+            half _RimEdge;
+            half _RimSoft;
         CBUFFER_END
         // Brief 39 ("still transparent when i pick them up"): the glove yields to what it holds. GhostGrab sets,
         // per hand, the world box of the held ghost (or the whole handful): Min.xyz, Max.xyz, Min.w = 1 when
@@ -158,7 +166,7 @@ Shader "GOLIATH/Ghost Hand"
                 half yield = lerp(0.08h, 1.0h, smoothstep(GOLIATH_YIELD_IN, GOLIATH_YIELD_OUT, hd));
                 half3 n = normalize(i.normalWS);
                 half3 view = GetWorldSpaceNormalizeViewDir(i.positionWS);
-                half rim = pow(1.0h - saturate(abs(dot(n, view))), _RimPower);
+                half rim = smoothstep(_RimEdge, saturate(_RimEdge + _RimSoft), 1.0h - saturate(abs(dot(n, view)))); // brief 43: a crisp band
                 half3 c = lerp(_Color.rgb, _RimColor.rgb, rim);
                 half a = lerp(_CentreAlpha, _RimAlpha, rim) * yield;
                 return half4(c * a, a * a);

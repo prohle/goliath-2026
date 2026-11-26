@@ -127,7 +127,11 @@ public class GhostArgue : MonoBehaviour
     // ---------------------------------------------------------------- the mic and the VAD
 
     AudioClip mic;
+    /// <summary>Brief 43: the one open capture clip (16 kHz ring, Microphone.GetPosition(null)); null while closed.</summary>
+    public static AudioClip SharedMic { get; private set; }
     bool micAllowed, micAsked;
+    float micLogAt, micPeak;
+    int micSamples;
     int micRead;
     float micOffSince = -1f;
     readonly float[] micChunk = new float[Rate];
@@ -165,34 +169,119 @@ public class GhostArgue : MonoBehaviour
 
     void Start()
     {
+        MicState("launch");
 #if UNITY_ANDROID && !UNITY_EDITOR
         StartCoroutine(AskMic());
 #endif
     }
 
+    /// <summary>Brief 43: the exact mic state, not an assumption: the Android grant (checkSelfPermission), Unity's
+    /// view of it, the capture devices and their rates, the local AI's ear.</summary>
+    void MicState(string when)
+    {
+        string grant = "n/a (editor)";
+#if UNITY_ANDROID && !UNITY_EDITOR
+        try
+        {
+            using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+            using (var activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
+            {
+                int r = activity.Call<int>("checkSelfPermission", "android.permission.RECORD_AUDIO");
+                grant = $"checkSelfPermission {r} ({(r == 0 ? "GRANTED" : "DENIED")}), Unity HasUserAuthorizedPermission " +
+                        UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Microphone);
+            }
+        }
+        catch (System.Exception e)
+        {
+            grant = "unreadable: " + e.Message;
+        }
+#endif
+        var devs = new StringBuilder();
+        string[] names = Microphone.devices;
+        for (int i = 0; i < names.Length; i++)
+        {
+            Microphone.GetDeviceCaps(names[i], out int lo, out int hi);
+            devs.Append(i > 0 ? ", " : "").Append('"').Append(names[i]).Append("\" ").Append(lo).Append('-').Append(hi).Append(" Hz");
+        }
+        Debug.Log($"[GOLIATH ear] {when}: RECORD_AUDIO {grant}; {names.Length} capture device(s) [{devs}]; micAllowed {micAllowed}, " +
+                  $"ear (whisper) {(ai != null && ai.EarReady)}, brain {(ai != null && ai.BrainReady)}, voice {(ai != null && ai.VoiceReady)}, open {mic != null}");
+    }
+
 #if UNITY_ANDROID && !UNITY_EDITOR
     /// <summary>RECORD_AUDIO at runtime, after the scene permission has had its turn. Denied: no arguing,
-    /// everything else unchanged (the ear's energy and the hands still feed the conversation).</summary>
+    /// everything else unchanged (the ear's energy and the hands still feed the conversation).
+    /// Brief 43: realtime waits (a paused world, Time.timeScale 0, held the old scaled wait forever: no ear at all),
+    /// and the grant is polled after the request (in the headset the system dialog may never call back).</summary>
     IEnumerator AskMic()
     {
         float t0 = Time.unscaledTime;
         RoomScene room = factory.Room;
         while (room != null && !room.Resolved && Time.unscaledTime - t0 < 8f) yield return null;
-        yield return new WaitForSeconds(0.5f);
+        yield return new WaitForSecondsRealtime(0.5f);
         micAsked = true;
         if (UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Microphone))
         {
             micAllowed = true;
             Debug.Log("[GOLIATH ear] RECORD_AUDIO already granted: the ghosts can hear you");
+            MicState("granted");
             yield break;
         }
         var cb = new UnityEngine.Android.PermissionCallbacks();
         cb.PermissionGranted += id => { micAllowed = true; Debug.Log("[GOLIATH ear] RECORD_AUDIO granted: the ghosts can hear you"); };
         cb.PermissionDenied += id => Debug.Log("[GOLIATH ear] RECORD_AUDIO denied: no arguing by voice; shouts, hands and silence still talk");
         cb.PermissionRequestDismissed += id => Debug.Log("[GOLIATH ear] RECORD_AUDIO dismissed: no arguing by voice");
+        Debug.Log("[GOLIATH ear] RECORD_AUDIO not granted at launch: asking");
         UnityEngine.Android.Permission.RequestUserPermission(UnityEngine.Android.Permission.Microphone, cb);
+        float asked = Time.unscaledTime;
+        while (!micAllowed)
+        {
+            yield return new WaitForSecondsRealtime(2f);
+            if (UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Microphone))
+            {
+                micAllowed = true;
+                Debug.Log($"[GOLIATH ear] RECORD_AUDIO granted {Time.unscaledTime - asked:F0} s after asking (polled): the ghosts can hear you");
+            }
+        }
+        MicState("granted");
     }
 #endif
+
+    // ---------------------------------------------------------------- brief 43: the mic open, every attempt logged
+
+    int micAttempts;
+    float micRetryAt;
+
+    /// <summary>Microphone.Start returns null when the capture cannot open (another app holds it, the grant arrived
+    /// late, the device list was empty): brief 40's NullReferenceException read .frequency off that null. Every
+    /// attempt and its result is logged; a failure retries after 1, 2, 4 then every 5 s.</summary>
+    void OpenMic(float now)
+    {
+        if (now < micRetryAt) return;
+        micAttempts++;
+        string[] names = Microphone.devices;
+        if (names.Length == 0)
+        {
+            micRetryAt = now + Mathf.Min(5f, Mathf.Pow(2f, Mathf.Min(micAttempts - 1, 3)));
+            Debug.Log($"[GOLIATH ear] mic open attempt {micAttempts}: FAILED, no capture device (Microphone.devices is empty); retry in {micRetryAt - now:F0} s");
+            return;
+        }
+        AudioClip c = null;
+        string err = "";
+        try { c = Microphone.Start(null, true, 4, Rate); }
+        catch (System.Exception e) { err = e.GetType().Name + ": " + e.Message; }
+        if (c == null)
+        {
+            micRetryAt = now + Mathf.Min(5f, Mathf.Pow(2f, Mathf.Min(micAttempts - 1, 3)));
+            Debug.Log($"[GOLIATH ear] mic open attempt {micAttempts}: FAILED, Microphone.Start(\"{names[0]}\", {Rate} Hz) returned null{(err.Length > 0 ? " (" + err + ")" : "")}; " +
+                      $"recording {Microphone.IsRecording(null)}; retry in {micRetryAt - now:F0} s");
+            return;
+        }
+        mic = c;
+        SharedMic = c;
+        micRead = 0;
+        Debug.Log($"[GOLIATH ear] mic open attempt {micAttempts}: OPEN ({names[0]}, {mic.frequency} Hz, {mic.samples} samples ring, " +
+                  $"recording {Microphone.IsRecording(null)}, position {Microphone.GetPosition(null)}): a ghost is held");
+    }
 
     void Update()
     {
@@ -267,7 +356,7 @@ public class GhostArgue : MonoBehaviour
         {
             t.PrefixTokens = n;
             t.PrefixMs = ms;
-            Debug.Log($"[GOLIATH brain] persona for {t.Name} in slot {slot}: {(n >= 0 ? n + " tokens" : "FAILED " + n)} read in {ms:F0} ms " +
+            Debug.Log($"[GOLIATH brain] persona for {t.Name} in slot {slot}: {(n >= 0 ? n + " tokens" : n == -2 ? "SKIPPED (the conversation ended first)" : "FAILED " + n)} read in {ms:F0} ms " +
                       $"(speaker {t.Sid}, pitch {t.Pitch:F2})");
         });
         Debug.Log($"[GOLIATH brain] t={now:F2}: {t.Name} lifted: a conversation opens in slot {slot} ({ai.Tier}); persona:\n{persona}");
@@ -279,6 +368,7 @@ public class GhostArgue : MonoBehaviour
     void End(Talk t, string why)
     {
         t.Epoch++;
+        if (t.PrefixTokens < 0 && ai != null) ai.CancelPrefix(t.Slot); // brief 43: never read a persona nobody holds
         if (t.ReplyGen >= 0) ai.CancelReply(t.ReplyGen);
         foreach (var c in t.Clips) Destroy(c.clip);
         t.Clips.Clear();
@@ -410,13 +500,12 @@ public class GhostArgue : MonoBehaviour
     /// <summary>The mic (when a ghost is held and the ear is up) plus any injected PCM, through the VAD.</summary>
     void Listen(float now)
     {
-        bool want = micAllowed && ai != null && ai.EarReady && (micCheckUntil > now || talks.Count > 0 && !soaking);
-        if (want && mic == null && Microphone.devices.Length > 0)
-        {
-            mic = Microphone.Start(null, true, 4, Rate);
-            micRead = 0;
-            Debug.Log($"[GOLIATH ear] mic open ({Microphone.devices[0]}, {mic.frequency} Hz): a ghost is held");
-        }
+        // Brief 43: ONE owner for the device. SmugRoast opened the same mic with its own Microphone.Start (1 s ring)
+        // and each Start restarted the device under the other: GhostArgue's clip went stale (brief 40's NRE), and
+        // GhostArgue's Microphone.End on letting go silenced SmugRoast. Now the mic stays open while it is allowed
+        // and SmugRoast reads this clip (SharedMic).
+        bool want = micAllowed;
+        if (want && mic == null) OpenMic(now);
         if (!want && mic != null)
         {
             if (micOffSince < 0f) micOffSince = now;
@@ -424,7 +513,10 @@ public class GhostArgue : MonoBehaviour
             {
                 Microphone.End(null);
                 mic = null;
+                SharedMic = null;
                 micOffSince = -1f;
+                micAttempts = 0;
+                micRetryAt = 0f;
                 Debug.Log("[GOLIATH ear] mic closed: no ghost held");
             }
         }
@@ -433,6 +525,7 @@ public class GhostArgue : MonoBehaviour
         {
             int pos = Microphone.GetPosition(null);
             int len = mic.samples;
+            if (len <= 0) { mic = null; return; }
             int avail = (pos - micRead + len) % len;
             while (avail > 0)
             {
@@ -446,10 +539,29 @@ public class GhostArgue : MonoBehaviour
                     micCheckSamples += n;
                     for (int i = 0; i < n; i++) micCheckSum += chunk[i] * chunk[i];
                 }
-                else for (int i = 0; i < n; i++) Push(chunk[i], now);
+                else
+                {
+                    float mp = 0f;
+                    for (int i = 0; i < n; i++)
+                    {
+                        Push(chunk[i], now);
+                        float ab = chunk[i] < 0f ? -chunk[i] : chunk[i];
+                        if (ab > mp) mp = ab;
+                    }
+                    micPeak = Mathf.Max(micPeak, mp);
+                    micSamples += n;
+                }
                 micRead = (micRead + n) % len;
                 avail -= n;
             }
+        }
+        if (mic != null && now >= micLogAt)
+        {
+            micLogAt = now + 5f;
+            Debug.Log($"[GOLIATH ear] mic live: {micSamples} samples in the last 5 s, peak {Db(micPeak)}, noise floor {Db(noise)}, " +
+                      $"{(inPhrase ? "in a phrase" : "listening")}, {talks.Count} conversation(s)");
+            micSamples = 0;
+            micPeak = 0f;
         }
         // the scripted utterance: fed at the real-time rate, as a mic would
         int due = Mathf.Min(inject.Count, Mathf.CeilToInt(Time.unscaledDeltaTime * Rate) + 32);
@@ -552,8 +664,11 @@ public class GhostArgue : MonoBehaviour
         return false;
     }
 
+    int phrasesHeard;
+
     void Heard(Talk t, float[] pcm, float now, float lastVoicedAt, float voiced)
     {
+        phrasesHeard++;
         float dur = pcm.Length / (float)Rate;
         Debug.Log($"[GOLIATH ear] t={now:F2}: VAD phrase {dur:F2} s ({voiced:F2} s voiced, peak {Db(phrasePeak)}, noise floor {Db(noise)}) " +
                   $"closed {now - lastVoicedAt:F2} s after the last word -> {t.Name}");
@@ -581,6 +696,7 @@ public class GhostArgue : MonoBehaviour
                 return;
             }
             t.Heard = text;
+            if (Rude(text)) t.G.Gesture(Ghost.HeldGesture.HeadShake); // brief 43: a shake of the head at your worst points
             string fast = FastPath(t, text);
             if (fast != null) Answer(t, fast, "fast path");
             else if (t.PrefixTokens < 0) Answer(t, Grumbles.Pick(t.G.GrumbleBody, "held", Random.value), "fast path (its persona is still being read)");
@@ -612,6 +728,18 @@ public class GhostArgue : MonoBehaviour
             if (System.Array.IndexOf(NoWords, w[0]) >= 0) return Grumbles.Pick(body, "lifted", Random.value);
         }
         return null;
+    }
+
+    static readonly string[] RudeWords = { "no", "liar", "lie", "squish", "kill", "crush", "ugly", "stupid", "shut", "die", "dead", "never", "wrong", "smell", "stink", "idiot", "hate" };
+
+    /// <summary>Brief 43: one of your worst points (it shakes its head before it answers).</summary>
+    static bool Rude(string text)
+    {
+        string[] w = Norm(text).Split(' ');
+        for (int i = 0; i < w.Length; i++)
+            for (int k = 0; k < RudeWords.Length; k++)
+                if (w[i] == RudeWords[k] || w[i].StartsWith(RudeWords[k]) && RudeWords[k].Length >= 4) return true;
+        return false;
     }
 
     static bool Laugh(string text)
@@ -900,6 +1028,7 @@ public class GhostArgue : MonoBehaviour
         t.NextShoutAt = now + 3f;
         shouts++;
         Debug.Log($"[GOLIATH ear] t={now:F2}: SHOUT ({Db(rms)} rms) at {t.Name}: it cowers{(t.Playing != null ? " mid-word" : "")}");
+        t.G.Gesture(Ghost.HeldGesture.Cower); // brief 43: a flinch from the limp hold
         Interrupt(t, "shouted at");
         SpeakLine(t, CowerLines[Random.Range(0, CowerLines.Length)], now, "shout");
     }
@@ -1094,6 +1223,81 @@ public class GhostArgue : MonoBehaviour
         foreach (float l in latencies) worst = Mathf.Max(worst, l);
         Debug.Log($"[GOLIATH brain] SOAK {(passed == lines.Length ? "PASSED" : "FAILED")}: {passed}/{lines.Length} exchanges answered aloud; " +
                   $"last word -> first spoken reply mean {mean:F2} s, worst {worst:F2} s (includes the {endSilenceS:F1} s VAD silence and the {thinkBeatS:F1} s beat); {ai.Tier}");
+    }
+
+    /// <summary>
+    /// Brief 43, the real mic end to end (no injection): a ghost is held (the synthetic hold), the mic opens live, and
+    /// a recording of the player's voice (piper speaker 0, the soak's own "player") plays out of the headset's own
+    /// speaker. The mic must hear it: the VAD frames the phrase, whisper transcribes it, the ghost answers aloud.
+    /// The conversation is recorded (EarProbe, 45 s) for the WAV. Logged as "[GOLIATH b43] SOAK mic".
+    /// </summary>
+    public IEnumerator SoakMic()
+    {
+        float t0 = Time.unscaledTime;
+        while (ai == null || !(ai.EarReady && ai.BrainReady && ai.VoiceReady))
+        {
+            if (ai != null && ai.Failed || Time.unscaledTime - t0 > 150f)
+            {
+                Debug.Log($"[GOLIATH b43] SOAK mic FAILED: the local AI never came up ({(ai != null ? ai.Tier : "no LocalAI")})");
+                yield break;
+            }
+            yield return null;
+        }
+        while (!micAsked && Time.unscaledTime - t0 < 30f) yield return null;
+        MicState("soak");
+        if (!micAllowed) { Debug.Log("[GOLIATH b43] SOAK mic FAILED: RECORD_AUDIO not granted"); yield break; }
+        EarProbe.RecordFor(45f);
+        GhostGrab.SoakNearM = 0.35f;
+        GhostGrab.SoakHoldOnly = true;
+        grab.SoakHold(120f);
+        t0 = Time.unscaledTime;
+        while (talks.Count == 0 || talks[0].PrefixTokens < 0)
+        {
+            if (Time.unscaledTime - t0 > 60f) { Debug.Log("[GOLIATH b43] SOAK mic FAILED: no held ghost started a conversation"); yield break; }
+            yield return null;
+        }
+        Talk t = talks[0];
+        t0 = Time.unscaledTime;
+        while (mic == null && Time.unscaledTime - t0 < 10f) yield return null;
+        Debug.Log($"[GOLIATH b43] SOAK mic: {t.Name} held, mic {(mic != null ? "OPEN" : "NOT OPEN")} after {micAttempts} attempt(s)");
+        if (mic == null) yield break;
+        AudioSource src = gameObject.AddComponent<AudioSource>();
+        src.playOnAwake = false;
+        src.spatialBlend = 0f;
+        src.volume = 1f;
+        string[] says = { "Hey little ghost, what is your name?", "Why were you standing on my floor?", "You are a liar and you smell!" };
+        int heard = 0;
+        foreach (string say in says)
+        {
+            yield return WaitIdle(t, 20f);
+            if (!Alive(t)) break;
+            float[] pcm = null;
+            bool done = false;
+            ai.Speak(say, 0, 1f, (pc, ms) => { pcm = pc; done = true; });
+            while (!done) yield return null;
+            if (pcm == null) { Debug.Log("[GOLIATH b43] SOAK mic: the recording failed to synthesise"); continue; }
+            Level(pcm, 0.95f);
+            AudioClip clip = AudioClip.Create("Soak recording", pcm.Length, 1, ai.VoiceRate, false);
+            clip.SetData(pcm, 0);
+            int before = phrasesHeard;
+            t.Heard = "";
+            src.clip = clip;
+            src.Play();
+            float p0 = Time.unscaledTime;
+            Debug.Log($"[GOLIATH b43] SOAK mic: the recording plays out of the headset speaker: \"{say}\" ({clip.length:F2} s, peak -0.4 dBFS, 2D)");
+            while (Time.unscaledTime - p0 < clip.length + 6f && phrasesHeard == before) yield return null;
+            bool got = phrasesHeard > before;
+            float h0 = Time.unscaledTime;
+            while (got && Time.unscaledTime - h0 < 10f && string.IsNullOrEmpty(t.Heard)) yield return null;
+            if (got) heard++;
+            Debug.Log(got ? $"[GOLIATH b43] SOAK mic: CAPTURED from the speaker into the mic: played \"{say}\" -> heard \"{t.Heard}\" ({Time.unscaledTime - p0:F1} s after it began)"
+                          : $"[GOLIATH b43] SOAK mic: the mic did NOT frame \"{say}\" (noise floor {Db(noise)}, mic peak {Db(micPeak)})");
+            Destroy(clip, clip.length + 0.5f);
+        }
+        yield return WaitIdle(t, 20f);
+        Destroy(src);
+        Debug.Log($"[GOLIATH b43] SOAK mic {(heard > 0 ? "PASSED" : "FAILED")}: {heard}/{says.Length} played phrases captured by the real mic, transcribed and answered; {ai.Tier}");
+        GhostGrab.SoakHoldOnly = false;
     }
 
     IEnumerator WaitIdle(Talk t, float maxS)

@@ -50,6 +50,8 @@ public class EarProbe : MonoBehaviour
     void StartRecording()
     {
         if (rec != null) return;
+        recFull = false;   // brief 43: a second recording in one launch (the soak's conversation)
+        recWritten = false;
         rec = new float[(int)(pendingRecS * Rate) * channels];
         recPos = 0;
         Debug.Log($"[GOLIATH voice] recording the app's mix for {pendingRecS:F0} s ({rec.Length / channels} frames)");
@@ -58,11 +60,16 @@ public class EarProbe : MonoBehaviour
     void OnAudioFilterRead(float[] data, int ch)
     {
         float p = 0f;
+        double sq = 0;
         for (int i = 0; i < data.Length; i++)
         {
             float a = data[i] < 0f ? -data[i] : data[i];
             if (a > p) p = a;
+            sq += data[i] * data[i];
         }
+        if (p > secPeak) secPeak = p;
+        secSq += sq;
+        secN += data.Length;
         long end = frames + data.Length / Mathf.Max(ch, 1);
         int h = (head + 1) % Ring;
         blockPeak[h] = p;
@@ -97,8 +104,62 @@ public class EarProbe : MonoBehaviour
 
     public static string Db(float peak) => peak <= 1e-6f ? "-inf dB (SILENT)" : $"{20f * Mathf.Log10(peak):F1} dB";
 
+    // ---------------------------------------------------------------- brief 43: the mix meter
+
+    volatile float secPeak;
+    double secSq;
+    long secN;
+    float nextMeter, winPeak, winMinPeak = float.MaxValue;
+    long lastFrames = -1;
+    int winSecs, deadSecs;
+
+    /// <summary>Brief 43: log the final mix's peak every second (always for the first 120 s and while a soak asks).</summary>
+    public static bool Verbose;
+
+    /// <summary>Brief 43: every second, the final mix's peak and rms (the listener's OnAudioFilterRead: exactly what
+    /// goes to the headset), the frames mixed, the voices sounding; a SILENT MIX while voices play is an alarm with the
+    /// whole chain's state. After the first 120 s (unless Verbose) one line per 10 s: the window's loudest and quietest second.</summary>
+    void Meter()
+    {
+        float now = Time.unscaledTime;
+        if (now < nextMeter) return;
+        nextMeter = now + 1f;
+        float pk = secPeak;
+        secPeak = 0f;
+        double sq = secSq;
+        long n = secN;
+        secSq = 0;
+        secN = 0;
+        long fr = Frames;
+        long dFrames = lastFrames < 0 ? fr : fr - lastFrames;
+        lastFrames = fr;
+        float rms = n > 0 ? (float)System.Math.Sqrt(sq / n) : 0f;
+        GameManager gm = GetComponentInParent<GameManager>() ?? FindAnyObjectByType<GameManager>();
+        GhostVoices gv = FindAnyObjectByType<GhostVoices>();
+        int sounding = gv != null ? gv.Sounding : 0;
+        deadSecs = dFrames <= 0 ? deadSecs + 1 : 0;
+        if (deadSecs == 2)
+            Debug.Log($"[GOLIATH audio] t={now:F1}: the mixer pulled NO frames for 2 s (the output stream stopped; app focus {Application.isFocused})");
+        if (sounding > 0 && pk < 3e-4f && !AudioListener.pause && !GameManager.Paused)
+            Debug.Log($"[GOLIATH audio] t={now:F1}: SILENT MIX while {sounding} voice(s) play: peak {Db(pk)}, " +
+                      $"{(gm != null ? gm.AudioState() : "no game")}, listener enabled {(GetComponent<AudioListener>() != null && GetComponent<AudioListener>().enabled)}");
+        bool loud = Verbose || now < 120f;
+        winPeak = Mathf.Max(winPeak, pk);
+        winMinPeak = Mathf.Min(winMinPeak, pk);
+        winSecs++;
+        if (loud || winSecs >= 10)
+        {
+            Debug.Log($"[GOLIATH audio] mix t={now:F1}: peak {Db(loud ? pk : winPeak)}{(loud ? "" : $" (quietest second {Db(winMinPeak)}, over {winSecs} s)")}, " +
+                      $"rms {Db(rms)}, +{dFrames} frames, {sounding} voice(s) sounding, {(gm != null ? gm.AudioState() : "")}");
+            winPeak = 0f;
+            winMinPeak = float.MaxValue;
+            winSecs = 0;
+        }
+    }
+
     void Update()
     {
+        Meter();
         if (!recFull || recWritten) return;
         recWritten = true;
         string path = Path.Combine(Application.persistentDataPath, $"goliath-ear-{System.DateTime.Now:yyyyMMdd-HHmmss}.wav");

@@ -138,6 +138,7 @@ public static class GoliathAssembly
             ("4 [recipe 3.4] TextMeshPro essentials", new Action(TmpEssentials)),
             ("5 [recipe 5] Materials M_Ghost + M_Unlit", new Action(Materials)),
             ("5b Bestiary in StreamingAssets + glb import check", new Action(BestiaryAndArt)),
+            ("5c Brief 28 local AI: arm64 plugins + bundled models", new Action(LocalAi)),
             ("6 [recipe 6] Scene Goliath.unity", new Action(BuildScene)),
             batch
                 ? ("7 [recipe 3.5] Meta Project Setup Tool: Fix All (skipped in batch mode)", new Action(ProjectSetupSkipped))
@@ -259,8 +260,8 @@ public static class GoliathAssembly
         var openxr = ConfigureFeatures(BuildTargetGroup.Android, true);
         openxr.renderMode = OpenXRSettings.RenderMode.SinglePassInstanced; // Multiview on Android
         EditorUtility.SetDirty(openxr);
-        Done("OpenXR (Android): Meta XR Feature + Meta Quest Support + Hand Tracking Subsystem on, " +
-             "template AR Foundation Meta features off, render mode Single Pass Instanced (Multiview)");
+        Done("OpenXR (Android): Meta XR Feature + Meta Quest Support + Hand Tracking Subsystem on, Meta Quest Occlusion + Session on " +
+             "(brief 42: the Depth API room), the other template AR Foundation Meta features off, render mode Single Pass Instanced (Multiview)");
 
         // Standalone = Play in the editor over Quest Link. The MR template ships XR Simulation here.
         if (!per.HasSettingsForBuildTarget(BuildTargetGroup.Standalone)) per.CreateDefaultSettingsForBuildTarget(BuildTargetGroup.Standalone);
@@ -286,9 +287,12 @@ public static class GoliathAssembly
         // scene model or the permission the game spawns from the floor ring.
         config.anchorSupport = OVRProjectConfig.AnchorSupport.Enabled;
         config.sceneSupport = OVRProjectConfig.FeatureSupport.Supported;
+        // Brief 39 (the purple orb when looking down): a passthrough app may suppress the system boundary
+        // visuals; BOUNDARY_VISIBILITY in the manifest, OVRManager asks for it once passthrough is up.
+        config.boundaryVisibilitySupport = OVRProjectConfig.FeatureSupport.Supported;
         OVRProjectConfig.CommitProjectConfig(config);
         Done("Meta project config: Quest 3 + 3S, Hands Only, hand tracking High, Passthrough Required, " +
-             "Anchor support Enabled, Scene support Supported (USE_SCENE in the manifest)");
+             "Anchor support Enabled, Scene support Supported (USE_SCENE in the manifest), boundary visibility Supported");
     }
 
     /// <summary>Meta XR Feature + hand tracking on (and Meta Quest Support on Android); the MR template's
@@ -303,7 +307,11 @@ public static class GoliathAssembly
         foreach (var feature in openxr.GetFeatures<OpenXRFeature>())
         {
             Type t = feature.GetType();
-            bool on = t.Name == "MetaXRFeature" || t.Name == "HandTracking" || (android && t.Name == "MetaQuestFeature");
+            // Brief 42: the Depth API (DepthRoom's no-scan room) needs Unity's Meta Quest Occlusion feature (the OpenXR
+            // XR_META_environment_depth provider Meta XR Core's EnvironmentDepthManager uses) and, by its validation
+            // rule, the Meta Quest Session feature (it only creates an unstarted session subsystem).
+            bool on = t.Name == "MetaXRFeature" || t.Name == "HandTracking" ||
+                      (android && (t.Name == "MetaQuestFeature" || t.Name == "AROcclusionFeature" || t.Name == "ARSessionFeature"));
             if (on)
             {
                 feature.enabled = true;
@@ -423,7 +431,7 @@ public static class GoliathAssembly
 
     // Step 5 [recipe 5] ---------------------------------------------------------------------------
 
-    static Material MakeTransparent(string path, string shaderName, float cull, bool emission)
+    static Material MakeTransparent(string path, string shaderName, float cull, bool emission, bool opaque = false)
     {
         var shader = Shader.Find(shaderName);
         if (shader == null) throw new Exception("Shader '" + shaderName + "' not found: is URP installed and active?");
@@ -438,7 +446,7 @@ public static class GoliathAssembly
             mat.shader = shader;
         }
 
-        mat.SetFloat("_Surface", 1f);   // Transparent
+        mat.SetFloat("_Surface", opaque ? 0f : 1f);   // Transparent (brief 39: M_Ghost opaque)
         mat.SetFloat("_Blend", 0f);     // Alpha
         mat.SetFloat("_AlphaClip", 0f);
         mat.SetFloat("_Cull", cull);    // 2 = Back (render Front), 0 = Off (render Both)
@@ -457,7 +465,9 @@ public static class GoliathAssembly
     static void Materials()
     {
         EnsureFolder(MaterialsDir);
-        MakeTransparent(GhostMaterialPath, "Universal Render Pipeline/Lit", 2f, true);
+        // Brief 39, no alpha on a living monster: M_Ghost (the crawler's and base bodies' lit flesh) is opaque,
+        // so the opaque URP/Lit variant ships and the runtime copy needs no transparent keyword.
+        MakeTransparent(GhostMaterialPath, "Universal Render Pipeline/Lit", 2f, true, opaque: true);
         MakeTransparent(UnlitMaterialPath, "Universal Render Pipeline/Unlit", 0f, false);
         var vcShader = Shader.Find(VertexColourShader);
         if (vcShader == null) throw new Exception("Shader '" + VertexColourShader + "' not found: Assets/Shaders/GhostVertexColour.shader missing or failed to compile");
@@ -484,16 +494,19 @@ public static class GoliathAssembly
         hand.renderQueue = (int)RenderQueue.Transparent + 100;
         // Brief 30: the ghost glove. Written every run, so an older saved material (brief 23's 15% centre)
         // cannot keep the hand nearly invisible.
-        hand.SetColor("_Color", new Color(0.62f, 0.78f, 0.92f, 1f));
-        hand.SetColor("_RimColor", new Color(0.86f, 0.96f, 1f, 1f));
-        hand.SetFloat("_CentreAlpha", 0.42f);
-        hand.SetFloat("_RimAlpha", 0.95f);
+        // Brief 43: near-clear body (the real hand dominates), a crisp dark rim on the silhouette, no glow.
+        hand.SetColor("_Color", new Color(0.05f, 0.06f, 0.08f, 1f));
+        hand.SetColor("_RimColor", new Color(0.015f, 0.018f, 0.026f, 1f));
+        hand.SetFloat("_CentreAlpha", 0.06f);
+        hand.SetFloat("_RimAlpha", 0.9f);
         hand.SetFloat("_RimPower", 2.2f);
+        hand.SetFloat("_RimEdge", 0.5f);
+        hand.SetFloat("_RimSoft", 0.14f);
         EditorUtility.SetDirty(hand);
         AssetDatabase.SaveAssets();
-        Done("Materials: M_Ghost (URP/Lit, transparent alpha, front face, emission), M_Unlit (URP/Unlit, transparent alpha, both faces), " +
+        Done("Materials: M_Ghost (URP/Lit, OPAQUE, front face, emission), M_Unlit (URP/Unlit, transparent alpha, both faces), " +
              "M_GhostVC (GOLIATH/Ghost Vertex Colour: the creatures' COLOR_0 palette, depth pre-pass), " +
-             "M_GhostHand (GOLIATH/Ghost Hand: cold pale glove, 42% centre, 95% boundary)");
+             "M_GhostHand (GOLIATH/Ghost Hand: brief 43's clear glove, 6% centre, a crisp dark 90% rim)");
     }
 
     // Step 5b ----------------------------------------------------------------------------------------
@@ -522,6 +535,58 @@ public static class GoliathAssembly
         if (creatures < 100)
             Manual("When more creature glbs land in unity/Assets/Art/Creatures, copy them in (README fast path) " +
                    "and run GOLIATH > Assemble Everything again to link them");
+    }
+
+    // Step 5c (brief 28) ----------------------------------------------------------------------
+
+    const string AiPluginDir = "Assets/Plugins/Android/arm64-v8a";
+    const string AiManifest = "Assets/StreamingAssets/ai/manifest.txt";
+    static readonly string[] AiPlugins =
+    {
+        "libgoliath_ear.so", "libgoliath_brain.so", "libgoliath_voice.so", "libsherpa-onnx-c-api.so", "libonnxruntime.so",
+    };
+
+    /// <summary>The local AI's native plugins import for Android ARM64 only (never the editor); the models are
+    /// in StreamingAssets/ai (unity/fetch-ai.ps1). Missing pieces warn and the build ships without the AI:
+    /// the game never depends on it.</summary>
+    static void LocalAi()
+    {
+        int ok = 0;
+        var missing = new List<string>();
+        foreach (string lib in AiPlugins)
+        {
+            string path = AiPluginDir + "/" + lib;
+            var imp = AssetImporter.GetAtPath(path) as PluginImporter;
+            if (imp == null)
+            {
+                missing.Add(lib);
+                continue;
+            }
+            imp.SetCompatibleWithAnyPlatform(false);
+            imp.SetCompatibleWithEditor(false);
+            imp.SetCompatibleWithPlatform(BuildTarget.Android, true);
+            imp.SetPlatformData(BuildTarget.Android, "CPU", "ARM64");
+            imp.SaveAndReimport();
+            ok++;
+        }
+        if (missing.Count > 0)
+            Manual("Local AI plugins missing from " + AiPluginDir + ": " + string.Join(", ", missing) +
+                   ". Run unity/fetch-ai.ps1 (sherpa-onnx + onnxruntime) and bash unity/native/build-native.sh (ear, brain, voice).");
+        if (!File.Exists(AiManifest))
+        {
+            Manual("No " + AiManifest + ": the APK ships WITHOUT the local AI models (held ghosts use the grumble corpus). Run unity/fetch-ai.ps1.");
+            return;
+        }
+        long bytes = 0;
+        int files = 0;
+        foreach (string line in File.ReadAllLines(AiManifest))
+        {
+            int sp = line.LastIndexOf(' ');
+            if (line.Length == 0 || line[0] == '#' || sp <= 0) continue;
+            if (long.TryParse(line.Substring(sp + 1), out long b)) { bytes += b; files++; }
+        }
+        Done("Local AI: " + ok + "/" + AiPlugins.Length + " plugins set to Android ARM64; " + files + " model files (" +
+             (bytes / 1048576L) + " MB) in StreamingAssets/ai");
     }
 
     /// <summary>Every .glb under Assets/Art that glTFast imported as a model, sorted by path.</summary>
@@ -659,6 +724,7 @@ public static class GoliathAssembly
         SetSerialized(manager, "_trackingOriginType", p => p.intValue = (int)OVRManager.TrackingOrigin.FloorLevel);
         SetSerialized(manager, "isInsightPassthroughEnabled", p => p.boolValue = true);
         SetSerialized(manager, "requestScenePermissionOnStartup", p => p.boolValue = true);
+        SetSerialized(manager, "shouldBoundaryVisibilityBeSuppressed", p => p.boolValue = true); // brief 39
 
         // Passthrough layer. In SDK 209 it is always an underlay on the reconstructed surface;
         // the old Projection Surface / Placement fields no longer exist (checked in the source).
@@ -706,6 +772,7 @@ public static class GoliathAssembly
         game.AddComponent<GameManager>();
         game.AddComponent<RoomScene>();
         game.AddComponent<GhostGrab>();
+        game.AddComponent<HandTouch>(); // brief 39: contact dents, the palm platform, the scoop
         var ghostHands = game.AddComponent<GhostHands>();
         SetSerialized(ghostHands, "handMaterial", p => p.objectReferenceValue =
             AssetDatabase.LoadAssetAtPath<Material>(HandMaterialPath));
@@ -718,6 +785,9 @@ public static class GoliathAssembly
         game.AddComponent<TrapCircle>();
         game.AddComponent<Wards>();
         game.AddComponent<Grave>();
+        // Brief 28: the local AI (whisper + llama + piper on-device) and the argument it drives
+        game.AddComponent<LocalAI>();
+        game.AddComponent<GhostArgue>();
         SetSerialized(factory, "ghostMaterial", p => p.objectReferenceValue = ghost);
         SetSerialized(factory, "unlitMaterial", p => p.objectReferenceValue = unlit);
         SetSerialized(factory, "vertexColourMaterial", p => p.objectReferenceValue =
@@ -729,7 +799,7 @@ public static class GoliathAssembly
             for (int i = 0; i < glbs.Count; i++) p.GetArrayElementAtIndex(i).objectReferenceValue = glbs[i];
         });
         Done("Game at origin: FlickRecognizer, FlickSweep, GhostFactory, WaveManager, KillJuice, GameManager, " +
-             "RoomScene, GhostGrab, GhostHands, HandSmash, GhostGear, FrameStats, HandPose, GhostVoices, TrapCircle, Wards, Grave; " +
+             "RoomScene, GhostGrab, GhostHands, HandSmash, GhostGear, FrameStats, HandPose, GhostVoices, TrapCircle, Wards, Grave, LocalAI, GhostArgue; " +
              "GhostFactory ghostMaterial = M_Ghost, unlitMaterial = M_Unlit, models = " + glbs.Count + " glbs (" +
              CreatureCount(glbs) + " creatures)");
 
@@ -1000,9 +1070,12 @@ public static class GoliathAssembly
         // Materials [recipe 5]
         var ghost = AssetDatabase.LoadAssetAtPath<Material>(GhostMaterialPath);
         var unlit = AssetDatabase.LoadAssetAtPath<Material>(UnlitMaterialPath);
-        Check("M_Ghost: URP/Lit, transparent, front face, emission", () =>
+        Check("M_Ghost: URP/Lit, opaque (brief 39), front face, emission", () =>
             ghost != null && ghost.shader.name == "Universal Render Pipeline/Lit" &&
-            ghost.GetFloat("_Surface") == 1f && ghost.GetFloat("_Cull") == 2f && ghost.IsKeywordEnabled("_EMISSION"));
+            ghost.GetFloat("_Surface") == 0f && !ghost.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT") &&
+            ghost.GetFloat("_Cull") == 2f && ghost.IsKeywordEnabled("_EMISSION"));
+        Check("GOLIATH/Monster Glow (the eye/void slots, opaque) in Resources", () =>
+            Shader.Find("GOLIATH/Monster Glow") != null && AssetDatabase.LoadAssetAtPath<Shader>("Assets/Resources/GoliathMonsterGlow.shader") != null);
         Check("M_Unlit: URP/Unlit, transparent, both faces", () =>
             unlit != null && unlit.shader.name == "Universal Render Pipeline/Unlit" &&
             unlit.GetFloat("_Surface") == 1f && unlit.GetFloat("_Cull") == 0f);
@@ -1019,9 +1092,8 @@ public static class GoliathAssembly
             var m = AssetDatabase.LoadAssetAtPath<Material>(VertexColourMaterialPath);
             return m != null && m.renderQueue <= (int)RenderQueue.GeometryLast;
         });
-        Check("M_Ghost / M_Unlit: alpha channel blends One/OneMinusSrcAlpha", () =>
-            ghost != null && unlit != null &&
-            ghost.GetFloat("_SrcBlendAlpha") == (float)UnityEngine.Rendering.BlendMode.One && ghost.GetFloat("_DstBlendAlpha") == (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha &&
+        Check("M_Unlit (effects, never a monster slot): alpha channel blends One/OneMinusSrcAlpha", () =>
+            unlit != null &&
             unlit.GetFloat("_SrcBlendAlpha") == (float)UnityEngine.Rendering.BlendMode.One && unlit.GetFloat("_DstBlendAlpha") == (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
 
         // Scene [recipe 6]

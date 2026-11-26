@@ -324,6 +324,7 @@ public class Ghost : MonoBehaviour
         scaleTarget = 0.6f;
         VoicePitch *= 2f;
         flashK = 0f;
+        panicUntil = Time.unscaledTime + 2.5f; // brief 43: roasted through its composure, it panics (earned)
         Debug.Log($"[GOLIATH smug] t={Time.unscaledTime:F2}: {name} CRACKED ({how}): deflates to 60%, tangible, panicked");
     }
 
@@ -827,6 +828,7 @@ public class Ghost : MonoBehaviour
         crackT = -1f; // brief 35: plucked out of its crack
         holdPoint = worldCentre;
         tension = 0f;
+        BeginScruff(); // brief 43
         // brief 40, the promise: the lenient grasp's ghost visibly flies into the hand over snapSeconds (<= 120 ms)
         snapT = snapSeconds > 0f ? 0f : -1f;
         snapS = snapSeconds;
@@ -1134,6 +1136,14 @@ public class Ghost : MonoBehaviour
             Repaint(1f);
             return;
         }
+        if (pinned)
+        {
+            // brief 43, the soak: a face-height target held still in the air, watching you
+            Pose(Vector3.one);
+            Gaze(dt);
+            Repaint(1f);
+            return;
+        }
         if (riding)
         {
             // brief 39: on the palm. HandTouch moved the root; it stands (or ambles), watching your eyes.
@@ -1273,7 +1283,15 @@ public class Ghost : MonoBehaviour
         float yawMax = rig ? f.GazeYawMaxDeg : 0f;
         float pitchMax = rig ? f.GazePitchMaxDeg : f.BodyGazeMaxDeg;
         float now = Time.unscaledTime;
-        if (now >= nextSaccade)
+        bool calm = Held && panicK < 0.5f; // brief 43: held, it looks up at you steadily: no saccades, no glances
+        if (calm)
+        {
+            nextSaccade = now + 0.5f;
+            snapping = false;
+            glanceYaw = 0f;
+            gazeRollTarget = 0f;
+        }
+        else if (now >= nextSaccade)
         {
             snapping = true;
             nextSaccade = now + Mathf.Lerp(0.5f, 2.8f, Random.value);
@@ -1294,7 +1312,9 @@ public class Ghost : MonoBehaviour
             if (!spotted && lifeT < 10f && Alive && !Held && !trapped && f.Voices != null)
                 spotted = f.Voices.Say(this, VoiceKind.Spotted);
         }
-        if (rig) legs.Head.localRotation = Quaternion.Euler(-gazePitch, gazeYaw, gazeRoll);
+        if (rig) legs.Head.localRotation = Held && Alive
+            ? Quaternion.Euler(-gazePitch + headPitchAdd, gazeYaw + headYawAdd, gazeRoll + headRollAdd) // brief 43: its gestures
+            : Quaternion.Euler(-gazePitch, gazeYaw, gazeRoll);
         // brief 34, the climb study: on the reach the head looks up the route, then back at you
         if (rig && climbing && Alive && !Held) legs.Head.localRotation = Quaternion.Slerp(legs.Head.localRotation, Quaternion.Euler(-35f, 0f, 0f), 0.7f * climbReachK);
     }
@@ -2236,14 +2256,149 @@ public class Ghost : MonoBehaviour
         detourT = f.DetourS;
     }
 
-    /// <summary>Held: dangle under the pinch, wiggle on all axes at struggleHz, jitter the rotation.
-    /// Brief 26: under two-hand tension it writhes harder, blanches and stretches along the hands' axis.</summary>
+    // ---------------------------------------------------------------- brief 43: the scruff hold
+    // The founder: "must act like a cat being grasp at the neck, right now, it immediately flicks". A cat taken by
+    // the scruff goes limp. On the grab one startle beat (StartleS), then it hangs from the pinch with weight: a
+    // damped pendulum driven by the carry (SwingHz, the ease of a hung cloth), the limbs dangling soft and trailing
+    // the swing, the body curled a little. At rest: a slow breath, the head lifted to the player's eyes, now and
+    // then one small fidget (a hand curls, a leg re-tucks, the head tilts). Talking: the head turns, a hand lifts
+    // for emphasis, a head shake at your worst points (Gesture). No per-frame noise and no scale change: only a
+    // deliberate squeeze deforms (past SqueezeDeadK); only the squeeze toward the squish (PanicSqueezeK), the
+    // pull-apart or a roast through its smugness (CrackSmug) brings back the pedalling panic.
+    const float StartleS = 0.18f;
+    const float SwingHz = 0.8f, SwingDamp = 0.24f, SwingMaxDeg = 34f;
+    const float HangK = 0.62f; // the pinch sits this share of its height above the soles: the scruff
+    const float ScruffDrive = 0.6f; // share of a free pendulum's lean under the carry's acceleration
+    public const float SqueezeDeadK = 0.3f, PanicSqueezeK = 0.45f;
+
+    public enum HeldGesture { HeadShake, Cower }
+
+    float heldT, heldYaw, panicK, panicUntil = -1f, talkK, breathPh;
+    Vector2 swing, swingVel, swingLag; // radians: where the soles hang off the pinch (world x/z) and their rate
+    Vector3 lastPivot, pivotVel;
+    bool pivotInit;
+    float fidgetAt, fidgetT = -1f, gestureT = -1f;
+    int fidgetKind;
+    HeldGesture gesture;
+    // the limbs (degrees; x negative = forward/up, knees positive = bent), eased toward this frame's targets
+    float hipA, hipB, kneeA, kneeB, armA, armB, sideA, sideB, legSide, headYawAdd, headPitchAdd, headRollAdd, bodyPitch, bodyRoll;
+
+    /// <summary>Brief 43: GhostVoices: it is speaking (its voice slot plays) until this unscaled time.</summary>
+    public float TalkUntil { get; set; } = -1f;
+    /// <summary>Brief 43: 0 limp .. 1 pedalling panic (earned: the squeeze, the tear, the roast).</summary>
+    public float PanicK => panicK;
+    /// <summary>Brief 43: the pendulum's lean off the pinch, degrees.</summary>
+    public float SwingDeg => swing.magnitude * Mathf.Rad2Deg;
+    public float HeldFor => Held ? heldT : 0f;
+
+    /// <summary>Brief 43, GhostArgue: a conversational gesture from the limp hold.</summary>
+    public void Gesture(HeldGesture g)
+    {
+        if (!Held || !Alive) return;
+        gesture = g;
+        gestureT = 0f;
+    }
+
+    bool pinned;
+
+    /// <summary>Brief 43, the face-reach soak: the root held still at world (its centre at eye height), facing the eye.</summary>
+    public void SoakPin(Vector3 world)
+    {
+        if (!Alive || Held) return;
+        Unhook();
+        pinned = true;
+        flying = false;
+        transform.position = world;
+        Vector3 l = transform.localPosition;
+        bx = l.x;
+        by = l.y;
+        bz = l.z;
+        FaceHead(l.x, l.z);
+    }
+
+    public void SoakUnpin() => pinned = false;
+
+    void BeginScruff()
+    {
+        pinned = false;
+        heldT = 0f;
+        panicK = 0f;
+        talkK = 0f;
+        swing = swingVel = swingLag = Vector2.zero;
+        pivotInit = false;
+        heldYaw = transform.localEulerAngles.y;
+        fidgetT = -1f;
+        gestureT = -1f;
+        fidgetAt = 2.5f + 3f * Frac(phase * 5.3f);
+    }
+
+    static float Bell(float u) => u <= 0f || u >= 1f ? 0f : Mathf.Sin(Mathf.PI * u) * Mathf.Sin(Mathf.PI * u);
+
+    static float Ease(float cur, float target, float dt, float tau) => cur + (target - cur) * (1f - Mathf.Exp(-dt / tau));
+
+    /// <summary>Held: it hangs limp from the pinch (brief 43). Brief 26: under two-hand tension it writhes, blanches and
+    /// stretches along the hands' axis; brief 29: a deliberate squeeze flattens it.</summary>
     void Struggle()
     {
-        float w = 2f * Mathf.PI * f.StruggleHz * (1f + tension + 0.8f * squeeze) * Time.time;
-        float a = f.StruggleAmpM * (1f + 2f * tension + 1.2f * squeeze);
-        Vector3 wiggle = new Vector3(Mathf.Sin(w) * a, Mathf.Sin(w + 2.1f) * a, Mathf.Sin(w + 4.2f) * a);
-        Vector3 at = holdPoint - Vector3.up * CentreOffset + wiggle;
+        float now = Time.unscaledTime;
+        float dt = Mathf.Clamp(Time.unscaledDeltaTime, 1e-4f, 0.05f);
+        heldT += dt;
+        // panic is earned, never the default: a calm hold never escalates on its own
+        float squeezeP = Mathf.SmoothStep(0f, 1f, (squeeze - PanicSqueezeK) / 0.3f); // full pedalling by 0.75: near the squish
+        float wantPanic = Mathf.Max(squeezeP, Mathf.Clamp01(tension * 2.5f), now < panicUntil ? 1f : 0f);
+        panicK = Mathf.MoveTowards(panicK, wantPanic, dt * (wantPanic > panicK ? 5f : 1.2f));
+
+        // the pendulum, driven by the pinch's smoothed acceleration (hand-tracking noise never reaches the body)
+        Vector3 pivot = holdPoint;
+        if (!pivotInit)
+        {
+            pivotInit = true;
+            lastPivot = pivot;
+            pivotVel = Vector3.zero;
+        }
+        Vector3 vNow = (pivot - lastPivot) / dt;
+        lastPivot = pivot;
+        Vector3 vWas = pivotVel;
+        pivotVel = Vector3.Lerp(pivotVel, vNow, 1f - Mathf.Exp(-dt / 0.06f));
+        Vector3 acc = snapT >= 0f ? Vector3.zero : (pivotVel - vWas) / dt; // the snap's flight is not a carry
+        float w0 = 2f * Mathf.PI * SwingHz;
+        float len = 9.81f / (w0 * w0);
+        var a2 = new Vector2(acc.x, acc.z);
+        float hs = dt * 0.5f;
+        for (int i = 0; i < 2; i++)
+        {
+            Vector2 sa = -w0 * w0 * swing - 2f * SwingDamp * w0 * swingVel - ScruffDrive * a2 / len; // the scruff is a little stiff
+            swingVel += sa * hs;
+            swing += swingVel * hs;
+        }
+        float maxR = SwingMaxDeg * Mathf.Deg2Rad;
+        if (swing.magnitude > maxR)
+        {
+            swing = swing.normalized * maxR;
+            swingVel *= 0.5f;
+        }
+        swingLag = Vector2.Lerp(swingLag, swing, 1f - Mathf.Exp(-dt / 0.18f)); // the limbs trail the body
+        float ang = swing.magnitude;
+        Quaternion tilt = ang > 1e-5f
+            ? Quaternion.AngleAxis(ang * Mathf.Rad2Deg, Vector3.Cross(Vector3.down, new Vector3(swing.x / ang, 0f, swing.y / ang)))
+            : Quaternion.identity;
+
+        // it turns, slowly, to face you
+        Transform parent = transform.parent;
+        Vector3 pl = parent != null ? parent.InverseTransformPoint(pivot) : pivot;
+        Vector3 head = f.HeadLocal;
+        heldYaw = Mathf.LerpAngle(heldYaw, Mathf.Atan2(head.x - pl.x, head.z - pl.z) * Mathf.Rad2Deg, 1f - Mathf.Exp(-dt / 0.45f));
+
+        // the panic only: the old thrash (wiggle and rotation jitter), scaled by how earned it is
+        float w = 2f * Mathf.PI * f.StruggleHz * (1f + tension + 0.8f * squeeze) * now;
+        float amp = f.StruggleAmpM * (1f + 2f * tension + 1.2f * squeeze) * panicK;
+        Vector3 wiggle = new Vector3(Mathf.Sin(w) * amp, Mathf.Sin(w + 2.1f) * amp, Mathf.Sin(w + 4.2f) * amp);
+        float j = f.StruggleDeg * panicK;
+        Quaternion thrash = Quaternion.Euler(Mathf.Sin(w * 1.3f) * j, Mathf.Sin(w + 1f) * j, Mathf.Sin(w * 0.7f + 2f) * j);
+        Quaternion parentRot = parent != null ? parent.rotation : Quaternion.identity;
+        Quaternion rootRot = tilt * parentRot * Quaternion.Euler(0f, heldYaw, 0f) * thrash;
+
+        Vector3 at = pivot + tilt * (Vector3.down * (HangK * HeightM)) + wiggle;
         if (snapT >= 0f)
         {
             snapT += Time.unscaledDeltaTime;
@@ -2256,16 +2411,13 @@ public class Ghost : MonoBehaviour
                 snapT = -1f;
             }
         }
-        transform.position = at;
+        transform.SetPositionAndRotation(at, rootRot);
         Vector3 local = transform.localPosition;
         bx = local.x;
         by = local.y;
         bz = local.z;
-        float j = f.StruggleDeg;
-        Vector3 head = f.HeadLocal;
-        float yaw = Mathf.Atan2(head.x - bx, head.z - bz) * Mathf.Rad2Deg;
-        transform.localRotation = Quaternion.Euler(Mathf.Sin(w * 1.3f) * j, yaw + Mathf.Sin(w + 1f) * j, Mathf.Sin(w * 0.7f + 2f) * j);
-        bobT += Time.deltaTime * (2f + 2f * tension); // the legs kick twice as fast, faster when torn at
+        Scruff(now, dt);
+        bobT += Time.unscaledDeltaTime * (2f + 2f * tension); // the panic's pedalling clock
         if (hitMs < 0f) flashK = 0f; // the tension blanch below is per frame
         Vector3 pulse = HitPulse(Mathf.Min(Time.deltaTime, 0.05f));
         if (tension > 0f)
@@ -2278,18 +2430,140 @@ public class Ghost : MonoBehaviour
                                                      Mathf.Lerp(thin, sk, l.z * l.z)));
             flashK = Mathf.Max(flashK, 0.45f * tension);
         }
-        if (squeeze > 0.001f)
+        // Brief 43: the size stays true in the hand. A relaxed pinch drifts and jitters by millimetres (pressure up to
+        // ~0.25); only a deliberate squeeze past SqueezeDeadK flattens it and lights the panicked glow.
+        float sq = Mathf.Clamp01((squeeze - SqueezeDeadK) / (1f - SqueezeDeadK));
+        if (sq > 0.001f)
         {
             // Brief 29, the tactile squash: volume-preserving, flattened along the pinch axis and bulging out the
             // sides (1/sqrt of the compression), a panicked glow rising with the pressure.
             Vector3 l = Quaternion.Inverse(transform.rotation) * squeezeAxis;
-            float c = 1f - 0.55f * squeeze;
+            float c = 1f - 0.55f * sq;
             float bulge = 1f / Mathf.Sqrt(c);
             pulse = Vector3.Scale(pulse, new Vector3(Mathf.Lerp(bulge, c, l.x * l.x), Mathf.Lerp(bulge, c, l.y * l.y),
                                                      Mathf.Lerp(bulge, c, l.z * l.z)));
-            flashK = Mathf.Max(flashK, 0.32f * squeeze * squeeze);
+            flashK = Mathf.Max(flashK, 0.32f * sq * sq);
         }
         Pose(pulse);
+    }
+
+    /// <summary>Brief 43: this frame's limb, head and body targets for the scruff hold, eased (never set) so every
+    /// change is soft: the startle, the limp dangle trailing the swing, the breath, a fidget, talking, a gesture.
+    /// The panic's pedalling is mixed in on top in HeldShape.</summary>
+    void Scruff(float now, float dt)
+    {
+        float startle = heldT < StartleS ? Mathf.Sin(Mathf.PI * heldT / StartleS) : 0f;
+        breathPh += dt * 2f * Mathf.PI * 0.24f;
+        float breath = Mathf.Sin(breathPh + phase);
+        talkK = Mathf.MoveTowards(talkK, now < TalkUntil ? 1f : 0f, dt * 3f);
+        // the limbs trail the swing, in the body's frame (x sideways, z forward)
+        Vector3 lagW = new Vector3(swing.x - swingLag.x, 0f, swing.y - swingLag.y) * Mathf.Rad2Deg;
+        Vector3 lag = Quaternion.Inverse(transform.rotation) * lagW;
+        float trailX = Mathf.Clamp(1.6f * lag.z, -30f, 30f), trailZ = Mathf.Clamp(-1.6f * lag.x, -25f, 25f);
+
+        // limp: legs hang a little forward (curled), knees soft, arms forward and loose
+        float tHipA = -14f, tHipB = -10f, tKneeA = 24f, tKneeB = 18f, tArmA = -12f, tArmB = -9f, tSideA = 0f, tSideB = 0f;
+        float tYaw = 0f, tPitch = 0f, tRoll = 0f, tBodyPitch = 7f + 1.2f * breath, tBodyRoll = 0f;
+        // the startle: one flinch, limbs drawn in
+        tHipA -= 30f * startle; tHipB -= 30f * startle; tKneeA += 40f * startle; tKneeB += 40f * startle;
+        tArmA -= 45f * startle; tArmB -= 45f * startle; tBodyPitch -= 9f * startle;
+
+        // a fidget now and then (never while talking or panicking): one small, slow move
+        if (fidgetT < 0f && heldT >= fidgetAt && talkK < 0.05f && panicK < 0.05f)
+        {
+            fidgetT = 0f;
+            fidgetKind = Mathf.FloorToInt(Frac(phase * 3.7f + heldT * 0.61f) * 5f);
+        }
+        if (fidgetT >= 0f)
+        {
+            fidgetT += dt;
+            float u = fidgetT / 1.1f, b = Bell(u);
+            switch (fidgetKind)
+            {
+                case 0: tArmA -= 30f * b; break;                 // a hand curls up
+                case 1: tArmB -= 30f * b; break;
+                case 2: tHipA -= 26f * b; tKneeA += 38f * b; break; // a leg re-tucks
+                case 3: tHipB -= 26f * b; tKneeB += 38f * b; break;
+                default: tRoll += 11f * b; break;                // the head tilts
+            }
+            if (u >= 1f)
+            {
+                fidgetT = -1f;
+                fidgetAt = heldT + 3f + 3.5f * Frac(phase * 2.9f + heldT * 0.37f);
+            }
+        }
+        // talking from the limp hold: the head turns, a hand lifts on the beats, a small nod
+        if (talkK > 0.001f)
+        {
+            float tt = now + phase;
+            float beat = Mathf.Max(0f, Mathf.Sin(2f * Mathf.PI * 0.7f * tt));
+            beat = beat * beat * beat;
+            tYaw += talkK * 13f * Mathf.Sin(2f * Mathf.PI * 0.42f * tt);
+            tArmB -= talkK * 48f * beat;
+            tPitch += talkK * 4f * beat;
+            tBodyPitch -= talkK * 3f * beat;
+        }
+        if (gestureT >= 0f)
+        {
+            gestureT += dt;
+            if (gesture == HeldGesture.HeadShake)
+            {
+                float u = gestureT / 0.9f;
+                tYaw += 20f * Mathf.Sin(2f * Mathf.PI * 2.4f * gestureT) * Mathf.Clamp01(1f - u) * Mathf.Clamp01(gestureT / 0.12f);
+                if (u >= 1f) gestureT = -1f;
+            }
+            else
+            {
+                float u = gestureT / 0.6f, b = Bell(u);
+                tArmA -= 60f * b; tArmB -= 60f * b; tHipA -= 30f * b; tHipB -= 30f * b; tPitch -= 14f * b;
+                if (u >= 1f) gestureT = -1f;
+            }
+        }
+        // the swing: limbs trail, the body follows a little
+        tHipA += trailX; tHipB += trailX; tArmA += trailX * 0.8f; tArmB += trailX * 0.8f;
+        tSideA += trailZ; tSideB += trailZ;
+        tBodyPitch += 0.25f * trailX;
+        tBodyRoll += 0.25f * trailZ;
+
+        float tau = heldT < StartleS ? 0.03f : 0.12f; // the flinch is quick; everything after it is soft
+        hipA = Ease(hipA, tHipA, dt, tau); hipB = Ease(hipB, tHipB, dt, tau);
+        kneeA = Ease(kneeA, tKneeA, dt, tau); kneeB = Ease(kneeB, tKneeB, dt, tau);
+        armA = Ease(armA, tArmA, dt, tau); armB = Ease(armB, tArmB, dt, tau);
+        sideA = Ease(sideA, tSideA, dt, tau); sideB = Ease(sideB, tSideB, dt, tau);
+        legSide = Ease(legSide, trailZ * 0.5f, dt, tau);
+        headYawAdd = Ease(headYawAdd, tYaw, dt, 0.08f);
+        headPitchAdd = Ease(headPitchAdd, tPitch, dt, 0.1f);
+        headRollAdd = Ease(headRollAdd, tRoll, dt, 0.15f);
+        bodyPitch = Ease(bodyPitch, tBodyPitch, dt, tau);
+        bodyRoll = Ease(bodyRoll, tBodyRoll, dt, tau);
+    }
+
+    /// <summary>Brief 43: the held body pose (every body type): curled, breathing, its limbs from Scruff; the panic's
+    /// pedalling mixed in by PanicK. The scale is the pose's squash only (the deliberate squeeze, the tear).</summary>
+    void HeldShape(Vector3 squash)
+    {
+        float k = f.WorldScale * meshK;
+        float breathUp = 0.006f * HeightM * Mathf.Sin(breathPh + phase);
+        float pw = 2f * Mathf.PI * f.FlailHz * 1.6f * bobT;
+        if (legs != null)
+        {
+            body.localPosition = new Vector3(0f, breathUp, 0f);
+            body.localRotation = Quaternion.Euler(bodyPitch, 0f, bodyRoll);
+            body.localScale = squash * k;
+            float p = panicK, s = Mathf.Sin(pw), c = Mathf.Cos(pw), a = Mathf.Sin(pw * 1.3f + 1f);
+            float hd = f.FlailHipDeg * 1.2f, kd = f.FlailKneeDeg, ad = f.FlailArmDeg;
+            legs.Dangle(Mathf.Lerp(hipA, -hd * s, p), Mathf.Lerp(kneeA, kd * (0.5f + 0.5f * c), p),
+                        Mathf.Lerp(hipB, hd * s, p), Mathf.Lerp(kneeB, kd * (0.5f - 0.5f * c), p),
+                        Mathf.Lerp(armA, -ad * (0.6f + 0.4f * a), p), Mathf.Lerp(armB, -ad * (0.6f - 0.4f * a), p),
+                        Mathf.Lerp(sideA, -ad * 0.3f * a, p), Mathf.Lerp(sideB, ad * 0.3f * a, p), legSide * (1f - p));
+            return;
+        }
+        // rig-less (and the crawler): the whole body is the gesture, the head's turn carried by the body
+        float pk = panicK * 8f;
+        body.localPosition = new Vector3(0f, breathUp, 0f);
+        body.localRotation = Quaternion.Euler(bodyPitch * 0.6f + headPitchAdd * 0.5f - BodyGazePitch + pk * Mathf.Sin(pw),
+                                              headYawAdd * 0.6f, bodyRoll + headRollAdd * 0.6f + pk * Mathf.Sin(pw * 1.3f));
+        body.localScale = squash * k;
     }
 
     /// <summary>Dropped or thrown: gravity, a tumble when thrown, 1 damage on landing.</summary>
@@ -2369,7 +2643,9 @@ public class Ghost : MonoBehaviour
     void Pose(Vector3 squash)
     {
         squash *= SizeMul();
-        if (Alive) squash = Vector3.Scale(squash, DentScale()); // brief 39: pressed by a finger or the palm
+        // brief 39: pressed by a finger or the palm. Brief 43: never in the hand (the fingers round a held body
+        // dented it every frame: "its size can't be deform")
+        if (Alive && !Held) squash = Vector3.Scale(squash, DentScale());
         PoseBody(squash);
         if (waving && Alive && !Held) WavePose();
         if (!Alive || Held) return;
@@ -2397,6 +2673,7 @@ public class Ghost : MonoBehaviour
         float k = scaleK;
         if (puffT >= 0f) k *= 1f + 0.2f * Mathf.Clamp01(puffT / 0.2f) + 0.04f * Mathf.Sin(puffT * 60f);
         if (rebuffT >= 0f) k *= 1f + 0.14f * Mathf.Sin(rebuffT * 40f) * (1f - rebuffT / 0.5f);
+        if (Held) return k; // brief 43: the size stays true in the hand (the crack's own deflation is scaleK)
         if (Flickering) k *= 1f + 0.05f * Mathf.Sin(Time.unscaledTime * 55f);
         else if (Smug) k *= 1.06f;
         return k;
@@ -2431,6 +2708,11 @@ public class Ghost : MonoBehaviour
 
     void PoseShape(Vector3 squash)
     {
+        if (Alive && Held)
+        {
+            HeldShape(squash); // brief 43: the scruff hold, every body type
+            return;
+        }
         if (Locomotion != Loco.Walk && !crawler && Alive && !Held && !flying && !trapped && !entombed && !Burrowing && !latched)
         {
             AirPose(squash);

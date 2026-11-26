@@ -494,16 +494,19 @@ public static class GoliathAssembly
         hand.renderQueue = (int)RenderQueue.Transparent + 100;
         // Brief 30: the ghost glove. Written every run, so an older saved material (brief 23's 15% centre)
         // cannot keep the hand nearly invisible.
-        hand.SetColor("_Color", new Color(0.62f, 0.78f, 0.92f, 1f));
-        hand.SetColor("_RimColor", new Color(0.86f, 0.96f, 1f, 1f));
-        hand.SetFloat("_CentreAlpha", 0.42f);
-        hand.SetFloat("_RimAlpha", 0.95f);
+        // Brief 43: near-clear body (the real hand dominates), a crisp dark rim on the silhouette, no glow.
+        hand.SetColor("_Color", new Color(0.05f, 0.06f, 0.08f, 1f));
+        hand.SetColor("_RimColor", new Color(0.015f, 0.018f, 0.026f, 1f));
+        hand.SetFloat("_CentreAlpha", 0.06f);
+        hand.SetFloat("_RimAlpha", 0.9f);
         hand.SetFloat("_RimPower", 2.2f);
+        hand.SetFloat("_RimEdge", 0.5f);
+        hand.SetFloat("_RimSoft", 0.14f);
         EditorUtility.SetDirty(hand);
         AssetDatabase.SaveAssets();
         Done("Materials: M_Ghost (URP/Lit, OPAQUE, front face, emission), M_Unlit (URP/Unlit, transparent alpha, both faces), " +
              "M_GhostVC (GOLIATH/Ghost Vertex Colour: the creatures' COLOR_0 palette, depth pre-pass), " +
-             "M_GhostHand (GOLIATH/Ghost Hand: cold pale glove, 42% centre, 95% boundary)");
+             "M_GhostHand (GOLIATH/Ghost Hand: brief 43's clear glove, 6% centre, a crisp dark 90% rim)");
     }
 
     // Step 5b ----------------------------------------------------------------------------------------

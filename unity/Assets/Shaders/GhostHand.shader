@@ -4,15 +4,22 @@
 // glance. Unlit, low emission. A depth-only pass first so overlapping fingers do not stack.
 // Drawn after the ghosts (Transparent+100). Brief 38: a ghost behind the hand is hidden by it (the real
 // hand shows through the glove exactly as it does over the empty room); a ghost in front stays whole.
+// Brief 39: the glove yields to a held ghost (GoliathHoldDist below): never drawn within 2 cm of what it holds.
+// Brief 43 (the founder: "the ghost hand should be transparent with rim in dark premium so user can see their real
+// hand mostly go through"): the body is all but clear (the real hand dominates) and the silhouette carries a crisp
+// dark outline: a smoothstep band of the Fresnel term (_RimEdge, _RimSoft) instead of a soft power falloff, dark,
+// no glow.
 Shader "GOLIATH/Ghost Hand"
 {
     Properties
     {
-        _Color("Glove Colour", Color) = (0.62, 0.78, 0.92, 1)
-        _RimColor("Boundary Colour", Color) = (0.86, 0.96, 1, 1)
-        _CentreAlpha("Centre Opacity", Range(0, 1)) = 0.42
-        _RimAlpha("Boundary Opacity", Range(0, 1)) = 0.95
-        _RimPower("Boundary Width (power)", Range(0.5, 8)) = 2.2
+        _Color("Glove Colour", Color) = (0.05, 0.06, 0.08, 1)
+        _RimColor("Boundary Colour", Color) = (0.015, 0.018, 0.026, 1)
+        _CentreAlpha("Centre Opacity", Range(0, 1)) = 0.06
+        _RimAlpha("Boundary Opacity", Range(0, 1)) = 0.9
+        _RimPower("Boundary Width (power, legacy)", Range(0.5, 8)) = 2.2
+        _RimEdge("Boundary Start (1 - N.V)", Range(0, 1)) = 0.5
+        _RimSoft("Boundary Softness", Range(0.01, 0.5)) = 0.14
     }
     SubShader
     {
@@ -26,7 +33,34 @@ Shader "GOLIATH/Ghost Hand"
             half _CentreAlpha;
             half _RimAlpha;
             half _RimPower;
+            half _RimEdge;
+            half _RimSoft;
         CBUFFER_END
+        // Brief 39 ("still transparent when i pick them up"): the glove yields to what it holds. GhostGrab sets,
+        // per hand, the world box of the held ghost (or the whole handful): Min.xyz, Max.xyz, Min.w = 1 when
+        // holding. Within 2 cm of that box the glove does not exist (both passes clip), so the held body is
+        // never covered by the glove: fingers behind it are hidden by its depth, fingers at it are gone, and
+        // the real hand shows through passthrough around it. From 2 to 4.5 cm the glove fades back in.
+        float4 _GoliathHoldMin0;
+        float4 _GoliathHoldMax0;
+        float4 _GoliathHoldMin1;
+        float4 _GoliathHoldMax1;
+
+        float GoliathBoxDist(float3 p, float3 lo, float3 hi)
+        {
+            float3 q = max(max(lo - p, p - hi), 0.0);
+            return length(q);
+        }
+
+        float GoliathHoldDist(float3 p)
+        {
+            float d = 1000.0;
+            if (_GoliathHoldMin0.w > 0.5) d = min(d, GoliathBoxDist(p, _GoliathHoldMin0.xyz, _GoliathHoldMax0.xyz));
+            if (_GoliathHoldMin1.w > 0.5) d = min(d, GoliathBoxDist(p, _GoliathHoldMin1.xyz, _GoliathHoldMax1.xyz));
+            return d;
+        }
+        #define GOLIATH_YIELD_IN 0.02
+        #define GOLIATH_YIELD_OUT 0.045
         ENDHLSL
 
         Pass
@@ -51,6 +85,7 @@ Shader "GOLIATH/Ghost Hand"
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
+                float3 positionWS : TEXCOORD0;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -59,12 +94,14 @@ Shader "GOLIATH/Ghost Hand"
                 Varyings o;
                 UNITY_SETUP_INSTANCE_ID(v);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
-                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
+                o.positionCS = TransformWorldToHClip(o.positionWS);
                 return o;
             }
 
             half4 frag(Varyings i) : SV_Target
             {
+                clip(GoliathHoldDist(i.positionWS) - GOLIATH_YIELD_IN); // brief 39: no glove depth at a hold
                 return 0;
             }
             ENDHLSL
@@ -122,11 +159,16 @@ Shader "GOLIATH/Ghost Hand"
             half4 frag(Varyings i) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
+                // Brief 39: never over a held monster. Inside the yield band the glove is clipped (a clip, not a
+                // fade: with One Zero a faded glove pixel would replace the body with passthrough).
+                float hd = GoliathHoldDist(i.positionWS);
+                clip(hd - GOLIATH_YIELD_IN);
+                half yield = lerp(0.08h, 1.0h, smoothstep(GOLIATH_YIELD_IN, GOLIATH_YIELD_OUT, hd));
                 half3 n = normalize(i.normalWS);
                 half3 view = GetWorldSpaceNormalizeViewDir(i.positionWS);
-                half rim = pow(1.0h - saturate(abs(dot(n, view))), _RimPower);
+                half rim = smoothstep(_RimEdge, saturate(_RimEdge + _RimSoft), 1.0h - saturate(abs(dot(n, view)))); // brief 43: a crisp band
                 half3 c = lerp(_Color.rgb, _RimColor.rgb, rim);
-                half a = lerp(_CentreAlpha, _RimAlpha, rim);
+                half a = lerp(_CentreAlpha, _RimAlpha, rim) * yield;
                 return half4(c * a, a * a);
             }
             ENDHLSL

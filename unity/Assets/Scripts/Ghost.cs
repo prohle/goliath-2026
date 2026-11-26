@@ -193,6 +193,17 @@ public class Ghost : MonoBehaviour
     Vector2 glassUV, glassTo;
     Vector3 glassUp = Vector3.up;
     float glassBiteAt, glassDepth;
+    // brief 42: the floor is lava
+    float floorS;
+    bool floorLogged;
+    string floorWhy = "spawned";
+    string flightWhy = "";
+    float landedAt = -1e9f;
+    bool dashing;
+    bool wallTopStuck;
+    bool dashPlayer;
+    Vector3 dashTo, dashN;
+    float dashRetarget;
     float peelK;
     Vector3 peelTo;
     /// <summary>Brief 40: the lens plane, metres in front of the centre eye (the Quest 3's front glass).</summary>
@@ -257,6 +268,14 @@ public class Ghost : MonoBehaviour
         : by > f.FloorY + 0.1f ? $"on {(ground == SurfaceLabel.None ? "a top" : ground.ToString().ToLowerInvariant())} {by - f.FloorY:F2} m up"
         : "on the floor";
 
+    /// <summary>Brief 42, the strata census: which layer of the room it lives in right now ("FLOOR" is the lava).</summary>
+    public string Stratum => glass ? "glass" : latched ? "player" : riding ? "palm" : Held ? "hand" : trapped ? "trap"
+        : entombed ? "grave" : Burrowing ? "emerging" : habitat == Habitat.Wall ? "wall" : habitat == Habitat.Ceiling ? "ceiling"
+        : habitat == Habitat.Hanging ? "rope" : Airborne ? "air" : flying ? "falling" : spawnMs < f.MaterialiseMs ? "materialising"
+        : OnTheFloor ? "FLOOR" : "furniture";
+    /// <summary>Brief 42: seconds on the floor in the current stint (0 when off it).</summary>
+    public float FloorSeconds => floorS;
+
     /// <summary>Brief 32/34: how it moves: walks on its body, hovers like Casper, rides a broom, hops.</summary>
     public enum Loco : byte { Walk, Hover, Broom, Hop }
     public Loco Locomotion { get; set; }
@@ -305,6 +324,7 @@ public class Ghost : MonoBehaviour
         scaleTarget = 0.6f;
         VoicePitch *= 2f;
         flashK = 0f;
+        panicUntil = Time.unscaledTime + 2.5f; // brief 43: roasted through its composure, it panics (earned)
         Debug.Log($"[GOLIATH smug] t={Time.unscaledTime:F2}: {name} CRACKED ({how}): deflates to 60%, tangible, panicked");
     }
 
@@ -675,7 +695,7 @@ public class Ghost : MonoBehaviour
     public void Sink(float delayS)
     {
         if (!Alive) return;
-        if (!clipCapable || Held || latched || habitat != Habitat.Ground || flying || trapped || entombed)
+        if (!clipCapable || Held || latched || glass || habitat != Habitat.Ground || flying || trapped || entombed)
         {
             Kill(delayS);
             return;
@@ -766,17 +786,21 @@ public class Ghost : MonoBehaviour
         probeT = 0f;
         Repaint(1f);
         float up = crackSeam.y - f.FloorY;
-        if (up <= 0.05f) return;
-        // Brief 34: out of the wall at height: a walker peels off and drops; a flyer drifts away.
-        Debug.Log($"[GOLIATH wall] t={Time.unscaledTime:F2}: {name} is out of the wall {up:F2} m up: " +
-                  (Locomotion == Loco.Walk ? "peels off and drops" : "drifts off it"));
-        if (Locomotion != Loco.Walk) return;
-        flying = true;
-        thrown = false;
-        hurtOnLand = false;
-        aimed = false;
-        vel = crackN * 0.35f + Vector3.up * 0.25f;
-        thrownHits.Clear();
+        if (Locomotion != Loco.Walk)
+        {
+            if (up > 0.05f) Debug.Log($"[GOLIATH wall] t={Time.unscaledTime:F2}: {name} is out of the wall {up:F2} m up: drifts off it");
+            return;
+        }
+        // Brief 42: out of the crack it turns onto the wall face and crawls (it never peels off onto the floor);
+        // a crack at the seam sends it straight up the wall to its own height.
+        Vector3 onWall = new Vector3(crackSeam.x, Mathf.Max(crackSeam.y, f.FloorY + 0.03f), crackSeam.z) + crackN * 0.005f;
+        transform.localPosition = onWall;
+        bx = onWall.x;
+        by = onWall.y;
+        bz = onWall.z;
+        OnWall(crackN, Mathf.Lerp(1f, 3f, Frac(phase * 2.9f)), up > 0.3f ? onWall.y : f.FloorY + WallHoldHeight());
+        Debug.Log($"[GOLIATH wall] t={Time.unscaledTime:F2}: {name} is out of the wall {up:F2} m up: clings to the face and crawls " +
+                  $"(holds at {wallHoldY - f.FloorY:F2} m)");
     }
 
     /// <summary>GhostGrab: the pinch closed on this ghost.</summary>
@@ -804,6 +828,7 @@ public class Ghost : MonoBehaviour
         crackT = -1f; // brief 35: plucked out of its crack
         holdPoint = worldCentre;
         tension = 0f;
+        BeginScruff(); // brief 43
         // brief 40, the promise: the lenient grasp's ghost visibly flies into the hand over snapSeconds (<= 120 ms)
         snapT = snapSeconds > 0f ? 0f : -1f;
         snapS = snapSeconds;
@@ -926,6 +951,7 @@ public class Ghost : MonoBehaviour
         flying = true;
         thrown = isThrow;
         hurtOnLand = isThrow;
+        flightWhy = isThrow ? "thrown" : "let go";
         vel = isThrow ? worldVelocity : Vector3.zero;
         thrownHits.Clear();
     }
@@ -999,7 +1025,7 @@ public class Ghost : MonoBehaviour
         bool fresh = !Repelled;
         repelFrom = wardWorld;
         repelUntil = Time.unscaledTime + 0.3f;
-        if (latched || habitat != Habitat.Ground) LetGo("repelled by the ward");
+        if (latched || glass || habitat != Habitat.Ground) LetGo("repelled by the ward");
         if (!fresh) return;
         fleeBest = Flat(transform.position - wardWorld);
         fleeStuck = 0f;
@@ -1077,6 +1103,7 @@ public class Ghost : MonoBehaviour
             Repaint(alphaK);
             return;
         }
+        FloorWatch(dt); // brief 42
         if (trapped)
         {
             Imprisoned(dt);
@@ -1105,6 +1132,14 @@ public class Ghost : MonoBehaviour
                 screamAt = Time.unscaledTime + Random.Range(2.5f, 4f);
             }
             Struggle();
+            Gaze(dt);
+            Repaint(1f);
+            return;
+        }
+        if (pinned)
+        {
+            // brief 43, the soak: a face-height target held still in the air, watching you
+            Pose(Vector3.one);
             Gaze(dt);
             Repaint(1f);
             return;
@@ -1162,6 +1197,7 @@ public class Ghost : MonoBehaviour
         if (latched || habitat != Habitat.Ground)
         {
             age += dt;
+            if (Lure && f.Playing) Lure = false; // brief 42: a lure on a wall or the ceiling joins wave 1 on the first grab
             if (latched) Climb(dt);
             else if (habitat == Habitat.Wall) WallWalk(dt);
             else if (habitat == Habitat.Ceiling) CeilingWalk(dt);
@@ -1247,7 +1283,15 @@ public class Ghost : MonoBehaviour
         float yawMax = rig ? f.GazeYawMaxDeg : 0f;
         float pitchMax = rig ? f.GazePitchMaxDeg : f.BodyGazeMaxDeg;
         float now = Time.unscaledTime;
-        if (now >= nextSaccade)
+        bool calm = Held && panicK < 0.5f; // brief 43: held, it looks up at you steadily: no saccades, no glances
+        if (calm)
+        {
+            nextSaccade = now + 0.5f;
+            snapping = false;
+            glanceYaw = 0f;
+            gazeRollTarget = 0f;
+        }
+        else if (now >= nextSaccade)
         {
             snapping = true;
             nextSaccade = now + Mathf.Lerp(0.5f, 2.8f, Random.value);
@@ -1268,7 +1312,9 @@ public class Ghost : MonoBehaviour
             if (!spotted && lifeT < 10f && Alive && !Held && !trapped && f.Voices != null)
                 spotted = f.Voices.Say(this, VoiceKind.Spotted);
         }
-        if (rig) legs.Head.localRotation = Quaternion.Euler(-gazePitch, gazeYaw, gazeRoll);
+        if (rig) legs.Head.localRotation = Held && Alive
+            ? Quaternion.Euler(-gazePitch + headPitchAdd, gazeYaw + headYawAdd, gazeRoll + headRollAdd) // brief 43: its gestures
+            : Quaternion.Euler(-gazePitch, gazeYaw, gazeRoll);
         // brief 34, the climb study: on the reach the head looks up the route, then back at you
         if (rig && climbing && Alive && !Held) legs.Head.localRotation = Quaternion.Slerp(legs.Head.localRotation, Quaternion.Euler(-35f, 0f, 0f), 0.7f * climbReachK);
     }
@@ -1301,6 +1347,7 @@ public class Ghost : MonoBehaviour
             Lure = false; // the first grab: it is a wave 1 ghost now
             perchUntil = Mathf.Min(perchUntil, age + 1f); // brief 31: a lure on a top comes on soon after
         }
+        if (FloorDash(dt)) return; // brief 42: the floor is lava
         Vector3 head = f.HeadLocal;
         float s = f.WorldScale;
         // Brief 31: in play, arriving means latching onto the player; with the climbers capped, the rest wait
@@ -1364,6 +1411,8 @@ public class Ghost : MonoBehaviour
         {
             canLatch = false;
             if (archerRange <= 0f) archerRange = 1.4f + 0.8f * Frac(phase * 3.7f);
+            // brief 42: archers live on furniture tops and shoot from wherever they stand up there
+            float range = by > f.FloorY + 0.15f ? Mathf.Max(archerRange, 3.5f) : archerRange;
             if (strafeT > 0f)
             {
                 // re-position between shots: a few steps sideways
@@ -1375,7 +1424,7 @@ public class Ghost : MonoBehaviour
             }
             else
             {
-                reach = Mathf.Max(reach, archerRange);
+                reach = Mathf.Max(reach, range);
                 reached = d <= reach;
                 if (reached) ArcherTick(dt, d);
             }
@@ -1482,6 +1531,7 @@ public class Ghost : MonoBehaviour
         thrown = false;
         hurtOnLand = false;
         aimed = false;
+        flightWhy = "bite recoil";
         Vector2 hv = -toHead * f.RecoilHorizontalMps;
         vel = new Vector3(hv.x, f.RecoilUpMps, hv.y);
         thrownHits.Clear();
@@ -1532,7 +1582,9 @@ public class Ghost : MonoBehaviour
         }
         if (latchH < f.BiteHeightM || age < attackReadyAt) return;
         // Brief 40: some climbers do not bite at the torso: they top out at head height onto the headset's glass
-        if (!glassBound && !glassAsked && f.Playing && (glassAsked = true) && f.TryGlass())
+        bool ask = !glassBound && !glassAsked && f.Playing;
+        if (ask) glassAsked = true;
+        if (ask && f.TryGlass())
         {
             glassBound = true;
             Debug.Log($"[GOLIATH glass] t={Time.unscaledTime:F2}: {name} climbs past the torso for your face ({latchH:F2} m up, top {top:F2} m)");
@@ -1763,6 +1815,7 @@ public class Ghost : MonoBehaviour
         hurtOnLand = false;
         aimed = true;
         aimedWhy = "leap";
+        flightWhy = "leap off furniture, missed";
         thrownHits.Clear();
         Debug.Log($"[GOLIATH climb] t={Time.unscaledTime:F2}: {name} LEAPS off {ground.ToString().ToLowerInvariant()} " +
                   $"{by - f.FloorY:F2} m up, {d:F2} m from the player, at {vel.magnitude:F2} m/s");
@@ -1770,12 +1823,13 @@ public class Ghost : MonoBehaviour
     }
 
     /// <summary>Brief 31: on a wall (WaveManager), feet on the plane, at its spawn height for lingerS.</summary>
-    public void OnWall(Vector3 normal, float lingerS)
+    public void OnWall(Vector3 normal, float lingerS, float holdY = float.NaN)
     {
         habitat = Habitat.Wall;
         wallN = new Vector3(normal.x, 0f, normal.z).normalized;
-        wallHoldY = transform.localPosition.y;
-        habitatUntil = lingerS;
+        wallHoldY = float.IsNaN(holdY) ? transform.localPosition.y : holdY;
+        habitatUntil = age + lingerS;
+        wallTopStuck = false;
         surfFwd = Vector3.up;
         transform.localRotation = Quaternion.LookRotation(surfFwd, wallN);
     }
@@ -1785,7 +1839,7 @@ public class Ghost : MonoBehaviour
     {
         habitat = Habitat.Ceiling;
         surfY = transform.localPosition.y;
-        habitatUntil = lingerS;
+        habitatUntil = age + lingerS;
         Vector3 head = f.HeadLocal;
         Vector3 to = new Vector3(head.x - bx, 0f, head.z - bz);
         surfFwd = to.sqrMagnitude > 1e-6f ? to.normalized : Vector3.forward;
@@ -1799,7 +1853,7 @@ public class Ghost : MonoBehaviour
         habitat = Habitat.Hanging;
         hangAnchor = anchor;
         ropeLen = Mathf.Max(length, 0.05f);
-        habitatUntil = maxS;
+        habitatUntil = age + maxS;
         rope = f.MakeRope();
         Hang(0f);
     }
@@ -1812,36 +1866,50 @@ public class Ghost : MonoBehaviour
             Debug.Log($"[GOLIATH perch] t={Time.unscaledTime:F2}: {name} perches {Where} for {s:F0} s, watching you");
     }
 
-    /// <summary>Wall: toward the player's projection on the wall, at its own height while it lingers, then
-    /// down to the floor, where it steps off and walks. Frames and art are walked around.</summary>
+    /// <summary>Wall: toward the player's projection on the wall, at its own height while it lingers. Frames and art
+    /// are walked around. Brief 42, the floor is lava: it never comes down. After its linger it attacks from the
+    /// wall: a leap at the player within leap range; else up the wall onto the ceiling and across it (it drops onto
+    /// the player); no ceiling: along the wall to the point nearest the player, then the long leap.</summary>
     void WallWalk(float dt)
     {
         Vector3 p = transform.localPosition;
         Vector3 head = f.HeadLocal;
         Vector3 n = wallN;
-        bool down = age >= habitatUntil && f.Playing;
+        bool go = age >= habitatUntil && f.Playing && !f.Frozen;
         float floor = f.FloorY;
-        if (down && p.y <= floor + 0.6f * HeightM + 0.01f)
-        {
-            habitat = Habitat.Ground;
-            Vector3 q = p + n * (f.BodyRadiusK * HeightM + 0.01f);
-            bx = q.x;
-            by = floor;
-            bz = q.z;
-            groundTarget = by;
-            groundT = 0f;
-            probeT = 0f;
-            transform.localPosition = new Vector3(bx, by, bz);
-            FaceHead(bx, bz);
-            Debug.Log($"[GOLIATH climb] t={Time.unscaledTime:F2}: {name} comes down off the wall onto the floor");
-            return;
-        }
         Vector3 proj = head - n * Vector3.Dot(head - p, n);
-        Vector3 target = new Vector3(proj.x, down ? floor : wallHoldY, proj.z);
+        Vector3 target = new Vector3(proj.x, wallHoldY, proj.z);
+        float keep = 0.35f; // lingering: it closes in sideways to about a third of a metre, then watches
+        if (go)
+        {
+            keep = 0f;
+            float dHead = Flat(head - p);
+            if (dHead <= f.LeapMaxM && age >= attackReadyAt && LeapAtPlayer("leap off the wall", f.LeapMaxM)) return;
+            float cy = 0f;
+            bool up = !wallTopStuck && dHead > f.LeapMaxM && f.Room != null && f.Room.CeilingAt(p, out cy) && cy - floor < 3.4f;
+            if (up)
+            {
+                if (p.y >= cy - 0.6f * HeightM - 0.02f)
+                {
+                    OntoCeiling(p, n, cy);
+                    return;
+                }
+                target = new Vector3(Mathf.Lerp(p.x, proj.x, 0.25f), cy, Mathf.Lerp(p.z, proj.z, 0.25f)); // up, edging the player's way
+                // a wall that stops short of the ceiling (a shelf, a partition): the long leap instead
+                if (f.Room != null && (f.Room.ClampOnWall(p, n, target) - p).magnitude < 0.02f) wallTopStuck = true;
+            }
+            if (!up || wallTopStuck)
+            {
+                target = new Vector3(proj.x, Mathf.Clamp(head.y - 0.45f, floor + 0.5f, floor + 1.6f), proj.z);
+                Vector3 left = (f.Room != null ? f.Room.ClampOnWall(p, n, target) : target) - p;
+                left -= n * Vector3.Dot(left, n);
+                if (left.magnitude < 0.06f && age >= attackReadyAt && LeapAtPlayer("long leap off the wall", 4.5f)) return;
+            }
+        }
+        if (f.Room != null) target = f.Room.ClampOnWall(p, n, target);
         Vector3 to = target - p;
         to -= n * Vector3.Dot(to, n);
         float dist = to.magnitude;
-        float keep = down ? 0f : 0.35f; // lingering: it closes in sideways to about a third of a metre, then watches
         Vector3 dir = dist > 1e-3f ? to / dist : Vector3.zero;
         if (dir != Vector3.zero) dir = f.AroundArt(p, n, dir);
         float hes = Mathf.Repeat(age + phase, hesEvery) >= hesDur ? 1f : 0f;
@@ -1856,6 +1924,177 @@ public class Ghost : MonoBehaviour
         if (legs != null) gaitU += step / Mathf.Max(legs.StrideM(f.WorldScale * meshK, f.StrideLegs), 1e-4f);
     }
 
+    /// <summary>Brief 42: off the top of a wall onto the ceiling, upside down, then CeilingWalk takes it over the player.</summary>
+    void OntoCeiling(Vector3 p, Vector3 n, float cy)
+    {
+        Vector3 q = new Vector3(p.x, cy, p.z) + n * (0.6f * HeightM + 0.02f);
+        transform.localPosition = q;
+        bx = q.x;
+        by = q.y;
+        bz = q.z;
+        Debug.Log($"[GOLIATH climb] t={Time.unscaledTime:F2}: {name} tops the wall onto the ceiling {cy - f.FloorY:F2} m up, " +
+                  $"{Flat(f.HeadLocal - q):F1} m from the player");
+        OnCeiling(0f);
+    }
+
+    /// <summary>Brief 42: a leap from a wall (or anywhere off the floor) at the player's upper body: it bites, or
+    /// latches on where it hits. False when the player is out of maxM or play is not on.</summary>
+    bool LeapAtPlayer(string why, float maxM)
+    {
+        if (Lure || !f.Playing || f.Frozen) return false;
+        Vector3 head = f.HeadLocal;
+        Vector3 p = transform.localPosition;
+        Vector3 flat = new Vector3(head.x - p.x, 0f, head.z - p.z);
+        float d = flat.magnitude;
+        if (d > maxM || d < 1e-3f) return false;
+        Vector3 target = new Vector3(head.x, f.FloorY + f.BiteHeightM * 0.95f, head.z) - flat / d * f.PlayerRadiusM;
+        float t = Mathf.Clamp(d / 1.8f, 0.3f, 0.8f);
+        Unhook(); // off the wall or the ceiling: the ground habitat while it flies
+        bx = p.x;
+        by = p.y;
+        bz = p.z;
+        vel = (target - p) / t + Vector3.up * (0.5f * f.Gravity * t);
+        flying = true;
+        thrown = false;
+        hurtOnLand = false;
+        aimed = true;
+        aimedWhy = why;
+        flightWhy = why + ", missed";
+        thrownHits.Clear();
+        Debug.Log($"[GOLIATH climb] t={Time.unscaledTime:F2}: {name} {why.ToUpperInvariant()} {p.y - f.FloorY:F2} m up, {d:F2} m from the player, " +
+                  $"at {vel.magnitude:F2} m/s");
+        return true;
+    }
+
+    /// <summary>Brief 42: the height it holds on a wall: The Drowned stay low (0.2-0.5 m), the rest 0.5-1.4 m, its own.</summary>
+    float WallHoldHeight()
+    {
+        float k = Frac(phase * 7.31f);
+        return Record != null && Record.theme == "The Drowned" ? Mathf.Lerp(0.2f, 0.5f, k) : Mathf.Lerp(0.5f, 1.4f, k);
+    }
+
+    /// <summary>
+    /// Brief 42, the floor is lava. On the floor (landed from a throw, a plain release, a missed leap or drop, a
+    /// bite's recoil, a walk off an edge) it gets up (FloorGetUpS) and RUNS, cockroach-fast (FloorDashMps), for the
+    /// nearest vertical surface: the player's legs when a climbing slot is free and they are nearer than any wall
+    /// (it latches and climbs them), else the nearest wall, which it climbs. A climbable furniture side across the
+    /// way is climbed instead (the march takes over on its face). False: not on the floor, fleeing a ward, or the
+    /// room has nothing vertical (then the old floor march: the only floor walking left, with the HUD's notice).
+    /// </summary>
+    bool FloorDash(float dt)
+    {
+        if (!OnTheFloor || climbTop > by + 1e-4f || Repelled || f.Room == null || !f.Room.Ready ||
+            (Locomotion != Loco.Walk && Locomotion != Loco.Hop))
+        {
+            dashing = false;
+            return false;
+        }
+        Vector3 head = f.HeadLocal;
+        float dxh = head.x - bx, dzh = head.z - bz;
+        float dHead = Mathf.Sqrt(dxh * dxh + dzh * dzh);
+        if (!dashing || age >= dashRetarget)
+        {
+            dashRetarget = age + 0.35f;
+            bool wall = f.Room.NearestWall(new Vector3(bx, by, bz), out Vector3 wp, out Vector3 wn, out float dw);
+            bool player = !Lure && f.Playing && !f.Frozen && f.ClimbSlotFree && age >= attackReadyAt;
+            if (!wall && !player)
+            {
+                dashing = false;
+                return false;
+            }
+            dashPlayer = player && (!wall || dHead - f.PlayerRadiusM < dw);
+            dashTo = wp;
+            dashN = wn;
+            dashing = true;
+        }
+        standingNow = false;
+        climbing = false;
+        if (GameManager.Paused || age - landedAt < f.FloorGetUpS) return true; // the world waits; it gets up first
+        float reachP = f.ReachM;
+        if (dashPlayer && dHead <= reachP && f.TryLatch(this))
+        {
+            dashing = false;
+            StartLatch(by - f.FloorY, dHead);
+            return true;
+        }
+        Vector2 to;
+        if (dashPlayer) to = new Vector2(dxh, dzh);
+        else
+        {
+            float off = Vector3.Dot(new Vector3(bx - dashTo.x, 0f, bz - dashTo.z), dashN);
+            to = new Vector2(dashTo.x - bx, dashTo.z - bz);
+            if (off <= f.BodyRadiusK * HeightM + 0.03f || to.sqrMagnitude < 4e-4f)
+            {
+                OntoWallFromFloor();
+                return true;
+            }
+        }
+        float dist = to.magnitude;
+        Vector2 dir = dist > 1e-4f ? to / dist : Vector2.zero;
+        float step = Mathf.Min(f.FloorDashMps * Mathf.Max(f.SpeedMul, 0.5f) * dt, Mathf.Max(dist - (dashPlayer ? reachP * 0.9f : 0f), 0f));
+        bx += dir.x * step;
+        bz += dir.y * step;
+        by = Mathf.Max(by, f.FloorY);
+        groundTarget = by;
+        probeT -= dt;
+        if (probeT <= 0f)
+        {
+            probeT = f.ProbeIntervalS;
+            if (dir != Vector2.zero) Forward(dir); // a climbable side across the way: climbTop set, the march climbs it
+            detourT = 0f;
+        }
+        transform.localPosition = new Vector3(bx, by, bz);
+        if (dir != Vector2.zero) FaceAlong(dir);
+        if (legs != null) gaitU += step / Mathf.Max(legs.StrideM(f.WorldScale * meshK, f.StrideLegs), 1e-4f);
+        return true;
+    }
+
+    /// <summary>Brief 42: the dash reached the wall: onto its face at the floor, up to its own height, a short linger.</summary>
+    void OntoWallFromFloor()
+    {
+        dashing = false;
+        Vector3 q = new Vector3(dashTo.x, f.FloorY + 0.03f, dashTo.z);
+        transform.localPosition = q;
+        bx = q.x;
+        by = q.y;
+        bz = q.z;
+        OnWall(dashN, Mathf.Lerp(0.6f, 2.2f, Frac(phase * 5.3f)), f.FloorY + WallHoldHeight());
+    }
+
+    /// <summary>Brief 42: the floor timer. Every stint on the floor ends in a transit line (how long, how it got
+    /// there, where it went); one over 2 s is a loiterer, logged loudly: it should be almost impossible.</summary>
+    void FloorWatch(float dt)
+    {
+        if (GameManager.Paused) return;
+        bool on = FloorBound && OnTheFloor;
+        if (on)
+        {
+            floorS += dt;
+            if (!floorLogged && floorS > 2f)
+            {
+                floorLogged = true;
+                f.FloorLoiter(this, FloorReason());
+            }
+            return;
+        }
+        if (floorS <= 0f) return;
+        f.FloorTransit(this, floorS, floorWhy, Stratum);
+        floorS = 0f;
+        floorLogged = false;
+        floorWhy = "walked";
+    }
+
+    string FloorReason()
+    {
+        if (f.Room == null || !f.Room.Ready) return "no room read: the floor is the only habitat (the HUD says so)";
+        if (Repelled) return "running from a ward";
+        if (f.Frozen) return "game over: the horde is frozen";
+        if (GameManager.Paused) return "paused";
+        if (climbTop > by + 1e-4f) return "climbing a furniture side";
+        if (!dashing) return "no wall and no free climbing slot";
+        return dashPlayer ? "still running for the player's legs" : $"still running for a wall {Flat(dashTo - transform.localPosition):F2} m away";
+    }
+
     /// <summary>Ceiling: upside down toward the point over the player; over them (or after lingerS) it lets go.</summary>
     void CeilingWalk(float dt)
     {
@@ -1863,7 +2102,8 @@ public class Ghost : MonoBehaviour
         Vector3 head = f.HeadLocal;
         Vector3 to = new Vector3(head.x - p.x, 0f, head.z - p.z);
         float dist = to.magnitude;
-        if (f.Playing && (dist <= f.DropRadiusM || age >= habitatUntil))
+        // brief 42: it lets go only over the player (a drop anywhere else would land it on the floor)
+        if (f.Playing && !f.Frozen && dist <= f.DropRadiusM && age >= attackReadyAt)
         {
             LetGo("ceiling drop");
             return;
@@ -1902,16 +2142,36 @@ public class Ghost : MonoBehaviour
             rope.SetPosition(1, feet);
         }
         float dx = head.x - feet.x, dz = head.z - feet.z;
-        if (dt > 0f && f.Playing && (dx * dx + dz * dz <= f.HangDropM * f.HangDropM || age >= habitatUntil))
+        if (dt <= 0f || !f.Playing || f.Frozen) return;
+        if (dx * dx + dz * dz <= f.HangDropM * f.HangDropM)
+        {
             LetGo("dropped off the rope");
+            return;
+        }
+        if (age < habitatUntil) return;
+        // brief 42: the player never came under it: it hauls itself up its rope and goes for them across the ceiling
+        ropeLen -= 0.22f * Mathf.Max(f.MarchK, 0.3f) * dt;
+        if (ropeLen > 0.03f) return;
+        if (rope != null)
+        {
+            Destroy(rope.gameObject);
+            rope = null;
+        }
+        transform.localPosition = hangAnchor;
+        bx = hangAnchor.x;
+        by = hangAnchor.y;
+        bz = hangAnchor.z;
+        Debug.Log($"[GOLIATH climb] t={Time.unscaledTime:F2}: {name} climbs its rope onto the ceiling {hangAnchor.y - f.FloorY:F2} m up");
+        OnCeiling(0f);
     }
 
     /// <summary>Off the wall, the ceiling or the rope: it falls, flips upright, and bites or latches on contact.</summary>
     void LetGo(string why)
     {
+        if (glass) Debug.Log($"[GOLIATH glass] t={Time.unscaledTime:F2}: {name} {why}: off the glass");
+        Unhook(); // brief 40: first (off the glass its pose is the head's frame until it leaves)
         Vector3 p = transform.localPosition;
         Debug.Log($"[GOLIATH climb] t={Time.unscaledTime:F2}: {name} {why} from {p.y - f.FloorY:F2} m");
-        Unhook();
         bx = p.x;
         by = p.y;
         bz = p.z;
@@ -1920,6 +2180,7 @@ public class Ghost : MonoBehaviour
         hurtOnLand = false;
         aimed = true;
         aimedWhy = why;
+        flightWhy = why + ", missed";
         vel = Vector3.zero;
         thrownHits.Clear();
     }
@@ -1958,6 +2219,7 @@ public class Ghost : MonoBehaviour
         thrown = false;
         hurtOnLand = false;
         aimed = false;
+        flightWhy = "walked off an edge";
         vel = new Vector3(heading.x, 0f, heading.y) * speed;
         thrownHits.Clear();
         return true;
@@ -1994,14 +2256,149 @@ public class Ghost : MonoBehaviour
         detourT = f.DetourS;
     }
 
-    /// <summary>Held: dangle under the pinch, wiggle on all axes at struggleHz, jitter the rotation.
-    /// Brief 26: under two-hand tension it writhes harder, blanches and stretches along the hands' axis.</summary>
+    // ---------------------------------------------------------------- brief 43: the scruff hold
+    // The founder: "must act like a cat being grasp at the neck, right now, it immediately flicks". A cat taken by
+    // the scruff goes limp. On the grab one startle beat (StartleS), then it hangs from the pinch with weight: a
+    // damped pendulum driven by the carry (SwingHz, the ease of a hung cloth), the limbs dangling soft and trailing
+    // the swing, the body curled a little. At rest: a slow breath, the head lifted to the player's eyes, now and
+    // then one small fidget (a hand curls, a leg re-tucks, the head tilts). Talking: the head turns, a hand lifts
+    // for emphasis, a head shake at your worst points (Gesture). No per-frame noise and no scale change: only a
+    // deliberate squeeze deforms (past SqueezeDeadK); only the squeeze toward the squish (PanicSqueezeK), the
+    // pull-apart or a roast through its smugness (CrackSmug) brings back the pedalling panic.
+    const float StartleS = 0.18f;
+    const float SwingHz = 0.8f, SwingDamp = 0.24f, SwingMaxDeg = 34f;
+    const float HangK = 0.62f; // the pinch sits this share of its height above the soles: the scruff
+    const float ScruffDrive = 0.6f; // share of a free pendulum's lean under the carry's acceleration
+    public const float SqueezeDeadK = 0.3f, PanicSqueezeK = 0.45f;
+
+    public enum HeldGesture { HeadShake, Cower }
+
+    float heldT, heldYaw, panicK, panicUntil = -1f, talkK, breathPh;
+    Vector2 swing, swingVel, swingLag; // radians: where the soles hang off the pinch (world x/z) and their rate
+    Vector3 lastPivot, pivotVel;
+    bool pivotInit;
+    float fidgetAt, fidgetT = -1f, gestureT = -1f;
+    int fidgetKind;
+    HeldGesture gesture;
+    // the limbs (degrees; x negative = forward/up, knees positive = bent), eased toward this frame's targets
+    float hipA, hipB, kneeA, kneeB, armA, armB, sideA, sideB, legSide, headYawAdd, headPitchAdd, headRollAdd, bodyPitch, bodyRoll;
+
+    /// <summary>Brief 43: GhostVoices: it is speaking (its voice slot plays) until this unscaled time.</summary>
+    public float TalkUntil { get; set; } = -1f;
+    /// <summary>Brief 43: 0 limp .. 1 pedalling panic (earned: the squeeze, the tear, the roast).</summary>
+    public float PanicK => panicK;
+    /// <summary>Brief 43: the pendulum's lean off the pinch, degrees.</summary>
+    public float SwingDeg => swing.magnitude * Mathf.Rad2Deg;
+    public float HeldFor => Held ? heldT : 0f;
+
+    /// <summary>Brief 43, GhostArgue: a conversational gesture from the limp hold.</summary>
+    public void Gesture(HeldGesture g)
+    {
+        if (!Held || !Alive) return;
+        gesture = g;
+        gestureT = 0f;
+    }
+
+    bool pinned;
+
+    /// <summary>Brief 43, the face-reach soak: the root held still at world (its centre at eye height), facing the eye.</summary>
+    public void SoakPin(Vector3 world)
+    {
+        if (!Alive || Held) return;
+        Unhook();
+        pinned = true;
+        flying = false;
+        transform.position = world;
+        Vector3 l = transform.localPosition;
+        bx = l.x;
+        by = l.y;
+        bz = l.z;
+        FaceHead(l.x, l.z);
+    }
+
+    public void SoakUnpin() => pinned = false;
+
+    void BeginScruff()
+    {
+        pinned = false;
+        heldT = 0f;
+        panicK = 0f;
+        talkK = 0f;
+        swing = swingVel = swingLag = Vector2.zero;
+        pivotInit = false;
+        heldYaw = transform.localEulerAngles.y;
+        fidgetT = -1f;
+        gestureT = -1f;
+        fidgetAt = 2.5f + 3f * Frac(phase * 5.3f);
+    }
+
+    static float Bell(float u) => u <= 0f || u >= 1f ? 0f : Mathf.Sin(Mathf.PI * u) * Mathf.Sin(Mathf.PI * u);
+
+    static float Ease(float cur, float target, float dt, float tau) => cur + (target - cur) * (1f - Mathf.Exp(-dt / tau));
+
+    /// <summary>Held: it hangs limp from the pinch (brief 43). Brief 26: under two-hand tension it writhes, blanches and
+    /// stretches along the hands' axis; brief 29: a deliberate squeeze flattens it.</summary>
     void Struggle()
     {
-        float w = 2f * Mathf.PI * f.StruggleHz * (1f + tension + 0.8f * squeeze) * Time.time;
-        float a = f.StruggleAmpM * (1f + 2f * tension + 1.2f * squeeze);
-        Vector3 wiggle = new Vector3(Mathf.Sin(w) * a, Mathf.Sin(w + 2.1f) * a, Mathf.Sin(w + 4.2f) * a);
-        Vector3 at = holdPoint - Vector3.up * CentreOffset + wiggle;
+        float now = Time.unscaledTime;
+        float dt = Mathf.Clamp(Time.unscaledDeltaTime, 1e-4f, 0.05f);
+        heldT += dt;
+        // panic is earned, never the default: a calm hold never escalates on its own
+        float squeezeP = Mathf.SmoothStep(0f, 1f, (squeeze - PanicSqueezeK) / 0.3f); // full pedalling by 0.75: near the squish
+        float wantPanic = Mathf.Max(squeezeP, Mathf.Clamp01(tension * 2.5f), now < panicUntil ? 1f : 0f);
+        panicK = Mathf.MoveTowards(panicK, wantPanic, dt * (wantPanic > panicK ? 5f : 1.2f));
+
+        // the pendulum, driven by the pinch's smoothed acceleration (hand-tracking noise never reaches the body)
+        Vector3 pivot = holdPoint;
+        if (!pivotInit)
+        {
+            pivotInit = true;
+            lastPivot = pivot;
+            pivotVel = Vector3.zero;
+        }
+        Vector3 vNow = (pivot - lastPivot) / dt;
+        lastPivot = pivot;
+        Vector3 vWas = pivotVel;
+        pivotVel = Vector3.Lerp(pivotVel, vNow, 1f - Mathf.Exp(-dt / 0.06f));
+        Vector3 acc = snapT >= 0f ? Vector3.zero : (pivotVel - vWas) / dt; // the snap's flight is not a carry
+        float w0 = 2f * Mathf.PI * SwingHz;
+        float len = 9.81f / (w0 * w0);
+        var a2 = new Vector2(acc.x, acc.z);
+        float hs = dt * 0.5f;
+        for (int i = 0; i < 2; i++)
+        {
+            Vector2 sa = -w0 * w0 * swing - 2f * SwingDamp * w0 * swingVel - ScruffDrive * a2 / len; // the scruff is a little stiff
+            swingVel += sa * hs;
+            swing += swingVel * hs;
+        }
+        float maxR = SwingMaxDeg * Mathf.Deg2Rad;
+        if (swing.magnitude > maxR)
+        {
+            swing = swing.normalized * maxR;
+            swingVel *= 0.5f;
+        }
+        swingLag = Vector2.Lerp(swingLag, swing, 1f - Mathf.Exp(-dt / 0.18f)); // the limbs trail the body
+        float ang = swing.magnitude;
+        Quaternion tilt = ang > 1e-5f
+            ? Quaternion.AngleAxis(ang * Mathf.Rad2Deg, Vector3.Cross(Vector3.down, new Vector3(swing.x / ang, 0f, swing.y / ang)))
+            : Quaternion.identity;
+
+        // it turns, slowly, to face you
+        Transform parent = transform.parent;
+        Vector3 pl = parent != null ? parent.InverseTransformPoint(pivot) : pivot;
+        Vector3 head = f.HeadLocal;
+        heldYaw = Mathf.LerpAngle(heldYaw, Mathf.Atan2(head.x - pl.x, head.z - pl.z) * Mathf.Rad2Deg, 1f - Mathf.Exp(-dt / 0.45f));
+
+        // the panic only: the old thrash (wiggle and rotation jitter), scaled by how earned it is
+        float w = 2f * Mathf.PI * f.StruggleHz * (1f + tension + 0.8f * squeeze) * now;
+        float amp = f.StruggleAmpM * (1f + 2f * tension + 1.2f * squeeze) * panicK;
+        Vector3 wiggle = new Vector3(Mathf.Sin(w) * amp, Mathf.Sin(w + 2.1f) * amp, Mathf.Sin(w + 4.2f) * amp);
+        float j = f.StruggleDeg * panicK;
+        Quaternion thrash = Quaternion.Euler(Mathf.Sin(w * 1.3f) * j, Mathf.Sin(w + 1f) * j, Mathf.Sin(w * 0.7f + 2f) * j);
+        Quaternion parentRot = parent != null ? parent.rotation : Quaternion.identity;
+        Quaternion rootRot = tilt * parentRot * Quaternion.Euler(0f, heldYaw, 0f) * thrash;
+
+        Vector3 at = pivot + tilt * (Vector3.down * (HangK * HeightM)) + wiggle;
         if (snapT >= 0f)
         {
             snapT += Time.unscaledDeltaTime;
@@ -2014,16 +2411,13 @@ public class Ghost : MonoBehaviour
                 snapT = -1f;
             }
         }
-        transform.position = at;
+        transform.SetPositionAndRotation(at, rootRot);
         Vector3 local = transform.localPosition;
         bx = local.x;
         by = local.y;
         bz = local.z;
-        float j = f.StruggleDeg;
-        Vector3 head = f.HeadLocal;
-        float yaw = Mathf.Atan2(head.x - bx, head.z - bz) * Mathf.Rad2Deg;
-        transform.localRotation = Quaternion.Euler(Mathf.Sin(w * 1.3f) * j, yaw + Mathf.Sin(w + 1f) * j, Mathf.Sin(w * 0.7f + 2f) * j);
-        bobT += Time.deltaTime * (2f + 2f * tension); // the legs kick twice as fast, faster when torn at
+        Scruff(now, dt);
+        bobT += Time.unscaledDeltaTime * (2f + 2f * tension); // the panic's pedalling clock
         if (hitMs < 0f) flashK = 0f; // the tension blanch below is per frame
         Vector3 pulse = HitPulse(Mathf.Min(Time.deltaTime, 0.05f));
         if (tension > 0f)
@@ -2036,18 +2430,140 @@ public class Ghost : MonoBehaviour
                                                      Mathf.Lerp(thin, sk, l.z * l.z)));
             flashK = Mathf.Max(flashK, 0.45f * tension);
         }
-        if (squeeze > 0.001f)
+        // Brief 43: the size stays true in the hand. A relaxed pinch drifts and jitters by millimetres (pressure up to
+        // ~0.25); only a deliberate squeeze past SqueezeDeadK flattens it and lights the panicked glow.
+        float sq = Mathf.Clamp01((squeeze - SqueezeDeadK) / (1f - SqueezeDeadK));
+        if (sq > 0.001f)
         {
             // Brief 29, the tactile squash: volume-preserving, flattened along the pinch axis and bulging out the
             // sides (1/sqrt of the compression), a panicked glow rising with the pressure.
             Vector3 l = Quaternion.Inverse(transform.rotation) * squeezeAxis;
-            float c = 1f - 0.55f * squeeze;
+            float c = 1f - 0.55f * sq;
             float bulge = 1f / Mathf.Sqrt(c);
             pulse = Vector3.Scale(pulse, new Vector3(Mathf.Lerp(bulge, c, l.x * l.x), Mathf.Lerp(bulge, c, l.y * l.y),
                                                      Mathf.Lerp(bulge, c, l.z * l.z)));
-            flashK = Mathf.Max(flashK, 0.32f * squeeze * squeeze);
+            flashK = Mathf.Max(flashK, 0.32f * sq * sq);
         }
         Pose(pulse);
+    }
+
+    /// <summary>Brief 43: this frame's limb, head and body targets for the scruff hold, eased (never set) so every
+    /// change is soft: the startle, the limp dangle trailing the swing, the breath, a fidget, talking, a gesture.
+    /// The panic's pedalling is mixed in on top in HeldShape.</summary>
+    void Scruff(float now, float dt)
+    {
+        float startle = heldT < StartleS ? Mathf.Sin(Mathf.PI * heldT / StartleS) : 0f;
+        breathPh += dt * 2f * Mathf.PI * 0.24f;
+        float breath = Mathf.Sin(breathPh + phase);
+        talkK = Mathf.MoveTowards(talkK, now < TalkUntil ? 1f : 0f, dt * 3f);
+        // the limbs trail the swing, in the body's frame (x sideways, z forward)
+        Vector3 lagW = new Vector3(swing.x - swingLag.x, 0f, swing.y - swingLag.y) * Mathf.Rad2Deg;
+        Vector3 lag = Quaternion.Inverse(transform.rotation) * lagW;
+        float trailX = Mathf.Clamp(1.6f * lag.z, -30f, 30f), trailZ = Mathf.Clamp(-1.6f * lag.x, -25f, 25f);
+
+        // limp: legs hang a little forward (curled), knees soft, arms forward and loose
+        float tHipA = -14f, tHipB = -10f, tKneeA = 24f, tKneeB = 18f, tArmA = -12f, tArmB = -9f, tSideA = 0f, tSideB = 0f;
+        float tYaw = 0f, tPitch = 0f, tRoll = 0f, tBodyPitch = 7f + 1.2f * breath, tBodyRoll = 0f;
+        // the startle: one flinch, limbs drawn in
+        tHipA -= 30f * startle; tHipB -= 30f * startle; tKneeA += 40f * startle; tKneeB += 40f * startle;
+        tArmA -= 45f * startle; tArmB -= 45f * startle; tBodyPitch -= 9f * startle;
+
+        // a fidget now and then (never while talking or panicking): one small, slow move
+        if (fidgetT < 0f && heldT >= fidgetAt && talkK < 0.05f && panicK < 0.05f)
+        {
+            fidgetT = 0f;
+            fidgetKind = Mathf.FloorToInt(Frac(phase * 3.7f + heldT * 0.61f) * 5f);
+        }
+        if (fidgetT >= 0f)
+        {
+            fidgetT += dt;
+            float u = fidgetT / 1.1f, b = Bell(u);
+            switch (fidgetKind)
+            {
+                case 0: tArmA -= 30f * b; break;                 // a hand curls up
+                case 1: tArmB -= 30f * b; break;
+                case 2: tHipA -= 26f * b; tKneeA += 38f * b; break; // a leg re-tucks
+                case 3: tHipB -= 26f * b; tKneeB += 38f * b; break;
+                default: tRoll += 11f * b; break;                // the head tilts
+            }
+            if (u >= 1f)
+            {
+                fidgetT = -1f;
+                fidgetAt = heldT + 3f + 3.5f * Frac(phase * 2.9f + heldT * 0.37f);
+            }
+        }
+        // talking from the limp hold: the head turns, a hand lifts on the beats, a small nod
+        if (talkK > 0.001f)
+        {
+            float tt = now + phase;
+            float beat = Mathf.Max(0f, Mathf.Sin(2f * Mathf.PI * 0.7f * tt));
+            beat = beat * beat * beat;
+            tYaw += talkK * 13f * Mathf.Sin(2f * Mathf.PI * 0.42f * tt);
+            tArmB -= talkK * 48f * beat;
+            tPitch += talkK * 4f * beat;
+            tBodyPitch -= talkK * 3f * beat;
+        }
+        if (gestureT >= 0f)
+        {
+            gestureT += dt;
+            if (gesture == HeldGesture.HeadShake)
+            {
+                float u = gestureT / 0.9f;
+                tYaw += 20f * Mathf.Sin(2f * Mathf.PI * 2.4f * gestureT) * Mathf.Clamp01(1f - u) * Mathf.Clamp01(gestureT / 0.12f);
+                if (u >= 1f) gestureT = -1f;
+            }
+            else
+            {
+                float u = gestureT / 0.6f, b = Bell(u);
+                tArmA -= 60f * b; tArmB -= 60f * b; tHipA -= 30f * b; tHipB -= 30f * b; tPitch -= 14f * b;
+                if (u >= 1f) gestureT = -1f;
+            }
+        }
+        // the swing: limbs trail, the body follows a little
+        tHipA += trailX; tHipB += trailX; tArmA += trailX * 0.8f; tArmB += trailX * 0.8f;
+        tSideA += trailZ; tSideB += trailZ;
+        tBodyPitch += 0.25f * trailX;
+        tBodyRoll += 0.25f * trailZ;
+
+        float tau = heldT < StartleS ? 0.03f : 0.12f; // the flinch is quick; everything after it is soft
+        hipA = Ease(hipA, tHipA, dt, tau); hipB = Ease(hipB, tHipB, dt, tau);
+        kneeA = Ease(kneeA, tKneeA, dt, tau); kneeB = Ease(kneeB, tKneeB, dt, tau);
+        armA = Ease(armA, tArmA, dt, tau); armB = Ease(armB, tArmB, dt, tau);
+        sideA = Ease(sideA, tSideA, dt, tau); sideB = Ease(sideB, tSideB, dt, tau);
+        legSide = Ease(legSide, trailZ * 0.5f, dt, tau);
+        headYawAdd = Ease(headYawAdd, tYaw, dt, 0.08f);
+        headPitchAdd = Ease(headPitchAdd, tPitch, dt, 0.1f);
+        headRollAdd = Ease(headRollAdd, tRoll, dt, 0.15f);
+        bodyPitch = Ease(bodyPitch, tBodyPitch, dt, tau);
+        bodyRoll = Ease(bodyRoll, tBodyRoll, dt, tau);
+    }
+
+    /// <summary>Brief 43: the held body pose (every body type): curled, breathing, its limbs from Scruff; the panic's
+    /// pedalling mixed in by PanicK. The scale is the pose's squash only (the deliberate squeeze, the tear).</summary>
+    void HeldShape(Vector3 squash)
+    {
+        float k = f.WorldScale * meshK;
+        float breathUp = 0.006f * HeightM * Mathf.Sin(breathPh + phase);
+        float pw = 2f * Mathf.PI * f.FlailHz * 1.6f * bobT;
+        if (legs != null)
+        {
+            body.localPosition = new Vector3(0f, breathUp, 0f);
+            body.localRotation = Quaternion.Euler(bodyPitch, 0f, bodyRoll);
+            body.localScale = squash * k;
+            float p = panicK, s = Mathf.Sin(pw), c = Mathf.Cos(pw), a = Mathf.Sin(pw * 1.3f + 1f);
+            float hd = f.FlailHipDeg * 1.2f, kd = f.FlailKneeDeg, ad = f.FlailArmDeg;
+            legs.Dangle(Mathf.Lerp(hipA, -hd * s, p), Mathf.Lerp(kneeA, kd * (0.5f + 0.5f * c), p),
+                        Mathf.Lerp(hipB, hd * s, p), Mathf.Lerp(kneeB, kd * (0.5f - 0.5f * c), p),
+                        Mathf.Lerp(armA, -ad * (0.6f + 0.4f * a), p), Mathf.Lerp(armB, -ad * (0.6f - 0.4f * a), p),
+                        Mathf.Lerp(sideA, -ad * 0.3f * a, p), Mathf.Lerp(sideB, ad * 0.3f * a, p), legSide * (1f - p));
+            return;
+        }
+        // rig-less (and the crawler): the whole body is the gesture, the head's turn carried by the body
+        float pk = panicK * 8f;
+        body.localPosition = new Vector3(0f, breathUp, 0f);
+        body.localRotation = Quaternion.Euler(bodyPitch * 0.6f + headPitchAdd * 0.5f - BodyGazePitch + pk * Mathf.Sin(pw),
+                                              headYawAdd * 0.6f, bodyRoll + headRollAdd * 0.6f + pk * Mathf.Sin(pw * 1.3f));
+        body.localScale = squash * k;
     }
 
     /// <summary>Dropped or thrown: gravity, a tumble when thrown, 1 damage on landing.</summary>
@@ -2085,6 +2601,10 @@ public class Ghost : MonoBehaviour
             flying = false;
             thrown = false;
             aimed = false;
+            floorWhy = flightWhy.Length > 0 ? flightWhy : "fell"; // brief 42: why it is on the floor, for the transit log
+            flightWhy = "";
+            landedAt = age;
+            dashing = false;
             bx = p.x;
             by = groundY;
             bz = p.z;
@@ -2123,7 +2643,9 @@ public class Ghost : MonoBehaviour
     void Pose(Vector3 squash)
     {
         squash *= SizeMul();
-        if (Alive) squash = Vector3.Scale(squash, DentScale()); // brief 39: pressed by a finger or the palm
+        // brief 39: pressed by a finger or the palm. Brief 43: never in the hand (the fingers round a held body
+        // dented it every frame: "its size can't be deform")
+        if (Alive && !Held) squash = Vector3.Scale(squash, DentScale());
         PoseBody(squash);
         if (waving && Alive && !Held) WavePose();
         if (!Alive || Held) return;
@@ -2151,6 +2673,7 @@ public class Ghost : MonoBehaviour
         float k = scaleK;
         if (puffT >= 0f) k *= 1f + 0.2f * Mathf.Clamp01(puffT / 0.2f) + 0.04f * Mathf.Sin(puffT * 60f);
         if (rebuffT >= 0f) k *= 1f + 0.14f * Mathf.Sin(rebuffT * 40f) * (1f - rebuffT / 0.5f);
+        if (Held) return k; // brief 43: the size stays true in the hand (the crack's own deflation is scaleK)
         if (Flickering) k *= 1f + 0.05f * Mathf.Sin(Time.unscaledTime * 55f);
         else if (Smug) k *= 1.06f;
         return k;
@@ -2185,6 +2708,11 @@ public class Ghost : MonoBehaviour
 
     void PoseShape(Vector3 squash)
     {
+        if (Alive && Held)
+        {
+            HeldShape(squash); // brief 43: the scruff hold, every body type
+            return;
+        }
         if (Locomotion != Loco.Walk && !crawler && Alive && !Held && !flying && !trapped && !entombed && !Burrowing && !latched)
         {
             AirPose(squash);

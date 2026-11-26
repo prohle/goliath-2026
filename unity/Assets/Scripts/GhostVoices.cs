@@ -31,6 +31,11 @@ public class GhostVoices : MonoBehaviour
     [SerializeField] int sfxSources = 4;
     [Header("Mix (brief 36: the founder heard nothing. Voices are the game's soul: loud, and carried across the room)")]
     [SerializeField] float master = 0.7f; // brief 36 measured: at 1.0 the ear's mix hit 0 dBFS (+1.6 dB peaks) with two voices
+
+    /// <summary>Brief 43: the voices' master gain (logged by the audio watch; -e goliath_master overrides it, the bisect).</summary>
+    public float Master { get => master; set => master = Mathf.Clamp(value, 0f, 1.5f); }
+    /// <summary>Brief 43: voice slots sounding now.</summary>
+    public int Sounding => Count(null, Time.unscaledTime);
     [SerializeField] float maxDistanceM = 8f;
     [Header("The director (brief 36: one ambient voice at a time, nearest first, never 10 s of silence)")]
     [Tooltip("Seconds between the end of one ambient line and the next (random in the range).")]
@@ -216,6 +221,43 @@ public class GhostVoices : MonoBehaviour
         }
         for (int i = 0; i < squeakSrc.Length; i++) if (squeakSrc[i].isPlaying) squeakSrc[i].Stop();
     }
+
+    /// <summary>Brief 28: the local AI's spoken sentence (piper) out of held ghost g, through its own voice slot
+    /// and signature (throat, body, rattle, wobble) at pitch. Over its cries (it steals its own slot, else
+    /// the farthest, lowest one); Silence(g) cuts it like any speech (the squish squeak overrides the voice).
+    /// Returns the source, null when g or the clip is missing.</summary>
+    public AudioSource Speech(Ghost g, AudioClip clip, float pitch)
+    {
+        if (g == null || clip == null || slots.Count == 0) return null;
+        float now = Time.unscaledTime;
+        Vector3 eye = factory.HeadWorld;
+        Slot pick = null;
+        for (int i = 0; i < slots.Count; i++)
+            if (slots[i].G == g && slots[i].EndAt > now) pick = slots[i];
+        if (pick == null)
+        {
+            float worst = float.PositiveInfinity;
+            for (int i = 0; i < slots.Count; i++)
+            {
+                Slot sl = slots[i];
+                if (sl.EndAt <= now) { pick = sl; break; }
+                float ss = sl.Prio - 0.6f * Vector3.Distance(sl.Src.transform.position, eye);
+                if (ss < worst) { worst = ss; pick = sl; }
+            }
+        }
+        Play(pick, g, VoiceKind.Scream, 0, clip, now);
+        pick.Prio = SpeechPrio;
+        pick.Src.pitch = pitch;
+        pick.Src.volume = Mathf.Clamp01(SpeechGain * master);
+        pick.EndAt = now + clip.length / Mathf.Max(pitch, 0.1f);
+        g.TalkUntil = pick.EndAt; // brief 43: it gestures while it speaks
+        g.VoiceAt = now;
+        lastVoiceAt = now;
+        return pick.Src;
+    }
+
+    const float SpeechPrio = 9.5f; // over every cry, under nothing but its own last words
+    const float SpeechGain = 1f;
 
     void Spatial(AudioSource s)
     {
@@ -455,6 +497,7 @@ public class GhostVoices : MonoBehaviour
             if (pick != null && pick.EndAt > now && score <= worst + 0.5f) return Refuse(kind);
         }
         Play(pick, g, kind, variant, clip, now);
+        if (g.Held) g.TalkUntil = now + clip.length / Mathf.Max(pick.Src.pitch, 0.1f); // brief 43
         g.VoiceAt = now;
         g.VoiceRestUntil[(int)kind] = now + Random.Range(stateRestS.x, stateRestS.y);
         g.VoiceLastPhrase[(int)kind] = (sbyte)variant;

@@ -31,6 +31,11 @@ public class GhostVoices : MonoBehaviour
     [SerializeField] int sfxSources = 4;
     [Header("Mix (brief 36: the founder heard nothing. Voices are the game's soul: loud, and carried across the room)")]
     [SerializeField] float master = 0.7f; // brief 36 measured: at 1.0 the ear's mix hit 0 dBFS (+1.6 dB peaks) with two voices
+
+    /// <summary>Brief 43: the voices' master gain (logged by the audio watch; -e goliath_master overrides it, the bisect).</summary>
+    public float Master { get => master; set => master = Mathf.Clamp(value, 0f, 1.5f); }
+    /// <summary>Brief 43: voice slots sounding now.</summary>
+    public int Sounding => Count(null, Time.unscaledTime);
     [SerializeField] float maxDistanceM = 8f;
     [Header("The director (brief 36: one ambient voice at a time, nearest first, never 10 s of silence)")]
     [Tooltip("Seconds between the end of one ambient line and the next (random in the range).")]
@@ -245,6 +250,7 @@ public class GhostVoices : MonoBehaviour
         pick.Src.pitch = pitch;
         pick.Src.volume = Mathf.Clamp01(SpeechGain * master);
         pick.EndAt = now + clip.length / Mathf.Max(pitch, 0.1f);
+        g.TalkUntil = pick.EndAt; // brief 43: it gestures while it speaks
         g.VoiceAt = now;
         lastVoiceAt = now;
         return pick.Src;
@@ -491,6 +497,7 @@ public class GhostVoices : MonoBehaviour
             if (pick != null && pick.EndAt > now && score <= worst + 0.5f) return Refuse(kind);
         }
         Play(pick, g, kind, variant, clip, now);
+        if (g.Held) g.TalkUntil = now + clip.length / Mathf.Max(pick.Src.pitch, 0.1f); // brief 43
         g.VoiceAt = now;
         g.VoiceRestUntil[(int)kind] = now + Random.Range(stateRestS.x, stateRestS.y);
         g.VoiceLastPhrase[(int)kind] = (sbyte)variant;
