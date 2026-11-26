@@ -279,13 +279,42 @@ public class GhostArgue : MonoBehaviour
         mic = c;
         SharedMic = c;
         micRead = 0;
+        micLogAt = now + 5f; // brief 46: the first line covers a full 5 s, never the 0-sample "-120 dBFS" of the open frame
+        micSamples = 0;
+        micPeak = 0f;
         Debug.Log($"[GOLIATH ear] mic open attempt {micAttempts}: OPEN ({names[0]}, {mic.frequency} Hz, {mic.samples} samples ring, " +
                   $"recording {Microphone.IsRecording(null)}, position {Microphone.GetPosition(null)}): a ghost is held");
     }
 
+    // ---------------------------------------------------------------- brief 46: a dead capture is reopened
+
+    int deadWindows, micRestarts;
+    bool micReopenDue;
+
+    /// <summary>Brief 46: Android hands an AudioRecord digital zeros (exactly -120 dBFS here, a live Quest mic never
+    /// reads under about -85) when the capture lost its route: opened before the activity had focus, a pause and
+    /// resume, another app or the system taking the input. Unity keeps reporting "recording" and the position keeps
+    /// moving, so nothing fails: the clip is silent forever. Reopen it.</summary>
+    void ReopenMic(string why)
+    {
+        micRestarts++;
+        Debug.Log($"[GOLIATH ear] mic REOPEN #{micRestarts}: {why}");
+        Microphone.End(null);
+        mic = null;
+        SharedMic = null;
+        micAttempts = 0;
+        micRetryAt = 0f;
+        deadWindows = 0;
+    }
+
+    void OnApplicationPause(bool paused) { if (!paused && mic != null) micReopenDue = true; }
+
+    void OnApplicationFocus(bool focus) { if (focus && mic != null) micReopenDue = true; }
+
     void Update()
     {
         float now = Time.unscaledTime;
+        if (micReopenDue) { micReopenDue = false; if (mic != null) ReopenMic("the app regained focus (Android may have silenced the old capture)"); }
         grab.HeldGhosts(held);
         Track(now);
         Seated(now);
@@ -558,10 +587,21 @@ public class GhostArgue : MonoBehaviour
         if (mic != null && now >= micLogAt)
         {
             micLogAt = now + 5f;
+            bool granted = true;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            granted = UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Microphone);
+#endif
+            // brief 46: zeros (or nothing) while the soak's check isn't swallowing the samples = a dead capture
+            bool dead = !soaking && (micSamples == 0 || micPeak < 1e-5f);
+            deadWindows = dead ? deadWindows + 1 : 0;
             Debug.Log($"[GOLIATH ear] mic live: {micSamples} samples in the last 5 s, peak {Db(micPeak)}, noise floor {Db(noise)}, " +
-                      $"{(inPhrase ? "in a phrase" : "listening")}, {talks.Count} conversation(s)");
+                      $"RECORD_AUDIO {(granted ? "granted" : "NOT granted")}, recording {Microphone.IsRecording(null)}, reopens {micRestarts}, " +
+                      $"{(dead ? $"DEAD ({deadWindows} window(s))" : "live")}, {(inPhrase ? "in a phrase" : "listening")}, {talks.Count} conversation(s)");
             micSamples = 0;
             micPeak = 0f;
+            if (!granted) { micAllowed = false; Debug.Log("[GOLIATH ear] RECORD_AUDIO revoked while open: the mic closes"); }
+            else if (deadWindows >= 2 && micRestarts < 20)
+                ReopenMic("10 s of digital silence (peak under -100 dBFS) with RECORD_AUDIO granted");
         }
         // the scripted utterance: fed at the real-time rate, as a mic would
         int due = Mathf.Min(inject.Count, Mathf.CeilToInt(Time.unscaledDeltaTime * Rate) + 32);

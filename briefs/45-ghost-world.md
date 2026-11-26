@@ -61,28 +61,15 @@ Runs after brief 44. This adds a SECOND mode — and the hands both modes need.
   with the pov of the user, the user can move it if need, and it should work when the user
   push on it like a button" — the cog and its panel are SPATIALLY ANCHORED in the world: they
   stay where they are when the player turns their head or walks (no head-lock, no following).
-  The player can GRAB and MOVE the whole gear wherever they like (a held-grip drag; it stays
-  where dropped). And it activates by **pushing it like a button** — a press/push-down on the
-  cog (a firm poke with a fingertip, with a press-in animation and a click sound), not a
-  pinch. Size and press-target follow the accuracy doctrine: push exactly where it renders,
-  generously.
+  The player can GRAB and MOVE the whole gear wherever they like. It activates by **pushing it
+  like a button** — a firm fingertip press with a press-in animation and a click, not a pinch.
 - **The black hole is within arm's reach.** "the black hold should be within reach of the
   user hand, not further away" — the swirling grave disc spawns inside the founder's
-  full-arm-reach envelope (the same measure as the floor-ghost rule), never across the room.
-  If the player relocates, the grave can be moved too (grab and drag, like the gear).
-- **The 1-minute story opening.** "we should have pretext story why the user is hear make it a
-  short movie of 1 minutes to make the experimence immersive" — an in-engine opening
-  cinematic, ~60 seconds, skippable with any gesture:
-  - Play it in the ghost world: the camera drifts through the dark cathedral — candles
-    guttering awake one by one, the ten theme niches passing by, fog rolling, a distant bell.
-    A low narrator voice (the TTS/piper stack, a deep gravel voice, written by you — six to
-    ten lines: why the dead have risen, why YOU are the one who stands between them and the
-    living, why your room is the last gate). End on the title — **GOLIATH** — and dissolve
-    into the player's actual room (MR mode) with the first tear opening.
-  - The narration lines land in `design/intro-script.md` first for the founder's review.
-  - The intro runs once on first launch, then from the gear ("story" button) and on demand.
-  - No pre-rendered video files: it is the engine's own camera, lighting and voice — the same
-    pipeline, no asset licensing, and it demos the ghost world for free.
+  full-arm-reach envelope; the player can grab and relocate it, like the gear.
+- **Backstory deferred, not cancelled (the founder, 26 Nov: "no backstory YET, i want
+  backstory (attractive)").** The opening cinematic is NOT in this brief — it comes after the
+  quality work, in brief 47, where it gets the polish it deserves. The ghost-world cathedral
+  you build here is its stage.
 
 ## Verify
 

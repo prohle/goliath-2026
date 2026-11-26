@@ -725,7 +725,10 @@ public static class GoliathAssembly
         SetSerialized(manager, "_trackingOriginType", p => p.intValue = (int)OVRManager.TrackingOrigin.FloorLevel);
         SetSerialized(manager, "isInsightPassthroughEnabled", p => p.boolValue = true);
         SetSerialized(manager, "requestScenePermissionOnStartup", p => p.boolValue = true);
-        SetSerialized(manager, "shouldBoundaryVisibilityBeSuppressed", p => p.boolValue = true); // brief 39
+        // Brief 46: the brief-39 boundary suppression is gone. OVRManager.UpdateBoundary re-sends
+        // xrRequestBoundaryVisibilityMETA EVERY frame until it succeeds (it backs off only on success or the
+        // not-allowed warning); on XR_ERROR_RUNTIME_FAILURE that is a failing runtime call per frame, forever.
+        SetSerialized(manager, "shouldBoundaryVisibilityBeSuppressed", p => p.boolValue = false);
 
         // Passthrough layer. In SDK 209 it is always an underlay on the reconstructed surface;
         // the old Projection Surface / Placement fields no longer exist (checked in the source).

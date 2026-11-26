@@ -178,6 +178,11 @@ public class RoomScene : MonoBehaviour
         boxLabels[floorBox.GetComponent<Collider>()] = SurfaceLabel.Floor;
         Physics.SyncTransforms();
         if (GetComponent<DepthRoom>() == null) gameObject.AddComponent<DepthRoom>(); // brief 42: the sensor-truth fallback
+        // Brief 46: never ask the runtime to hide the boundary. OVRManager re-sends xrRequestBoundaryVisibilityMETA
+        // every frame until it succeeds; after an XR_ERROR_RUNTIME_FAILURE that never ends. A stale scene that still
+        // carries brief 39's flag is overridden here, before OVRManager's first Update.
+        OVRManager m = OVRManager.instance != null ? OVRManager.instance : FindAnyObjectByType<OVRManager>();
+        if (m != null) m.shouldBoundaryVisibilityBeSuppressed = false;
     }
 
     BoxCollider AddBox(string name, Vector3 centre, Quaternion rot, Vector3 size)
