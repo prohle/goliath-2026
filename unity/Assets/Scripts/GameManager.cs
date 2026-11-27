@@ -28,7 +28,7 @@ public class GameManager : MonoBehaviour
     [Header("Rules")]
     [SerializeField] string prompt = "Grab one.";
     [Tooltip("Brief 31: shown (top centre, small) while the room could not be read, instead of a silent floor-ring fallback.")]
-    [SerializeField] string noScanText = "no room scan \u2014 floor only";
+    [SerializeField] string noScanText = "no room read \u2014 switch to WORLD"; // brief 48: no floor spawning, the gear offers the ghost world
     [Tooltip("Brief 31: one attack log line per ghost per this many seconds (they flooded logcat and rotated the buffer).")]
     [SerializeField] float attackLogEveryS = 2f;
 
@@ -337,6 +337,15 @@ public class GameManager : MonoBehaviour
         }
     }
 
+    /// <summary>Brief 48: the trap circle sealed round ghosts before the first grab: play starts as a grab would.</summary>
+    public void OnTrapStart()
+    {
+        if (state != State.Ready) return;
+        everGrabbed = true;
+        Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: first trap: start, {factory.Live.Count} on the board adopted");
+        StartGame(factory.Live.Count);
+    }
+
     /// <summary>Brief 26, the perf soak (FrameStats, adb intent extra goliath_soak): play starts with nobody in the headset.</summary>
     public void Soak(int wave)
     {
@@ -381,13 +390,23 @@ public class GameManager : MonoBehaviour
     /// pull-apart (brief 26), the trap bubble's pop and the burial (brief 27). Scored like any kill, no
     /// bonus; big = the fist's big shake, shakeK scales the shake (the burial's is the biggest).
     /// </summary>
-    public void InstantKills(List<Ghost> hits, bool big, float shakeK = 1f)
+    public void InstantKills(List<Ghost> hits, bool big, float shakeK = 1f, bool mosquito = false)
     {
-        if (state != State.Playing || hits.Count == 0) return;
+        if (hits.Count == 0) return;
+        if (state == State.Ready)
+        {
+            // Brief 48: a kill gesture (the slap, the trap, a spell) starts play as the first grab does: never a dead gesture
+            everGrabbed = true;
+            Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: first kill ({hits[0].name}): start, {factory.Live.Count} on the board adopted");
+            StartGame(factory.Live.Count);
+        }
+        if (state != State.Playing) return;
         killed.Clear();
         for (int i = 0; i < hits.Count; i++)
         {
-            if (!hits[i].Alive || Intangible(hits[i], big ? "the fist" : "a kill")) continue;
+            if (!hits[i].Alive) continue;
+            if (mosquito && hits[i].Smug) hits[i].CrackSmug("slapped flat like a mosquito"); // brief 48: a slap never bounces
+            else if (Intangible(hits[i], big ? "the fist" : "a kill")) continue;
             hits[i].Kill();
             killed.Add(hits[i]);
         }
@@ -396,7 +415,8 @@ public class GameManager : MonoBehaviour
         Tell(killed);
         score += killed.Count * juice.PointsPerKill;
         popAt = Time.unscaledTime * 1000f;
-        juice.Kill(killed, big, shakeK);
+        juice.Kill(killed, big || mosquito, shakeK);
+        if (mosquito) juice.Splat(killed); // brief 48: the fattest splat in the juice layer
     }
 
     /// <summary>Brief 29: the smug rule, the only immunity: a smug ghost shrugs off every kill (a boing, a wobble).
@@ -500,12 +520,13 @@ public class GameManager : MonoBehaviour
             messageText.text = showPrompt ? prompt : "";
         }
 
-        bool noScan = room != null && room.NoScan;
+        // Brief 48: no room read (no anchors, no depth surfaces, not the ghost world) = no spawns, and the HUD says so
+        bool noScan = room != null && !room.RoomRead && (room.NoScan || Time.unscaledTime > 15f);
         if (noScan != shownNoScan)
         {
             shownNoScan = noScan;
             roomText.text = noScan ? noScanText : "";
-            Debug.Log(noScan ? $"[GOLIATH game] HUD: {noScanText} ({room.NoScanWhy})" : "[GOLIATH game] HUD: room scan read");
+            Debug.Log(noScan ? $"[GOLIATH game] HUD: {noScanText} ({room.RoomReadWhy})" : $"[GOLIATH game] HUD: room read ({room.RoomReadWhy})");
         }
 
         Guide();

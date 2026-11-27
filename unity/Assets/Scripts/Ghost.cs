@@ -264,6 +264,8 @@ public class Ghost : MonoBehaviour
     public float AttackLogAt { get; set; } = -1e9f;
     /// <summary>Brief 31: on the player's capsule, climbing.</summary>
     public bool Latched => latched;
+    /// <summary>Brief 48: no attack ever launches at the player's body or face (the leaps, the ceiling and rope drops).</summary>
+    public static bool NoJump = true;
     public float LatchAngle => latchA;
     /// <summary>Brief 31: standing upright on a floor or a top (not on a wall, the ceiling, a rope or the player).</summary>
     public bool Upright => !latched && !glass && habitat == Habitat.Ground && !flying && !trapped && !entombed && transform.up.y > 0.7f;
@@ -575,7 +577,7 @@ public class Ghost : MonoBehaviour
     /// <summary>Grumble corpus body (hood, blob, ...): Bestiary.BaseBody of the record's archetype.</summary>
     public string GrumbleBody { get; set; } = "any";
     /// <summary>World centre of the body: the hit, grab and particle point.</summary>
-    public Vector3 Centre => transform.position + (Held ? Vector3.up : transform.up) * CentreOffset;
+    public Vector3 Centre => transform.position + transform.up * CentreOffset; // brief 48: held ones hang any way up
     float CentreOffset => f.CentreHeight * f.WorldScale * heightK * scaleK;
     /// <summary>World height of the whole body, about twice the centre height.</summary>
     public float HeightM => 2f * CentreOffset;
@@ -962,9 +964,37 @@ public class Ghost : MonoBehaviour
     }
 
     /// <summary>GhostGrab: the pinch closed on this ghost.</summary>
-    public void Grab(Vector3 worldCentre, float snapSeconds = 0f)
+    public void Grab(Vector3 worldCentre, float snapSeconds = 0f) => Grab(worldCentre, snapSeconds, Quaternion.identity, false);
+
+    /// <summary>Brief 48: the grab with the holding hand's rotation (the wrist bone): the held ghost hangs from the exact
+    /// body part seized and turns with the hand's twist.</summary>
+    public void Grab(Vector3 worldCentre, float snapSeconds, Quaternion hand, bool hasHand)
     {
         if (!Alive) return;
+        // Brief 48, the grab point is the hang point: the seized spot in the body's own frame, kept inside the body
+        // (its height 4-96%, within 80% of its half-width off the axis); a magnet grab seizes the part facing the hand.
+        {
+            Quaternion r0 = transform.rotation;
+            Vector3 l = Quaternion.Inverse(r0) * (worldCentre - transform.position);
+            float hgt = Mathf.Max(HeightM, 0.01f);
+            l.y = Mathf.Clamp(l.y, 0.04f * hgt, 0.96f * hgt);
+            Vector2 rad = new Vector2(l.x, l.z);
+            float maxR = 0.8f * VisualHalfWidth;
+            if (rad.magnitude > maxR) rad = rad.normalized * maxR;
+            grabLocal = new Vector3(rad.x, l.y, rad.y);
+            grabRot0 = r0;
+            Vector3 v0 = r0 * (Vector3.up * CentreOffset - grabLocal);
+            hangRot0 = v0.sqrMagnitude > 1e-8f ? Quaternion.FromToRotation(v0.normalized, (Vector3.down + 0.02f * (r0 * Vector3.forward)).normalized) * r0 : r0;
+            handRot0 = hand;
+            handRot = hand;
+            hasHandRot = hasHand;
+            holdRot = r0;
+            grabShare = l.y / hgt;
+            invertedLogged = false;
+            Debug.Log($"[GOLIATH hold] t={Time.unscaledTime:F2}: {name} seized at {grabShare * 100f:F0}% of its height " +
+                      $"({(grabShare > 0.75f ? "the head" : grabShare > 0.45f ? "the body" : grabShare > 0.25f ? "the hips" : "a leg")}), " +
+                      $"{rad.magnitude * 100f:F1} cm off its axis: it hangs from there{(hasHand ? ", turning with the hand" : "")}");
+        }
         if (glass)
         {
             Debug.Log($"[GOLIATH glass] t={Time.unscaledTime:F2}: {name} PEELED off the glass at ({glassUV.x * 100f:F1}, {glassUV.y * 100f:F1}) cm: a held ghost");
@@ -1002,6 +1032,28 @@ public class Ghost : MonoBehaviour
         holdPoint = worldCentre;
         tension = 0f;
     }
+
+    /// <summary>Brief 48: held at the pinch, turned by the holding hand (its wrist rotation this frame).</summary>
+    public void HoldAt(Vector3 worldCentre, Quaternion hand)
+    {
+        holdPoint = worldCentre;
+        tension = 0f;
+        handRot = hand;
+    }
+
+    // brief 48: the grab point (body frame), the rotations at the grab, the hand's twist, the eased hold rotation
+    Vector3 grabLocal;
+    Quaternion grabRot0 = Quaternion.identity, hangRot0 = Quaternion.identity, handRot0 = Quaternion.identity, handRot = Quaternion.identity,
+               holdRot = Quaternion.identity;
+    bool hasHandRot, invertedLogged;
+    float grabShare;
+    /// <summary>Brief 48: the held ghost keeps this share of the hand's turn against its limp weight (1 = rigid).</summary>
+    const float FollowK = 0.9f;
+    /// <summary>Brief 48: how much of the turn away from hanging its weight takes back (0 = none, 1 = always hangs).</summary>
+    const float SagK = 0.2f;
+
+    /// <summary>Brief 48: how upside down the held ghost hangs (1 = head straight down, -1 = upright); 0 when free.</summary>
+    public float Inverted => Held ? -(transform.rotation * Vector3.up).y : 0f;
 
     /// <summary>Brief 26, pull-apart: two hands hold it; it hangs at their midpoint and stretches along
     /// their axis by tension (0 = slack, 1 = about to tear).</summary>
@@ -2048,6 +2100,8 @@ public class Ghost : MonoBehaviour
     /// <summary>Brief 31: a ghost walking off furniture toward a player in range leaps at their upper body.</summary>
     bool TryLeap(float dropM)
     {
+        // Brief 48 (the founder: "they are not allow to jump at the user"): the leap at the player is REMOVED.
+        if (NoJump) return false;
         if (Lure || !f.Playing || f.Frozen || dropM < f.LeapMinDropM || !HasToken) return false; // brief 44
         Vector3 head = f.HeadLocal;
         Vector3 p = transform.localPosition;
@@ -2189,6 +2243,7 @@ public class Ghost : MonoBehaviour
     /// latches on where it hits. False when the player is out of maxM or play is not on.</summary>
     bool LeapAtPlayer(string why, float maxM)
     {
+        if (NoJump) return false; // brief 48: removed; the wall crawler holds its wall and creeps instead
         if (Lure || !f.Playing || f.Frozen || !HasToken) return false; // brief 44: a leap is an attack
         Vector3 head = f.HeadLocal;
         Vector3 p = transform.localPosition;
@@ -2351,10 +2406,16 @@ public class Ghost : MonoBehaviour
         Vector3 to = new Vector3(head.x - p.x, 0f, head.z - p.z);
         float dist = to.magnitude;
         // brief 42: it lets go only over the player (a drop anywhere else would land it on the floor)
-        if (f.Playing && !f.Frozen && dist <= f.DropRadiusM && age >= attackReadyAt && HasToken)
+        if (!NoJump && f.Playing && !f.Frozen && dist <= f.DropRadiusM && age >= attackReadyAt && HasToken)
         {
             LetGo("ceiling drop");
             return;
+        }
+        if (NoJump && HasToken && dist <= f.DropRadiusM + 0.6f)
+        {
+            // brief 48: no drop onto the player: overhead it hangs on, glares, and gives the attack back
+            if (D != null) D.Return(this, "no drop onto the player (brief 48)");
+            dist = 0f;
         }
         if (Stalks)
         {
@@ -2399,7 +2460,7 @@ public class Ghost : MonoBehaviour
         }
         float dx = head.x - feet.x, dz = head.z - feet.z;
         if (dt <= 0f || !f.Playing || f.Frozen) return;
-        if (dx * dx + dz * dz <= f.HangDropM * f.HangDropM && HasToken)
+        if (!NoJump && dx * dx + dz * dz <= f.HangDropM * f.HangDropM && HasToken)
         {
             LetGo("dropped off the rope");
             return;
@@ -2639,11 +2700,20 @@ public class Ghost : MonoBehaviour
             ? Quaternion.AngleAxis(ang * Mathf.Rad2Deg, Vector3.Cross(Vector3.down, new Vector3(swing.x / ang, 0f, swing.y / ang)))
             : Quaternion.identity;
 
-        // it turns, slowly, to face you
-        Transform parent = transform.parent;
-        Vector3 pl = parent != null ? parent.InverseTransformPoint(pivot) : pivot;
-        Vector3 head = f.HeadLocal;
-        heldYaw = Mathf.LerpAngle(heldYaw, Mathf.Atan2(head.x - pl.x, head.z - pl.z) * Mathf.Rad2Deg, 1f - Mathf.Exp(-dt / 0.45f));
+        // Brief 48: no turn-to-face: the body turns with the hand's twist (FollowK of it), from the limp hang it took
+        // off the seized part, and its weight sags it back toward hanging from that point (cat-by-the-scruff, from
+        // wherever you took it). It eases over ~0.15 s, so a leg grab visibly swings it over head-down.
+        Quaternion handDelta = hasHandRot ? handRot * Quaternion.Inverse(handRot0) : Quaternion.identity;
+        Quaternion follow = Quaternion.Slerp(Quaternion.identity, handDelta, FollowK) * hangRot0;
+        Vector3 hv = follow * (Vector3.up * CentreOffset - grabLocal);
+        Quaternion want = follow;
+        if (hv.sqrMagnitude > 1e-8f)
+        {
+            Vector3 hn = hv.normalized;
+            Vector3 sagTo = Vector3.Slerp(hn, Vector3.down, SagK).normalized;
+            want = Quaternion.FromToRotation(hn, sagTo) * follow;
+        }
+        holdRot = Quaternion.Slerp(holdRot, want, 1f - Mathf.Exp(-dt / 0.15f));
 
         // the panic only: the old thrash (wiggle and rotation jitter), scaled by how earned it is
         float w = 2f * Mathf.PI * f.StruggleHz * (1f + tension + 0.8f * squeeze) * now;
@@ -2651,10 +2721,16 @@ public class Ghost : MonoBehaviour
         Vector3 wiggle = new Vector3(Mathf.Sin(w) * amp, Mathf.Sin(w + 2.1f) * amp, Mathf.Sin(w + 4.2f) * amp);
         float j = f.StruggleDeg * panicK;
         Quaternion thrash = Quaternion.Euler(Mathf.Sin(w * 1.3f) * j, Mathf.Sin(w + 1f) * j, Mathf.Sin(w * 0.7f + 2f) * j);
-        Quaternion parentRot = parent != null ? parent.rotation : Quaternion.identity;
-        Quaternion rootRot = tilt * parentRot * Quaternion.Euler(0f, heldYaw, 0f) * thrash;
+        Quaternion rootRot = tilt * holdRot * thrash;
 
-        Vector3 at = pivot + tilt * (Vector3.down * (HangK * HeightM)) + wiggle;
+        Vector3 at = pivot - (tilt * holdRot) * grabLocal + wiggle; // brief 48: it hangs from the seized point
+        float inv = -(rootRot * Vector3.up).y;
+        if (inv > 0.5f && !invertedLogged)
+        {
+            invertedLogged = true;
+            Debug.Log($"[GOLIATH hold] t={now:F2}: {name} is UPSIDE DOWN in the hand ({inv:F2}; seized at {grabShare * 100f:F0}% of its height)");
+        }
+        else if (inv < 0.1f) invertedLogged = false;
         if (snapT >= 0f)
         {
             snapT += Time.unscaledDeltaTime;
@@ -3245,9 +3321,13 @@ public class Ghost : MonoBehaviour
                         Debug.Log($"[GOLIATH witch] t={Time.unscaledTime:F2}: {name} SWOOPS at the head from {Vector3.Distance(p, head):F1} m, cackling");
                     }
                     break;
-                case 1: // the dive at the head
+                case 1: // the dive: brief 48, it swoops PAST (half a metre beside the head, shoulder-low), never into the face
                     swoopT += dt;
-                    target = head + Vector3.down * 0.05f;
+                    {
+                        Vector3 side = Vector3.Cross(Vector3.up, new Vector3(head.x - p.x, 0f, head.z - p.z)).normalized;
+                        if (side.sqrMagnitude < 0.5f) side = Vector3.right;
+                        target = head + side * (0.5f * (broomW >= 0f ? 1f : -1f)) + Vector3.down * 0.25f;
+                    }
                     spd = 2.1f * Mathf.Max(f.MarchK, 0.3f);
                     if ((p - target).magnitude < 0.18f + VisualHalfWidth)
                     {

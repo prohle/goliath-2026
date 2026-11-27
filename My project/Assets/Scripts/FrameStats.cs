@@ -124,6 +124,14 @@ public class FrameStats : MonoBehaviour
                     RoomScene.ForceDepth = true;
                     Debug.Log("[GOLIATH b42] the soak forces the depth room (anchors read and logged, not used)");
                 }
+                // Brief 48: -e goliath_b48 1: the batch soak (magnet 20, mosquito slaps 20, the bubble's full cycle, both
+                // spells, every menu control 20/20, the ghost world and the hands), then the Director plays on for the soak
+                string b48 = intent.Call<string>("getStringExtra", "goliath_b48");
+                if (!string.IsNullOrEmpty(b48)) StartCoroutine(B48());
+                string b48w = intent.Call<string>("getStringExtra", "goliath_b48world");
+                if (!string.IsNullOrEmpty(b48w)) { WorldMode wm = GetComponent<WorldMode>(); if (wm != null) StartCoroutine(wm.SoakWorld()); }
+                string spells = intent.Call<string>("getStringExtra", "goliath_spells");
+                if (!string.IsNullOrEmpty(spells)) { Spells sp = GetComponent<Spells>(); if (sp != null) StartCoroutine(sp.SoakSpells()); }
                 string b42 = intent.Call<string>("getStringExtra", "goliath_b42");
                 if (!string.IsNullOrEmpty(b42) && int.TryParse(b42, out int w42) && w42 > 0) StartCoroutine(B42(w42));
                 // Brief 43: -e goliath_b43 1: 20 face-height reaches, the scruff hold (screenshots), the real mic from a played
@@ -270,6 +278,65 @@ public class FrameStats : MonoBehaviour
                   $"{(dir != null && dir.MaxAliveSeen <= dir.Cap ? "PASSED" : "FAILED")}");
         Debug.Log($"[GOLIATH b44] SOAK air violations: {CombatDirector.AirViolations} {(CombatDirector.AirViolations == 0 ? "PASSED" : "FAILED (each one logged as [GOLIATH floor] AIR VIOLATION and corrected)")}");
         Debug.Log($"[GOLIATH b44] SOAK done: {(dir != null ? dir.Summary() : "")}");
+    }
+
+    /// <summary>Brief 48, the batch soak: every acceptance of the brief in one run, each step logging PASSED/FAILED,
+    /// "SOAK SHOT x now" lines for the photos. Play goes on afterwards (the stability soak is the rest of the run).</summary>
+    System.Collections.IEnumerator B48()
+    {
+        yield return new WaitForSecondsRealtime(8f);
+        GameManager game = GetComponent<GameManager>();
+        GhostFactory factory = GetComponent<GhostFactory>();
+        RoomScene room = GetComponent<RoomScene>();
+        WorldMode world = GetComponent<WorldMode>();
+        if (game != null && !game.IsPlaying) game.Soak(1);
+        float t0 = Time.unscaledTime;
+        while (Time.unscaledTime - t0 < 30f && Alive(factory) < 3) yield return new WaitForSecondsRealtime(0.5f);
+        Debug.Log($"[GOLIATH b48] SOAK room: {(room != null ? $"RoomRead {room.RoomRead} ({room.RoomReadWhy}), source {room.Source}, {room.EdgeCount} edges, {room.WallCount} walls, {room.ObstacleCount} obstacles" : "none")}; {Alive(factory)} alive");
+        if (Alive(factory) < 2 && world != null && !WorldMode.On)
+        {
+            Debug.Log("[GOLIATH b48] SOAK: too few ghosts in MR (no room read here): the ghost world carries the soak");
+            world.SetOn(true, "soak: no room read in MR");
+            t0 = Time.unscaledTime;
+            while (Time.unscaledTime - t0 < 30f && Alive(factory) < 3) yield return new WaitForSecondsRealtime(0.5f);
+        }
+        Debug.Log("[GOLIATH b48] SOAK SHOT tears now: the front-arc entries");
+        GoliathSettings.SoakIsolate = true; // the synthetic hands run alone (tracked hands in view stole the first run)
+        GhostGrab grab = GetComponent<GhostGrab>();
+        if (grab != null) yield return grab.Soak48Magnet();
+        yield return new WaitForSecondsRealtime(1f);
+        HandSmash hs = GetComponent<HandSmash>();
+        if (hs != null)
+        {
+            HandSmash.SweepNoWait = true;
+            yield return hs.SweepRoutine(20);
+        }
+        yield return new WaitForSecondsRealtime(1f);
+        TrapCircle trap = GetComponent<TrapCircle>();
+        if (trap != null) yield return trap.Soak();
+        yield return new WaitForSecondsRealtime(1f);
+        Spells spells = GetComponent<Spells>();
+        if (spells != null) yield return spells.SoakSpells();
+        yield return new WaitForSecondsRealtime(1f);
+        GhostGear gear = GetComponent<GhostGear>();
+        if (gear != null) yield return gear.SoakMenu();
+        yield return new WaitForSecondsRealtime(1f);
+        Grave grave = GetComponent<Grave>();
+        Debug.Log("[GOLIATH b48] SOAK SHOT blackhole now: the swirl");
+        if (grave != null) yield return grave.Soak();
+        yield return new WaitForSecondsRealtime(1f);
+        if (world != null) yield return world.SoakWorld();
+        GoliathSettings.SoakIsolate = false;
+        Debug.Log($"[GOLIATH b48] SOAK batch done: unfilled fair pinches {GhostGrab.Misses}, magnet takes {GhostGrab.MagnetTakes}, " +
+                  $"mosquito slaps {HandSmash.SlapKills}, world {WorldMode.On}, hands {RealHands.Look}; the Director plays on");
+    }
+
+    static int Alive(GhostFactory f)
+    {
+        if (f == null) return 0;
+        int n = 0;
+        foreach (Ghost g in f.Live) if (g.Alive) n++;
+        return n;
     }
 
     System.Collections.IEnumerator TearShot(int n)

@@ -48,6 +48,11 @@ public class GhostHands : MonoBehaviour
 
     void Update()
     {
+        // Brief 48: RealHands owns the look (REAL / GHOST / OFF). While it is not GHOST this glove stays out of the way
+        // (it would bind its material over the real skin); RealHands binds the glove itself when GHOST comes back.
+        // The glove is drawn One Zero over the eye buffer (it REPLACES what is behind it), never an alpha blend over
+        // a ghost: brief 38/39's compositing notes above and in GhostHand.shader still hold.
+        if (RealHands.Look != HandLook.Ghost) return;
         if (bound >= 2 || Time.unscaledTime < nextDiscovery) return;
         nextDiscovery = Time.unscaledTime + 1f;
         foreach (OVRSkeleton skel in FindObjectsByType<OVRSkeleton>(FindObjectsSortMode.None))

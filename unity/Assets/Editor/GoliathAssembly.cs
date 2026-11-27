@@ -794,6 +794,10 @@ public static class GoliathAssembly
         game.AddComponent<GhostArgue>();
         // Brief 44: the Combat Director (tokens, the stalk, four at a time, the sectors, the entry tear)
         game.AddComponent<CombatDirector>();
+        // Brief 48: the ghost world (the cathedral, the authored terrain), the real hands, the two-hand spells
+        game.AddComponent<WorldMode>();
+        game.AddComponent<RealHands>();
+        game.AddComponent<Spells>();
         SetSerialized(factory, "ghostMaterial", p => p.objectReferenceValue = ghost);
         SetSerialized(factory, "unlitMaterial", p => p.objectReferenceValue = unlit);
         SetSerialized(factory, "vertexColourMaterial", p => p.objectReferenceValue =
@@ -805,7 +809,7 @@ public static class GoliathAssembly
             for (int i = 0; i < glbs.Count; i++) p.GetArrayElementAtIndex(i).objectReferenceValue = glbs[i];
         });
         Done("Game at origin: FlickRecognizer, FlickSweep, GhostFactory, WaveManager, KillJuice, GameManager, " +
-             "RoomScene, GhostGrab, GhostHands, HandSmash, GhostGear, FrameStats, HandPose, GhostVoices, TrapCircle, Wards, Grave, LocalAI, GhostArgue, CombatDirector; " +
+             "RoomScene, GhostGrab, GhostHands, HandSmash, GhostGear, FrameStats, HandPose, GhostVoices, TrapCircle, Wards, Grave, LocalAI, GhostArgue, CombatDirector, WorldMode, RealHands, Spells; " +
              "GhostFactory ghostMaterial = M_Ghost, unlitMaterial = M_Unlit, models = " + glbs.Count + " glbs (" +
              CreatureCount(glbs) + " creatures)");
 

@@ -145,12 +145,12 @@ public class DepthRoom : MonoBehaviour
         else if (builds == 1 && since >= runForS)
         {
             if (applied && Walls < 2) Build();
-            else if (!applied && !(room != null && room.Ready)) Build(); // nothing usable yet: one more look
+            else if (!applied && !(room != null && room.RealReady)) Build(); // nothing usable yet: one more look
             Stop();
             Debug.Log($"[GOLIATH room] depth: provider off after {since:F0} s ({frames} frames, {points} points, {vox.Count} voxels)");
         }
         // the anchors are the room and the depth room is logged: no reason to keep the sensors' depth on
-        if (builds >= 1 && !applied && room != null && room.Ready && !room.DepthMode && !RoomScene.ForceDepth) Stop();
+        if (builds >= 1 && !applied && room != null && room.RealReady && !room.DepthMode && !RoomScene.ForceDepth) Stop(); // brief 48: the ghost world never counts as the anchors
     }
 
     static bool Permission(string p)
@@ -192,7 +192,7 @@ public class DepthRoom : MonoBehaviour
 
     float FloorWorldY()
     {
-        if (room != null && room.Ready && !room.DepthMode) return room.FloorY;
+        if (room != null && room.RealReady && !room.DepthMode) return room.FloorY;
         if (rig == null) rig = FindFirstObjectByType<OVRCameraRig>();
         Transform ts = rig != null && rig.trackingSpace != null ? rig.trackingSpace : Camera.main != null ? Camera.main.transform.parent : null;
         return ts != null ? ts.position.y : 0f;
@@ -517,7 +517,7 @@ public class DepthRoom : MonoBehaviour
             if (builds >= 2 || runForS <= firstBuildS) GiveUp("the depth saw no wall, ceiling or top");
             return;
         }
-        bool anchorsWin = room != null && room.Ready && !room.DepthMode && !RoomScene.ForceDepth;
+        bool anchorsWin = room != null && room.RealReady && !room.DepthMode && !RoomScene.ForceDepth;
         if (anchorsWin)
         {
             Debug.Log($"[GOLIATH room] depth mesh: {surfaces} surfaces (logged; the scene model's anchors are the room)");

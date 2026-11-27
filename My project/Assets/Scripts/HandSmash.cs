@@ -47,6 +47,11 @@ public class HandSmash : MonoBehaviour
     [Tooltip("...and the index pinch strength under this (not shaping a pinch).")]
     [SerializeField] float slapMaxPinch = 0.5f;
     [SerializeField] float slapCooldownS = 0.25f;
+    [Header("Brief 48: the mosquito slap (any direction, any ghost, the palm's sweep through its visual bounds)")]
+    [Tooltip("An open hand moving this fast in ANY direction through a ghost kills it (a swat sideways, up, at a climber).")]
+    [SerializeField] float slapAnyMps = 1.2f;
+    [Tooltip("...or this fast downward (the classic mosquito squash).")]
+    [SerializeField] float slapDownAnyMps = 1.0f;
 
     [Header("Clap (brief 35; brief 36: both hands touching the visual bounds)")]
     [SerializeField] float clapWindowS = 0.2f;
@@ -90,6 +95,9 @@ public class HandSmash : MonoBehaviour
         public float Down;
         public bool Tracked;
         public bool Synthetic; // brief 35: the off-head soak's hand
+        // brief 48: last frame's hand, so the slap is a SWEEP (a fast palm never tunnels through an 11 cm ghost)
+        public Vector3 PrevW, PrevK, PrevTip;
+        public bool HasPrev;
         public readonly List<Sample> Samples = new List<Sample>();
         public readonly List<Sample> Arc = new List<Sample>();
     }
@@ -153,14 +161,24 @@ public class HandSmash : MonoBehaviour
 
     void Track(HandState h)
     {
-        bool ok = (h.Synthetic || h.Hand != null && h.Hand.IsTracked) && h.Wrist != null && h.Knuckle != null;
+        bool ok = (h.Synthetic || h.Hand != null && h.Hand.IsTracked && !GoliathSettings.SoakIsolate) && h.Wrist != null && h.Knuckle != null;
         h.Tracked = ok;
         if (!ok)
         {
             h.Samples.Clear();
             h.Arc.Clear();
+            h.HasPrev = false;
             return;
         }
+        TrackBody(h);
+        h.PrevW = h.Wrist.position;
+        h.PrevK = h.Knuckle.position;
+        h.PrevTip = h.Tips[1] != null ? h.Tips[1].position : h.PrevK;
+        h.HasPrev = true;
+    }
+
+    void TrackBody(HandState h)
+    {
         float now = Time.unscaledTime;
         Vector3 palm = Vector3.Lerp(h.Wrist.position, h.Knuckle.position, 0.5f);
         h.Samples.Add(new Sample { Pos = palm, T = now });
@@ -181,7 +199,7 @@ public class HandSmash : MonoBehaviour
         }
         bool fist = IsFist(h);
         if (fist && recognizer != null) recognizer.Pause(h.Hand, now + fistFlickPauseS);
-        if (game == null || !game.IsPlaying) return;
+        if (game == null) return; // brief 48: a kill gesture starts play (GameManager.InstantKills), never a dead gesture
 
         if (fist && now >= fistReadyAt && DownSpeed(h) >= downSpeedMps)
         {
@@ -212,10 +230,11 @@ public class HandSmash : MonoBehaviour
         for (int i = 0; i < live.Count; i++)
         {
             Ghost g = live[i];
-            if (!g.Alive || g.Held || !g.Upright) continue;
-            float reach = 0.3f + g.HeightM;
+            // brief 48: ANY ghost (walking, climbing, latched on you, flying, on the glass), not only upright ones
+            if (!g.Alive || g.Held || g.Trapped || g.Entombed) continue;
+            float reach = 0.5f + g.HeightM;
             if ((g.transform.position - palm).sqrMagnitude > reach * reach) continue;
-            float d = HandDistance(h, g.VisualBounds);
+            float d = SweptDistance(h, g.VisualBounds);
             if (d <= contact) hits.Add(g);
             if (d < nearD) { nearD = d; near = g; }
         }
@@ -223,9 +242,9 @@ public class HandSmash : MonoBehaviour
         bool entered = isNear && !h.WasNear;
         h.WasNear = isNear;
         if (!isNear || now < h.SquashReadyAt) return;
-        // Brief 34: a flyer or the witch is slapped out of the air by a fast hand in any direction, not only down
-        float spd = near.Airborne ? Mathf.Max(down, HandVel(h).magnitude) : down;
-        bool fast = spd >= slapDownMps;
+        // Brief 48, the mosquito: a fast open hand in ANY direction (or a downward squash) through any ghost
+        float spd = Mathf.Max(down, HandVel(h).magnitude);
+        bool fast = down >= slapDownAnyMps || spd >= slapAnyMps;
         if (!fast && !entered) return; // a hand resting on or hovering by a ghost logs once, on the way in
         float open = Spread(h);
         float pinch = h.Hand != null ? h.Hand.GetFingerPinchStrength(OVRHand.HandFinger.Index) : 0f;
@@ -234,7 +253,7 @@ public class HandSmash : MonoBehaviour
             : holding ? "the hand is holding or pinching"
             : pinch > slapMaxPinch ? $"shaping a pinch ({pinch:F2} > {slapMaxPinch:F2})"
             : open < slapOpenM ? $"fingers curled ({open * 100f:F1} cm < {slapOpenM * 100f:F0} cm)"
-            : !fast ? $"too slow ({down:F2} < {slapDownMps:F1} m/s): a touch, not a slap"
+            : !fast ? $"too slow ({spd:F2} m/s, {down:F2} down; needs {slapAnyMps:F1} any way or {slapDownAnyMps:F1} down): a touch, not a slap"
             : hits.Count == 0 ? $"slap-speed but the hand stopped {(nearD - contact) * 100f:F1} cm short of its visual bounds"
             : "";
         if (why.Length > 0)
@@ -255,18 +274,14 @@ public class HandSmash : MonoBehaviour
         h.PendingMiss = null;
         h.SquashReadyAt = now + slapCooldownS;
         Bounds hb = hits[0].VisualBounds;
-        Debug.Log($"[GOLIATH smash] t={now:F2} frame {Time.frameCount}: SLAP {hits.Count} ({hits[0].name}{(hits.Count > 1 ? " +" + (hits.Count - 1) : "")}) " +
-                  $"at {down:F2} m/s down (needs {slapDownMps:F1}), hand {HandDistance(h, hb) * 100f:F1} cm from its visual bounds (inside at <= {contact * 100f:F1}), " +
+        SlapKills++;
+        Debug.Log($"[GOLIATH smash] t={now:F2} frame {Time.frameCount}: SLAP {hits.Count} ({hits[0].name}{(hits.Count > 1 ? " +" + (hits.Count - 1) : "")}, {hits[0].Where}) " +
+                  $"MOSQUITO at {spd:F2} m/s ({down:F2} down), swept hand {SweptDistance(h, hb) * 100f:F1} cm from its visual bounds (inside at <= {contact * 100f:F1}), " +
                   $"palm {(palm.y - hb.min.y) * 100f:F1} cm over its soles of {hb.size.y * 100f:F1} cm, open {open * 100f:F1} cm" +
                   (hits[0].Airborne ? $" (slapped out of the air at {spd:F2} m/s)" : ""));
-        // Brief 29: squash a smug one anyway and it splits in two (impatience is punished with more chaos)
-        for (int i = hits.Count - 1; i >= 0; i--)
-        {
-            if (!hits[i].Smug) continue;
-            factory.SplitSmug(hits[i]);
-            hits.RemoveAt(i);
-        }
-        if (hits.Count > 0) game.InstantKills(hits, false);
+        // Brief 48 (the founder: "a full-hand slap at any ghost kills it instantly ... deliberate slaps never bounce"):
+        // the smug split is gone from the slap; it dies like a mosquito with the fattest splat.
+        if (hits.Count > 0) game.InstantKills(hits, false, 1.6f, true);
     }
 
     /// <summary>Brief 36: the hand's distance to box b, metres: the nearest of its sample points (heel, palm
@@ -285,6 +300,30 @@ public class HandSmash : MonoBehaviour
         }
         return d;
     }
+
+    /// <summary>Brief 48: the hand's distance to b over its sweep since last frame (five steps from last frame's
+    /// heel/palm/knuckle/fingers to this frame's): a fast slap that crossed the ghost between two frames lands.</summary>
+    float SweptDistance(HandState h, in Bounds b)
+    {
+        float d = HandDistance(h, b);
+        if (!h.HasPrev) return d;
+        Vector3 w = h.Wrist.position, k = h.Knuckle.position;
+        Vector3 tip = h.Tips[1] != null ? h.Tips[1].position : k;
+        for (int s = 1; s < 5; s++)
+        {
+            float u = s / 5f;
+            Vector3 wu = Vector3.Lerp(h.PrevW, w, u), ku = Vector3.Lerp(h.PrevK, k, u), tu = Vector3.Lerp(h.PrevTip, tip, u);
+            Vector3 pu = Vector3.Lerp(wu, ku, 0.5f);
+            d = Mathf.Min(d, Ghost.BoxDistance(b, pu));
+            d = Mathf.Min(d, Ghost.BoxDistance(b, ku));
+            d = Mathf.Min(d, Ghost.BoxDistance(b, Vector3.Lerp(ku, tu, 0.5f)));
+            d = Mathf.Min(d, Ghost.BoxDistance(b, tu));
+        }
+        return d;
+    }
+
+    /// <summary>Brief 48: mosquito slaps since launch (the soak counts its own).</summary>
+    public static int SlapKills;
 
     static string HandName(HandState h) => h.Synthetic ? "soak hand" : h.Skeleton != null ? h.Skeleton.GetSkeletonType().ToString() : "hand";
 
@@ -472,10 +511,14 @@ public class HandSmash : MonoBehaviour
     /// 1.2 m/s across, the fingers pointing sideways so the palm (not a fingertip) crosses in. A visible palm
     /// (a flat disc) rides the hand and stays where the kill happened for the photo. Pass mark: 95%.</summary>
     public void SoakSweep(int n) => StartCoroutine(SweepSoak(n));
+    /// <summary>Brief 48: the sweep soak as a step of a longer soak.</summary>
+    public System.Collections.IEnumerator SweepRoutine(int n) => SweepSoak(n);
+    /// <summary>Brief 48: set by the batch soak so the sweep starts at once (no 10 s settle).</summary>
+    public static bool SweepNoWait;
 
     System.Collections.IEnumerator SweepSoak(int n)
     {
-        yield return new WaitForSeconds(10f);
+        yield return new WaitForSeconds(SweepNoWait ? 0.5f : 10f);
         float[] share = { 0.9f, 0.65f, 0.45f, 0.25f };
         string[] label = { "head", "chest", "belly", "legs" };
         var disc = GameObject.CreatePrimitive(PrimitiveType.Sphere);
@@ -506,10 +549,12 @@ public class HandSmash : MonoBehaviour
             Vector3 toEye = Flat3(factory.HeadWorld - b0.center);
             Vector3 side = Vector3.Cross(Vector3.up, toEye).normalized;
             float hw = Mathf.Max(b0.extents.x, b0.extents.z);
-            const float vh = 1.2f, vd = 2.2f;
+            // brief 48, the mosquito: every other run is a flat sideways swat (no descent at all), the rest the downward slap
+            float vh = runs % 2 == 0 ? 1.2f : 1.8f, vd = runs % 2 == 0 ? 2.2f : 0f;
             float outM = hw + 0.07f; // the hand starts 7 cm off the body and is at slap speed before it lands
             float tFace = (outM - hw) / vh;
             float targetY = b0.min.y + share[si] * b0.size.y;
+            if (vd <= 0f) tFace = (outM - hw) / vh;
             // start relative to the ghost's feet (the hand follows it as it walks, as an eye-hand would)
             Vector3 rel = new Vector3(b0.center.x, targetY + vd * tFace, b0.center.z) + toEye * outM - g.transform.position;
             HandState h = MakeHand("sweep");
@@ -563,7 +608,7 @@ public class HandSmash : MonoBehaviour
             yield return new WaitForSeconds(0.3f);
         }
         float pct = runs > 0 ? 100f * kills / runs : 0f;
-        Debug.Log($"[GOLIATH sweep] SOAK {(pct >= 95f ? "PASSED" : "FAILED")}: {kills}/{runs} sweeps killed ({pct:F0}%, needs 95%), {voids} void (the ghost left the ground mid-sweep)");
+        Debug.Log($"[GOLIATH sweep] SOAK {(kills == runs && runs == n ? "PASSED" : "FAILED")}: {kills}/{runs} sweeps killed ({pct:F0}%, needs all {n}; brief 48: odd runs are flat sideways swats), {voids} void (the ghost left the ground mid-sweep)");
         Destroy(disc);
     }
 

@@ -169,7 +169,9 @@ public class WaveManager : MonoBehaviour
     bool RoomSettled => room == null || room.Settled || Time.realtimeSinceStartup > 20f;
     /// <summary>Brief 42: no room at all (no anchors and no depth): the only case a spawn may touch the floor.
     /// Brief 44 (feet on ground): also a room read with no usable plane (no wall, ceiling or top): the floor beats the void.</summary>
-    bool FloorAllowed => room == null || !room.Ready || (room.WallCount == 0 && !room.HasCeiling && room.ObstacleCount == 0);
+    // Brief 48 (the founder: "the ghosts are still coming from the floor"): the floor is never a spawn layer, not even in
+    // a room with no walls or furniture read; the Director pauses spawning without a room read instead.
+    bool FloorAllowed => false;
     /// <summary>Brief 44: the room is read (anchors or depth), both reads failed, or 20 s passed since launch.</summary>
     public bool RoomIsSettled => RoomSettled;
 

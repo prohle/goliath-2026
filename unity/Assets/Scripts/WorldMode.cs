@@ -1,0 +1,970 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+/// <summary>
+/// Brief 48 (brief 45's scope), the ghost world: a full-VR mode beside the passthrough room. A haunted cathedral
+/// is built once, procedurally, from primitives (no assets, no textures): floor flags with a worn carpet runner,
+/// block-course walls, columbarium niches with urns, skulls and candles, an arcade of pointed arches on octagonal
+/// pillars, pews, an altar on three steps, plinths with candelabra, three chandeliers, a beamed ceiling, pointed
+/// windows with fog shafts, drifting motes. Authored terrain only: the same shapes become the room RoomScene
+/// hands the ghosts (walls, a ceiling, pews / steps / altar / plinths / pillar bases as climbable furniture), so
+/// they spawn on the pews and ledges and walk and climb exactly as in a scanned room. No scan, ever.
+///
+/// Cost: four draw calls (stone, flames, shafts, motes), about 25k vertices, no realtime light or shadow, no
+/// post-processing, no texture. All the lighting is baked into vertex colours at build time (ambient, cold window
+/// pools, every candle); the share of that light that came from candles rides in the vertex alpha so ONE global
+/// flicker value (GOLIATH/World, _Flicker) makes every candle-lit surface breathe. Fog is per-vertex distance and
+/// height fog in the same shader. Rim contrast: the hall is dark near, the fog and the far window glow pale, so
+/// the ghosts that come down the nave read as black silhouettes against the light.
+///
+/// ON: the passthrough layer is hidden and the camera clears to the fog colour (the world is opaque), the hall is
+/// placed so the nave runs the way the head faces, the room becomes the hall, live ghosts sink away (logged), the
+/// hands go REAL (RealHands). OFF: passthrough returns, the hall hides, the scanned (or depth) room is rebuilt.
+/// Add to the Goliath root next to RoomScene and GhostFactory.
+/// </summary>
+public class WorldMode : MonoBehaviour
+{
+    public static WorldMode Instance;
+    /// <summary>True while the ghost world is the room.</summary>
+    public static bool On;
+    /// <summary>Raised after every change (true = WORLD on).</summary>
+    public static event Action<bool> Changed;
+
+    [Tooltip("The hall is built this long after launch, so the one-off build hitch lands before play, not in it.")]
+    [SerializeField] float prebuildAtS = 2.5f;
+
+    // The hall in local metres: x across, z down the nave (the player stands at the origin, the altar is far
+    // ahead, the entrance behind), y up.
+    const float HalfW = 5f, ZBack = -5f, ZFar = 21f, Hgt = 4.2f;
+    static readonly Color Fog = new Color(0.13f, 0.15f, 0.2f, 1f);
+
+    struct Lamp
+    {
+        public Vector3 P;
+        public Color C;
+        public float Range;
+        public bool Candle;
+    }
+
+    struct LocalBox
+    {
+        public Vector2 C, Half;
+        public float Top;
+        public SurfaceLabel Label;
+    }
+
+    struct Niche
+    {
+        public Vector3 P; // on the wall plane
+        public Vector3 N; // into the hall
+        public Vector3 Along;
+        public int Kind;  // 0 empty, 1 urn, 2 skull, 3 candle
+    }
+
+    sealed class Geo
+    {
+        public readonly List<Vector3> V = new List<Vector3>(8192);
+        public readonly List<Color32> C = new List<Color32>(8192);
+        public readonly List<Vector2> UV = new List<Vector2>(8192);
+        public readonly List<int> T = new List<int>(16384);
+
+        public int Add(Vector3 p, Color32 c, Vector2 uv)
+        {
+            V.Add(p);
+            C.Add(c);
+            UV.Add(uv);
+            return V.Count - 1;
+        }
+
+        public Mesh ToMesh(string name)
+        {
+            var m = new Mesh { name = name, indexFormat = IndexFormat.UInt32 };
+            m.SetVertices(V);
+            m.SetColors(C);
+            m.SetUVs(0, UV);
+            m.SetTriangles(T, 0);
+            m.RecalculateBounds();
+            return m;
+        }
+    }
+
+    RoomScene room;
+    GhostFactory factory;
+    Transform root;
+    Material stoneMat, flameMat, shaftMat, moteMat;
+    bool built;
+    bool buildQueued;
+    int stoneVerts, stoneTris, drawCalls;
+    float buildMs;
+    OVRPassthroughLayer passthrough;
+    bool passthroughWasHidden;
+    Color eyeBackground;
+    CameraClearFlags eyeClear;
+    bool eyeSaved;
+
+    readonly List<Lamp> lamps = new List<Lamp>();
+    readonly List<LocalBox> boxes = new List<LocalBox>();
+    readonly List<Vector4> flames = new List<Vector4>();   // xyz base, w scale
+    readonly List<Vector4> waxes = new List<Vector4>();    // xyz base, w height
+    readonly List<Niche> niches = new List<Niche>();
+    System.Random rnd;
+
+    float Rf() => (float)rnd.NextDouble();
+
+    void Awake()
+    {
+        Instance = this;
+        On = false;
+        room = GetComponent<RoomScene>();
+        factory = GetComponent<GhostFactory>();
+    }
+
+    void OnDestroy()
+    {
+        if (Instance == this)
+        {
+            Instance = null;
+            On = false;
+        }
+    }
+
+    void Update()
+    {
+        if (!built && !buildQueued && Time.realtimeSinceStartup > prebuildAtS) buildQueued = true;
+        if (buildQueued && !built)
+        {
+            Build();
+            return;
+        }
+        if (!On || stoneMat == null) return;
+        float t = Time.time;
+        float f = 1f + 0.18f * (2f * Mathf.PerlinNoise(t * 5f, 1.7f) - 1f) + 0.05f * Mathf.Sin(t * 31f);
+        if (Mathf.PerlinNoise(t * 0.7f, 9.1f) > 0.82f) f -= 0.12f; // a gust: every candle ducks together
+        stoneMat.SetFloat("_Flicker", f);
+        flameMat.SetFloat("_Flicker", f);
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // the switch
+    // ------------------------------------------------------------------------------------------------
+
+    /// <summary>Switch the ghost world on or off. Logs "[GOLIATH world] ..." every time.</summary>
+    public void SetOn(bool on, string why)
+    {
+        if (room == null) room = GetComponent<RoomScene>();
+        if (factory == null) factory = GetComponent<GhostFactory>();
+        if (on == On && (!on || (room != null && room.WorldRoom)))
+        {
+            Debug.Log($"[GOLIATH world] {(on ? "ON" : "OFF")} requested again ({why}): no change");
+            return;
+        }
+        float t0 = Time.realtimeSinceStartup;
+        if (on)
+        {
+            if (room == null)
+            {
+                Debug.LogError("[GOLIATH world] no RoomScene on this object: the ghost world cannot become the room");
+                return;
+            }
+            if (!built) Build();
+            PlaceRoot();
+            int alive = DismissGhosts();
+            On = true;
+            LocalToWorld(out List<RoomScene.DepthWall> walls, out List<RoomScene.WorldBox> wb, out float floorY);
+            bool ok = room.ApplyWorld(floorY, walls, true, floorY + Hgt, wb, $"cathedral {HalfW * 2f:F0} x {ZFar - ZBack:F0} m, {boxes.Count} furniture boxes");
+            if (!ok)
+            {
+                On = false;
+                Debug.LogError("[GOLIATH world] ApplyWorld refused the authored room: world stays OFF");
+                return;
+            }
+            root.gameObject.SetActive(true);
+            SetPassthrough(false);
+            RealHands rh = RealHands.Instance;
+            if (rh != null) rh.OnWorldChanged(true);
+            Debug.Log($"[GOLIATH world] ON ({why}): hall at {root.position:F2} yaw {root.eulerAngles.y:F0}, passthrough hidden, " +
+                      $"{alive} live ghosts dismissed, room rebuilt as world ({room.WallCount} walls, {room.ObstacleCount} furniture, {room.EdgeCount} spawn edges), " +
+                      $"hands {RealHands.Look}, switched in {(Time.realtimeSinceStartup - t0) * 1000f:F0} ms");
+            Changed?.Invoke(true);
+        }
+        else
+        {
+            int alive = DismissGhosts();
+            On = false;
+            if (root != null) root.gameObject.SetActive(false);
+            SetPassthrough(true);
+            if (room != null) room.ClearWorld(why);
+            RealHands rh = RealHands.Instance;
+            if (rh != null) rh.OnWorldChanged(false);
+            Debug.Log($"[GOLIATH world] OFF ({why}): passthrough back, hall hidden, {alive} live ghosts dismissed, " +
+                      $"room {(room != null ? room.Source : "?")} (RoomRead {(room != null && room.RoomRead)}), hands {RealHands.Look}, " +
+                      $"switched in {(Time.realtimeSinceStartup - t0) * 1000f:F0} ms");
+            Changed?.Invoke(false);
+        }
+    }
+
+    int DismissGhosts()
+    {
+        int n = 0;
+        if (factory == null) return 0;
+        foreach (Ghost g in factory.Live)
+            if (g != null && g.Alive) n++;
+        factory.Dismiss(null);
+        return n;
+    }
+
+    void SetPassthrough(bool shown)
+    {
+        if (passthrough == null) passthrough = FindAnyObjectByType<OVRPassthroughLayer>();
+        Camera eye = Camera.main;
+        if (!shown)
+        {
+            if (passthrough != null)
+            {
+                passthroughWasHidden = passthrough.hidden;
+                passthrough.hidden = true;
+            }
+            if (eye != null)
+            {
+                if (!eyeSaved)
+                {
+                    eyeBackground = eye.backgroundColor;
+                    eyeClear = eye.clearFlags;
+                    eyeSaved = true;
+                }
+                eye.clearFlags = CameraClearFlags.SolidColor;
+                eye.backgroundColor = new Color(Fog.r * 0.5f, Fog.g * 0.5f, Fog.b * 0.5f, 1f); // alpha 1: no passthrough mask
+            }
+        }
+        else
+        {
+            if (passthrough != null) passthrough.hidden = passthroughWasHidden;
+            if (eye != null && eyeSaved)
+            {
+                eye.clearFlags = eyeClear;
+                eye.backgroundColor = eyeBackground;
+            }
+        }
+    }
+
+    static float TrackingFloor()
+    {
+        OVRCameraRig rig = FindFirstObjectByType<OVRCameraRig>();
+        return rig != null && rig.trackingSpace != null ? rig.trackingSpace.position.y : 0f;
+    }
+
+    /// <summary>The hall's origin goes under the head, its nave along the way the head faces.</summary>
+    void PlaceRoot()
+    {
+        Camera eye = Camera.main;
+        Vector3 p = eye != null ? eye.transform.position : Vector3.zero;
+        Vector3 f = eye != null ? eye.transform.forward : Vector3.forward;
+        f.y = 0f;
+        if (f.sqrMagnitude < 0.05f && eye != null)
+        {
+            f = eye.transform.up;
+            f.y = 0f;
+        }
+        if (f.sqrMagnitude < 1e-4f) f = Vector3.forward;
+        float fy = TrackingFloor();
+        root.SetPositionAndRotation(new Vector3(p.x, fy, p.z), Quaternion.LookRotation(f.normalized, Vector3.up));
+        Vector4 fp = new Vector4(0.085f, 0.6f, fy, 0.93f);
+        foreach (Material m in new[] { stoneMat, flameMat })
+        {
+            m.SetVector("_FogParams", fp);
+            m.SetColor("_FogColor", Fog);
+        }
+    }
+
+    void LocalToWorld(out List<RoomScene.DepthWall> walls, out List<RoomScene.WorldBox> wb, out float floorY)
+    {
+        floorY = root.position.y;
+        walls = new List<RoomScene.DepthWall>(4);
+        (Vector3 a, Vector3 b, Vector3 n)[] w =
+        {
+            (new Vector3(-HalfW, 0f, ZBack), new Vector3(-HalfW, 0f, ZFar), Vector3.right),
+            (new Vector3(HalfW, 0f, ZFar), new Vector3(HalfW, 0f, ZBack), Vector3.left),
+            (new Vector3(HalfW, 0f, ZBack), new Vector3(-HalfW, 0f, ZBack), Vector3.forward),
+            (new Vector3(-HalfW, 0f, ZFar), new Vector3(HalfW, 0f, ZFar), Vector3.back),
+        };
+        foreach (var s in w)
+            walls.Add(new RoomScene.DepthWall { A = root.TransformPoint(s.a), B = root.TransformPoint(s.b), Normal = root.TransformDirection(s.n), Height = Hgt });
+        Vector3 right = root.right;
+        float yaw = Mathf.Atan2(right.z, right.x);
+        wb = new List<RoomScene.WorldBox>(boxes.Count);
+        foreach (LocalBox b in boxes)
+        {
+            Vector3 c = root.TransformPoint(new Vector3(b.C.x, 0f, b.C.y));
+            wb.Add(new RoomScene.WorldBox { C = new Vector2(c.x, c.z), Yaw = yaw, Half = b.Half, Top = floorY + b.Top, Label = b.Label });
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // the soak
+    // ------------------------------------------------------------------------------------------------
+
+    /// <summary>Brief 48 soak: the world on, three in-app screenshots (REAL, GHOST and OFF hands), the room census,
+    /// an off/on cycle proving the room rebuilds, and the world left ON.</summary>
+    public IEnumerator SoakWorld()
+    {
+        Debug.Log("[GOLIATH world] SOAK start: world on, 3 photos, hand looks, surface census, off/on cycle, world left ON");
+        SetOn(true, "soak");
+        yield return new WaitForSeconds(2f);
+        LogSurfaces("soak, world on");
+        RealHands rh = RealHands.Instance;
+        HandLook[] looks = { HandLook.Real, HandLook.Ghost, HandLook.Off };
+        for (int i = 1; i <= 3; i++)
+        {
+            if (rh != null) rh.SetLook(looks[i - 1], "soak photo " + i);
+            else Debug.Log("[GOLIATH hands] soak: RealHands is not on the Goliath root; look " + looks[i - 1] + " skipped");
+            yield return new WaitForSeconds(1.2f);
+            yield return new WaitForEndOfFrame();
+            string path = Path.Combine(Application.persistentDataPath, $"b48-world-{i}.png");
+            try
+            {
+                ScreenCapture.CaptureScreenshot(path);
+                Debug.Log($"[GOLIATH world] photo {i}/3: {path} (hands {RealHands.Look}, {(room != null ? room.Source : "?")} room, {(factory != null ? factory.Live.Count : 0)} ghosts live)");
+            }
+            catch (Exception e)
+            {
+                Debug.Log($"[GOLIATH world] photo {i}/3 failed: {e.Message}");
+            }
+            yield return new WaitForSeconds(0.8f);
+        }
+        SetOn(false, "soak cycle");
+        yield return new WaitForSeconds(1.5f);
+        LogSurfaces("soak, world off");
+        SetOn(true, "soak cycle");
+        yield return new WaitForSeconds(1.5f);
+        if (rh != null) rh.SetLook(HandLook.Real, "soak end");
+        LogSurfaces("soak, world on again");
+        Debug.Log($"[GOLIATH world] SOAK done: world {(On ? "ON" : "OFF")} for the rest of the soak ({stoneVerts} stone vertices, {stoneTris} triangles, {drawCalls} draw calls, built in {buildMs:F0} ms)");
+    }
+
+    void LogSurfaces(string when)
+    {
+        if (room == null) return;
+        Debug.Log($"[GOLIATH world] surfaces ({when}): room source {room.Source}, {room.WallCount} walls, {room.ObstacleCount} furniture, " +
+                  $"{room.EdgeCount} spawn edges, ceiling {(room.HasCeiling ? "yes" : "no")}, RoomRead {room.RoomRead} ({room.RoomReadWhy})");
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // the build
+    // ------------------------------------------------------------------------------------------------
+
+    void Build()
+    {
+        if (built) return;
+        float t0 = Time.realtimeSinceStartup;
+        rnd = new System.Random(4800);
+        lamps.Clear();
+        boxes.Clear();
+        flames.Clear();
+        waxes.Clear();
+        niches.Clear();
+
+        var go = new GameObject("Ghost World (brief 48)");
+        go.transform.SetParent(transform, false);
+        root = go.transform;
+
+        LayoutLights();
+
+        var stone = new Geo();
+        Floor(stone);
+        Walls(stone);
+        NicheGeometry(stone);
+        Windows(stone);
+        Pillars(stone);
+        Pews(stone);
+        Altar(stone);
+        Plinths(stone);
+        Chandeliers(stone);
+        Ceiling(stone);
+        Wax(stone);
+        stoneVerts = stone.V.Count;
+        stoneTris = stone.T.Count / 3;
+
+        Shader sh = Shader.Find("GOLIATH/World");
+        if (sh == null)
+        {
+            Debug.LogError("[GOLIATH world] shader GOLIATH/World (Assets/Resources/GoliathWorld.shader) is missing: falling back to URP Unlit (no vertex colour)");
+            sh = Shader.Find("Universal Render Pipeline/Unlit");
+        }
+        stoneMat = Mat(sh, 0, false);
+        flameMat = Mat(sh, 1, false);
+        flameMat.SetFloat("_Cull", 0f);
+        shaftMat = Mat(sh, 2, true);
+        moteMat = Mat(sh, 3, true);
+        moteMat.renderQueue = 3001;
+
+        Part("Stone", stone.ToMesh("World Stone"), stoneMat);
+        Part("Flames", FlameMesh(), flameMat);
+        Part("Fog Shafts", ShaftMesh(), shaftMat);
+        Part("Motes", MoteMesh(), moteMat);
+        drawCalls = 4;
+        root.gameObject.SetActive(false);
+        built = true;
+        buildMs = (Time.realtimeSinceStartup - t0) * 1000f;
+        Debug.Log($"[GOLIATH world] hall built in {buildMs:F0} ms: {stoneVerts} stone vertices / {stoneTris} triangles, {flames.Count} flames, " +
+                  $"{lamps.Count} baked lights, {boxes.Count} furniture boxes, {niches.Count} niches, {drawCalls} draw calls, no realtime light, no shadow, no texture");
+    }
+
+    static Material Mat(Shader sh, int mode, bool additive)
+    {
+        var m = new Material(sh) { name = "GOLIATH World " + mode };
+        m.SetFloat("_Mode", mode);
+        if (additive)
+        {
+            m.SetFloat("_SrcBlend", (float)BlendMode.One);
+            m.SetFloat("_DstBlend", (float)BlendMode.One);
+            m.SetFloat("_ZWrite", 0f);
+            m.SetFloat("_Cull", 0f);
+            m.renderQueue = 3000;
+        }
+        return m;
+    }
+
+    void Part(string name, Mesh mesh, Material mat)
+    {
+        var go = new GameObject(name);
+        go.transform.SetParent(root, false);
+        go.AddComponent<MeshFilter>().sharedMesh = mesh;
+        var r = go.AddComponent<MeshRenderer>();
+        r.sharedMaterial = mat;
+        r.shadowCastingMode = ShadowCastingMode.Off;
+        r.receiveShadows = false;
+        r.lightProbeUsage = LightProbeUsage.Off;
+        r.reflectionProbeUsage = ReflectionProbeUsage.Off;
+        r.allowOcclusionWhenDynamic = false;
+    }
+
+    // --- baked light --------------------------------------------------------------------------------
+
+    static readonly Color Warm = new Color(1f, 0.55f, 0.24f);
+    static readonly Color Cool = new Color(0.34f, 0.48f, 0.82f);
+
+    void Lamp1(Vector3 p, Color c, float intensity, float range, bool candle)
+    {
+        lamps.Add(new Lamp { P = p, C = c * intensity, Range = range, Candle = candle });
+    }
+
+    void Candle(Vector3 baseP, float h, bool light, float intensity = 0.9f, float range = 2.4f)
+    {
+        waxes.Add(new Vector4(baseP.x, baseP.y, baseP.z, h));
+        flames.Add(new Vector4(baseP.x, baseP.y + h, baseP.z, 0.8f + 0.5f * Rf()));
+        if (light) Lamp1(baseP + Vector3.up * (h + 0.12f), Warm, intensity, range, true);
+    }
+
+    /// <summary>Every light first (the geometry bakes them): candles, chandeliers, the cold window pools.</summary>
+    void LayoutLights()
+    {
+        // plinth candelabra along both walls
+        for (int s = -1; s <= 1; s += 2)
+            foreach (float z in new[] { 4f, 8f, 12f, 16f })
+            {
+                float x = 4.55f * s;
+                Candle(new Vector3(x, 0.9f, z - 0.12f), 0.16f, false);
+                Candle(new Vector3(x, 0.9f, z), 0.26f, true, 1.15f, 3.6f);
+                Candle(new Vector3(x, 0.9f, z + 0.12f), 0.19f, false);
+            }
+        // the altar
+        for (int i = 0; i < 4; i++) Candle(new Vector3(-0.6f + 0.4f * i, 1.1f, 19.7f), 0.14f + 0.07f * Rf(), i == 1, 1.5f, 5f);
+        foreach (float x in new[] { -1.5f, 1.5f })
+        {
+            Candle(new Vector3(x - 0.1f, 1.3f, 19.6f), 0.2f, false);
+            Candle(new Vector3(x, 1.3f, 19.6f), 0.32f, true, 1.3f, 4.4f);
+            Candle(new Vector3(x + 0.1f, 1.3f, 19.6f), 0.22f, false);
+        }
+        // the three chandeliers
+        foreach (float z in new[] { 5f, 10f, 15f })
+        {
+            for (int k = 0; k < 8; k++)
+            {
+                float a = k * Mathf.PI * 0.25f;
+                Candle(new Vector3(Mathf.Cos(a) * 0.5f, 3.34f, z + Mathf.Sin(a) * 0.5f), 0.1f, false);
+            }
+            Lamp1(new Vector3(0f, 3.1f, z), Warm, 1.7f, 6.5f, true);
+        }
+        // the entrance stands behind the player
+        foreach (float x in new[] { -1.4f, 1.4f })
+        {
+            Candle(new Vector3(x, 1.0f, -4.5f), 0.24f, true, 1f, 3.2f);
+            Candle(new Vector3(x + 0.1f, 1.0f, -4.5f), 0.16f, false);
+        }
+        // floor clusters along the aisle
+        foreach (float z in new[] { 6.5f, 11f, 15.5f })
+            for (int s = -1; s <= 1; s += 2)
+            {
+                float x = 1.2f * s;
+                Candle(new Vector3(x, 0f, z), 0.2f, true, 0.8f, 2.4f);
+                Candle(new Vector3(x + 0.08f, 0f, z + 0.06f), 0.12f, false);
+                Candle(new Vector3(x - 0.07f, 0f, z + 0.1f), 0.28f, false);
+            }
+        // the cold window pools and the far window's backlight
+        foreach (float z in new[] { 8f, 16f })
+            for (int s = -1; s <= 1; s += 2)
+                Lamp1(new Vector3(2.6f * s, 0.35f, z + 0.8f), Cool, 1.0f, 4.6f, false);
+        Lamp1(new Vector3(0f, 0.5f, 17.3f), Cool, 1.3f, 6.5f, false);
+        Lamp1(new Vector3(0f, 2.8f, 19.5f), Cool, 0.6f, 5f, false);
+
+        // the niches: grid on both long walls; a tenth hold a candle
+        for (int s = -1; s <= 1; s += 2)
+            for (float z = -3.5f; z <= 19.6f; z += 1f)
+            {
+                foreach (float y in new[] { 0.45f, 1.1f, 1.75f })
+                {
+                    if (y > 1.5f && (Mathf.Abs(z - 4f) < 1.05f || Mathf.Abs(z - 8f) < 1.05f || Mathf.Abs(z - 12f) < 1.05f || Mathf.Abs(z - 16f) < 1.05f)) continue; // under a window
+                    var n = new Niche
+                    {
+                        P = new Vector3(HalfW * s, y, z),
+                        N = new Vector3(-s, 0f, 0f),
+                        Along = Vector3.forward,
+                    };
+                    float r = Rf();
+                    n.Kind = r < 0.1f ? 3 : r < 0.4f ? 1 : r < 0.62f ? 2 : 0;
+                    niches.Add(n);
+                    if (n.Kind == 3)
+                    {
+                        Vector3 cp = n.P + n.N * 0.12f + Vector3.up * 0.05f;
+                        Candle(cp, 0.12f, true, 0.7f, 1.7f);
+                    }
+                }
+            }
+    }
+
+    static float Lum(Color c) => 0.3f * c.r + 0.59f * c.g + 0.11f * c.b;
+
+    Color32 Bake(Vector3 p, Vector3 n, Color alb, float emit)
+    {
+        Color amb = new Color(0.07f, 0.08f, 0.115f) * (0.7f + 0.3f * n.y);
+        Vector3 moonDir = new Vector3(0.25f, 0.7f, 0.65f).normalized;
+        Color moon = new Color(0.08f, 0.1f, 0.17f) * (0.5f * Mathf.Clamp01(Vector3.Dot(n, moonDir)) + 0.1f);
+        Color candle = Color.black, cold = Color.black;
+        for (int i = 0; i < lamps.Count; i++)
+        {
+            Lamp l = lamps[i];
+            Vector3 d = l.P - p;
+            float dist = d.magnitude;
+            if (dist >= l.Range || dist < 1e-4f) continue;
+            float t = 1f - dist / l.Range;
+            float att = t * t;
+            float lam = Mathf.Clamp01(Vector3.Dot(n, d / dist) * 0.75f + 0.25f);
+            Color c = l.C * (att * lam);
+            if (l.Candle) candle += c;
+            else cold += c;
+        }
+        // crease and ceiling darkening: walls fall to black at the foot and under the beams
+        float ao = Mathf.Abs(n.y) < 0.5f ? Mathf.Lerp(0.55f, 1f, Mathf.Clamp01(p.y / 1.3f)) * Mathf.Lerp(1f, 0.55f, Mathf.Clamp01((p.y - (Hgt - 0.9f)) / 0.9f)) : 1f;
+        Color lit = new Color(alb.r * (amb.r + moon.r + cold.r + candle.r), alb.g * (amb.g + moon.g + cold.g + candle.g), alb.b * (amb.b + moon.b + cold.b + candle.b)) * ao;
+        float cs = Lum(new Color(alb.r * candle.r, alb.g * candle.g, alb.b * candle.b)) * ao;
+        float total = Lum(lit) + 1e-4f;
+        lit.r += emit * alb.r;
+        lit.g += emit * alb.g;
+        lit.b += emit * alb.b;
+        float share = Mathf.Clamp01(cs / total);
+        return new Color32(B(lit.r), B(lit.g), B(lit.b), B(share));
+    }
+
+    static byte B(float v) => (byte)Mathf.Clamp(Mathf.RoundToInt(v * 255f), 0, 255);
+
+    // --- primitives ---------------------------------------------------------------------------------
+
+    /// <summary>A lit quad; the winding is fixed to match n (Unity: front face when cross(b-a, c-a) points at the viewer).</summary>
+    void Quad(Geo g, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n, Color alb, float emit = 0f)
+    {
+        if (Vector3.Dot(Vector3.Cross(b - a, c - a), n) < 0f)
+        {
+            Vector3 tmp = b;
+            b = d;
+            d = tmp;
+        }
+        int i = g.Add(a, Bake(a, n, alb, emit), Vector2.zero);
+        g.Add(b, Bake(b, n, alb, emit), Vector2.zero);
+        g.Add(c, Bake(c, n, alb, emit), Vector2.zero);
+        g.Add(d, Bake(d, n, alb, emit), Vector2.zero);
+        g.T.Add(i); g.T.Add(i + 1); g.T.Add(i + 2);
+        g.T.Add(i); g.T.Add(i + 2); g.T.Add(i + 3);
+    }
+
+    void Quad2(Geo g, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n, Color alb, float emit = 0f)
+    {
+        Quad(g, a, b, c, d, n, alb, emit);
+        Quad(g, a, b, c, d, -n, alb, emit);
+    }
+
+    void Box(Geo g, Vector3 lo, Vector3 hi, Color alb, bool bottom = false, float emit = 0f)
+    {
+        Vector3 a = Vector3.Min(lo, hi), b = Vector3.Max(lo, hi); // always lo <= hi: the face normals below assume it
+        Quad(g, new Vector3(a.x, b.y, a.z), new Vector3(a.x, b.y, b.z), new Vector3(b.x, b.y, b.z), new Vector3(b.x, b.y, a.z), Vector3.up, alb, emit);
+        Quad(g, new Vector3(a.x, a.y, a.z), new Vector3(a.x, b.y, a.z), new Vector3(a.x, b.y, b.z), new Vector3(a.x, a.y, b.z), Vector3.left, alb, emit);
+        Quad(g, new Vector3(b.x, a.y, a.z), new Vector3(b.x, b.y, a.z), new Vector3(b.x, b.y, b.z), new Vector3(b.x, a.y, b.z), Vector3.right, alb, emit);
+        Quad(g, new Vector3(a.x, a.y, a.z), new Vector3(a.x, b.y, a.z), new Vector3(b.x, b.y, a.z), new Vector3(b.x, a.y, a.z), Vector3.back, alb, emit);
+        Quad(g, new Vector3(a.x, a.y, b.z), new Vector3(a.x, b.y, b.z), new Vector3(b.x, b.y, b.z), new Vector3(b.x, a.y, b.z), Vector3.forward, alb, emit);
+        if (bottom) Quad(g, new Vector3(a.x, a.y, a.z), new Vector3(a.x, a.y, b.z), new Vector3(b.x, a.y, b.z), new Vector3(b.x, a.y, a.z), Vector3.down, alb, emit);
+    }
+
+    void Prism(Geo g, float cx, float cz, float r, float y0, float y1, int sides, Color alb)
+    {
+        for (int k = 0; k < sides; k++)
+        {
+            float a0 = (k + 0.5f) * Mathf.PI * 2f / sides, a1 = (k + 1.5f) * Mathf.PI * 2f / sides;
+            Vector3 p0 = new Vector3(cx + Mathf.Cos(a0) * r, 0f, cz + Mathf.Sin(a0) * r);
+            Vector3 p1 = new Vector3(cx + Mathf.Cos(a1) * r, 0f, cz + Mathf.Sin(a1) * r);
+            float am = 0.5f * (a0 + a1);
+            Quad(g, new Vector3(p0.x, y0, p0.z), new Vector3(p1.x, y0, p1.z), new Vector3(p1.x, y1, p1.z), new Vector3(p0.x, y1, p0.z),
+                 new Vector3(Mathf.Cos(am), 0f, Mathf.Sin(am)), alb);
+        }
+    }
+
+    /// <summary>A pointed arch ribbon. origin = the left springing point (centre of the ribbon's thickness), u = along the span,
+    /// d = the extrusion (depth) direction, span w, rise (apex over the springing line, at least w/2), thickness t, depth.</summary>
+    void ArchRibbon(Geo g, Vector3 origin, Vector3 u, Vector3 d, float w, float rise, float t, float depth, Color alb)
+    {
+        float R = (w * w * 0.25f + rise * rise) / w;
+        float phiA = Mathf.Acos(Mathf.Clamp(1f - w / (2f * R), -1f, 1f));
+        const int N = 7;
+        for (int half = 0; half < 2; half++)
+            for (int i = 0; i < N; i++)
+            {
+                float f0 = phiA * i / N, f1 = phiA * (i + 1) / N;
+                Vector3 oa = ArchPt(origin, u, w, R, f0, R + t * 0.5f, half == 1), ob = ArchPt(origin, u, w, R, f1, R + t * 0.5f, half == 1);
+                Vector3 ia = ArchPt(origin, u, w, R, f0, R - t * 0.5f, half == 1), ib = ArchPt(origin, u, w, R, f1, R - t * 0.5f, half == 1);
+                Vector3 h = d * (depth * 0.5f);
+                Quad(g, oa + h, ob + h, ib + h, ia + h, d, alb);
+                Quad(g, oa - h, ob - h, ib - h, ia - h, -d, alb);
+                Vector3 mid = 0.5f * (ia + ib);
+                Vector3 toC = ArchPt(origin, u, w, R, 0f, 0f, half == 1) - mid;
+                Vector3 sn = toC;
+                sn -= d * Vector3.Dot(sn, d);
+                sn = sn.sqrMagnitude > 1e-6f ? sn.normalized : Vector3.down;
+                Quad(g, ia + h, ib + h, ib - h, ia - h, sn, alb);
+            }
+    }
+
+    /// <summary>The point on an arch circle: centre (R, 0) in span space (mirrored for the right half), radius r, angle phi.</summary>
+    static Vector3 ArchPt(Vector3 origin, Vector3 u, float w, float R, float phi, float r, bool right)
+    {
+        float x = R - r * Mathf.Cos(phi);
+        float y = r * Mathf.Sin(phi);
+        if (right) x = w - x;
+        return origin + u * x + Vector3.up * y;
+    }
+
+    /// <summary>A pointed-arch window or door filled with one colour, in the plane through c facing n; u along the wall.</summary>
+    void ArchFill(Geo g, Vector3 c, Vector3 u, Vector3 n, float w, float rise, float spring, float sill, Color alb, float emit, int slices = 12)
+    {
+        float R = (w * w * 0.25f + rise * rise) / w;
+        float prevY = sill, prevHw = w * 0.5f;
+        float apex = spring + rise;
+        for (int k = 1; k <= slices; k++)
+        {
+            float y = Mathf.Lerp(sill, apex, k / (float)slices);
+            float hw = w * 0.5f;
+            if (y > spring)
+            {
+                float dy = Mathf.Min(y - spring, R * 0.999f);
+                float xl = R - Mathf.Sqrt(Mathf.Max(R * R - dy * dy, 0f));
+                hw = Mathf.Max(w * 0.5f - xl, 0.001f);
+            }
+            Vector3 p0 = c + Vector3.up * prevY, p1 = c + Vector3.up * y;
+            Quad(g, p0 - u * prevHw, p0 + u * prevHw, p1 + u * hw, p1 - u * hw, n, alb, emit);
+            prevY = y;
+            prevHw = hw;
+        }
+    }
+
+    // --- the parts ----------------------------------------------------------------------------------
+
+    static readonly Color StoneC = new Color(0.30f, 0.29f, 0.30f);
+    static readonly Color StoneLight = new Color(0.42f, 0.40f, 0.38f);
+    static readonly Color Mortar = new Color(0.05f, 0.05f, 0.06f);
+    static readonly Color Wood = new Color(0.17f, 0.10f, 0.065f);
+    static readonly Color Bone = new Color(0.75f, 0.70f, 0.58f);
+
+    Color Jitter(Color c, float amount) => c * (1f - amount + 2f * amount * Rf());
+
+    void Floor(Geo g)
+    {
+        Quad(g, new Vector3(-HalfW, -0.003f, ZBack), new Vector3(-HalfW, -0.003f, ZFar), new Vector3(HalfW, -0.003f, ZFar), new Vector3(HalfW, -0.003f, ZBack), Vector3.up, Mortar);
+        for (float x = -HalfW; x < HalfW - 0.01f; x += 0.5f)
+            for (float z = ZBack; z < ZFar - 0.01f; z += 0.5f)
+            {
+                bool runner = Mathf.Abs(x + 0.25f) < 1f && z < 17.5f;
+                Color c = runner ? Jitter(new Color(0.22f, 0.05f, 0.05f), 0.15f) : Jitter(StoneC * 0.8f, 0.25f);
+                if (!runner && Rf() < 0.06f) c *= 0.6f; // a cracked flag
+                Quad(g, new Vector3(x + 0.012f, 0.003f, z + 0.012f), new Vector3(x + 0.012f, 0.003f, z + 0.488f), new Vector3(x + 0.488f, 0.003f, z + 0.488f), new Vector3(x + 0.488f, 0.003f, z + 0.012f), Vector3.up, c);
+            }
+    }
+
+    void WallBlocks(Geo g, Vector3 p0, Vector3 dir, float len, Vector3 n)
+    {
+        Quad(g, p0, p0 + dir * len, p0 + dir * len + Vector3.up * Hgt, p0 + Vector3.up * Hgt, n, Mortar);
+        int course = 0;
+        for (float y = 0f; y < Hgt - 0.01f; y += 0.5f, course++)
+        {
+            float h = Mathf.Min(0.5f, Hgt - y);
+            float off = (course % 2) * 0.5f;
+            for (float s = -off; s < len - 0.01f; s += 1f)
+            {
+                float s0 = Mathf.Max(s, 0f) + 0.015f, s1 = Mathf.Min(s + 1f, len) - 0.015f;
+                if (s1 - s0 < 0.05f) continue;
+                Color c = Jitter(StoneC, 0.22f);
+                Vector3 a = p0 + dir * s0 + Vector3.up * (y + 0.012f) + n * 0.012f;
+                Vector3 b = p0 + dir * s1 + Vector3.up * (y + 0.012f) + n * 0.012f;
+                Quad(g, a, b, b + Vector3.up * (h - 0.024f), a + Vector3.up * (h - 0.024f), n, c);
+            }
+        }
+    }
+
+    void Walls(Geo g)
+    {
+        float len = ZFar - ZBack;
+        WallBlocks(g, new Vector3(-HalfW, 0f, ZBack), Vector3.forward, len, Vector3.right);
+        WallBlocks(g, new Vector3(HalfW, 0f, ZBack), Vector3.forward, len, Vector3.left);
+        WallBlocks(g, new Vector3(-HalfW, 0f, ZBack), Vector3.right, HalfW * 2f, Vector3.forward);
+        WallBlocks(g, new Vector3(-HalfW, 0f, ZFar), Vector3.right, HalfW * 2f, Vector3.back);
+    }
+
+    void NicheGeometry(Geo g)
+    {
+        foreach (Niche n in niches)
+        {
+            Vector3 up = Vector3.up, a = n.Along, nn = n.N;
+            Vector3 c = n.P + nn * 0.016f;
+            Quad(g, c - a * 0.34f - up * 0.28f, c + a * 0.34f - up * 0.28f, c + a * 0.34f + up * 0.28f, c - a * 0.34f + up * 0.28f, nn, StoneLight * 0.8f);
+            Vector3 c2 = n.P + nn * 0.024f;
+            Quad(g, c2 - a * 0.27f - up * 0.22f, c2 + a * 0.27f - up * 0.22f, c2 + a * 0.27f + up * 0.22f, c2 - a * 0.27f + up * 0.22f, nn, new Color(0.012f, 0.012f, 0.016f));
+            // the ledge
+            Vector3 lo = c2 - a * 0.3f - up * 0.24f, hi = c2 + a * 0.3f - up * 0.2f + nn * 0.13f;
+            Box(g, new Vector3(Mathf.Min(lo.x, hi.x), Mathf.Min(lo.y, hi.y), Mathf.Min(lo.z, hi.z)), new Vector3(Mathf.Max(lo.x, hi.x), Mathf.Max(lo.y, hi.y), Mathf.Max(lo.z, hi.z)), StoneLight * 0.85f);
+            Vector3 top = c2 - up * 0.2f + nn * 0.07f;
+            if (n.Kind == 1)
+            {
+                float hh = 0.17f + 0.07f * Rf();
+                Box(g, top - a * 0.06f - nn * 0.05f, top + a * 0.06f + nn * 0.05f + up * hh, Jitter(new Color(0.42f, 0.30f, 0.20f), 0.2f));
+            }
+            else if (n.Kind == 2)
+            {
+                Box(g, top - a * 0.08f - nn * 0.07f, top + a * 0.08f + nn * 0.06f + up * 0.17f, Bone);
+                Vector3 face = top + nn * 0.062f + up * 0.1f;
+                Quad(g, face - a * 0.055f - up * 0.02f, face - a * 0.02f - up * 0.02f, face - a * 0.02f + up * 0.025f, face - a * 0.055f + up * 0.025f, nn, new Color(0.01f, 0.01f, 0.01f));
+                Quad(g, face + a * 0.02f - up * 0.02f, face + a * 0.055f - up * 0.02f, face + a * 0.055f + up * 0.025f, face + a * 0.02f + up * 0.025f, nn, new Color(0.01f, 0.01f, 0.01f));
+            }
+        }
+    }
+
+    void Windows(Geo g)
+    {
+        Color glow = new Color(0.5f, 0.62f, 0.95f);
+        foreach (float z in new[] { 4f, 8f, 12f, 16f })
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Vector3 n = new Vector3(-s, 0f, 0f);
+                Vector3 c = new Vector3(HalfW * s + n.x * 0.03f, 0f, z);
+                ArchFill(g, c, Vector3.forward, n, 1f, 0.9f, 2.3f, 1.5f, glow * 0.7f, 0.9f);
+                Quad(g, c + Vector3.up * 1.5f - Vector3.forward * 0.02f + n * 0.01f, c + Vector3.up * 1.5f + Vector3.forward * 0.02f + n * 0.01f, c + Vector3.up * 3.15f + Vector3.forward * 0.02f + n * 0.01f, c + Vector3.up * 3.15f - Vector3.forward * 0.02f + n * 0.01f, n, Mortar);
+                ArchRibbon(g, new Vector3(HalfW * s + n.x * 0.05f, 2.3f, z - 0.5f), Vector3.forward, n, 1f, 0.9f, 0.16f, 0.12f, StoneLight);
+                Box(g, new Vector3(Mathf.Min(HalfW * s, HalfW * s + n.x * 0.14f), 1.45f, z - 0.62f), new Vector3(Mathf.Max(HalfW * s, HalfW * s + n.x * 0.14f), 1.5f, z + 0.62f), StoneLight);
+            }
+        // the great window behind the altar
+        Vector3 fc = new Vector3(0f, 0f, ZFar - 0.03f);
+        ArchFill(g, fc, Vector3.right, Vector3.back, 2.6f, 2.1f, 1.9f, 0.95f, glow, 1.5f, 16);
+        foreach (float x in new[] { -0.45f, 0.45f })
+            Quad(g, fc + new Vector3(x - 0.025f, 0.95f, -0.01f), fc + new Vector3(x + 0.025f, 0.95f, -0.01f), fc + new Vector3(x + 0.025f, 3.7f, -0.01f), fc + new Vector3(x - 0.025f, 3.7f, -0.01f), Vector3.back, Mortar);
+        Quad(g, fc + new Vector3(-1.3f, 2.85f, -0.012f), fc + new Vector3(1.3f, 2.85f, -0.012f), fc + new Vector3(1.3f, 2.9f, -0.012f), fc + new Vector3(-1.3f, 2.9f, -0.012f), Vector3.back, Mortar);
+        ArchRibbon(g, new Vector3(-1.3f, 1.9f, ZFar - 0.05f), Vector3.right, Vector3.back, 2.6f, 2.1f, 0.22f, 0.16f, StoneLight);
+        // the door behind the player
+        Vector3 dc = new Vector3(0f, 0f, ZBack + 0.03f);
+        ArchFill(g, dc, Vector3.right, Vector3.forward, 2.2f, 1.5f, 1.6f, 0f, new Color(0.08f, 0.05f, 0.035f), 0f, 10);
+        ArchRibbon(g, new Vector3(-1.1f, 1.6f, ZBack + 0.05f), Vector3.right, Vector3.forward, 2.2f, 1.5f, 0.2f, 0.14f, StoneLight);
+        Quad(g, dc + new Vector3(-0.015f, 0f, 0.01f), dc + new Vector3(0.015f, 0f, 0.01f), dc + new Vector3(0.015f, 3.0f, 0.01f), dc + new Vector3(-0.015f, 3.0f, 0.01f), Vector3.forward, Mortar);
+    }
+
+    void Pillars(Geo g)
+    {
+        foreach (float z in new[] { 2f, 6f, 10f, 14f, 18f })
+            for (int s = -1; s <= 1; s += 2)
+            {
+                float x = 3.9f * s;
+                Box(g, new Vector3(x - 0.6f, 0f, z - 0.6f), new Vector3(x + 0.6f, 0.7f, z + 0.6f), StoneLight * 0.9f);
+                Prism(g, x, z, 0.27f, 0.7f, 3.65f, 8, StoneC * 1.15f);
+                Box(g, new Vector3(x - 0.4f, 3.65f, z - 0.4f), new Vector3(x + 0.4f, Hgt, z + 0.4f), StoneLight * 0.8f, true);
+                Quad(g, new Vector3(x - 0.3f, 0.7f, z - 0.3f), new Vector3(x - 0.3f, 0.7f, z + 0.3f), new Vector3(x + 0.3f, 0.7f, z + 0.3f), new Vector3(x + 0.3f, 0.7f, z - 0.3f), Vector3.up, StoneLight);
+                boxes.Add(new LocalBox { C = new Vector2(x, z), Half = new Vector2(0.6f, 0.6f), Top = 0.7f, Label = SurfaceLabel.Storage });
+            }
+        // the arcade: pointed arches between neighbouring pillars (span 3.4 m between the capitals' faces)
+        for (int s = -1; s <= 1; s += 2)
+            for (int i = 0; i < 4; i++)
+            {
+                float z0 = 2f + 4f * i + 0.4f;
+                ArchRibbon(g, new Vector3(3.9f * s, 2.1f, z0), Vector3.forward, new Vector3(-s, 0f, 0f), 3.2f, 1.95f, 0.26f, 0.34f, StoneLight * 0.9f);
+            }
+    }
+
+    void Pews(Geo g)
+    {
+        for (int s = -1; s <= 1; s += 2)
+            for (int i = 0; i < 8; i++)
+            {
+                float z = 4.2f + 1.3f * i;
+                float x0 = s < 0 ? -3.1f : 1.2f, x1 = s < 0 ? -1.2f : 3.1f;
+                Box(g, new Vector3(x0, 0.2f, z), new Vector3(x1, 0.48f, z + 0.5f), Jitter(Wood, 0.12f));
+                Box(g, new Vector3(x0, 0.0f, z + 0.04f), new Vector3(x0 + 0.07f, 0.74f, z + 0.46f), Wood * 0.85f);
+                Box(g, new Vector3(x1 - 0.07f, 0.0f, z + 0.04f), new Vector3(x1, 0.74f, z + 0.46f), Wood * 0.85f);
+                Box(g, new Vector3(x0, 0.2f, z), new Vector3(x1, 1.0f, z + 0.1f), Jitter(Wood * 0.9f, 0.1f));
+                boxes.Add(new LocalBox { C = new Vector2(0.5f * (x0 + x1), z + 0.25f), Half = new Vector2(0.5f * (x1 - x0), 0.25f), Top = 0.48f, Label = SurfaceLabel.Couch });
+                boxes.Add(new LocalBox { C = new Vector2(0.5f * (x0 + x1), z + 0.05f), Half = new Vector2(0.5f * (x1 - x0), 0.05f), Top = 1.0f, Label = SurfaceLabel.Couch });
+            }
+    }
+
+    void Altar(Geo g)
+    {
+        (float hx, float z0, float top)[] steps = { (3.4f, 16f, 0.18f), (2.6f, 17f, 0.36f), (1.8f, 18f, 0.54f) };
+        foreach (var st in steps)
+        {
+            Box(g, new Vector3(-st.hx, 0f, st.z0), new Vector3(st.hx, st.top, ZFar), StoneLight * 0.95f);
+            boxes.Add(new LocalBox { C = new Vector2(0f, 0.5f * (st.z0 + ZFar)), Half = new Vector2(st.hx, 0.5f * (ZFar - st.z0)), Top = st.top, Label = SurfaceLabel.Other });
+        }
+        Box(g, new Vector3(-0.85f, 0.54f, 19.2f), new Vector3(0.85f, 1.1f, 20.2f), StoneLight * 1.05f);
+        Box(g, new Vector3(-0.95f, 1.1f, 19.1f), new Vector3(0.95f, 1.13f, 20.3f), new Color(0.3f, 0.04f, 0.045f));
+        Quad(g, new Vector3(-0.6f, 0.56f, 19.19f), new Vector3(0.6f, 0.56f, 19.19f), new Vector3(0.6f, 1.1f, 19.19f), new Vector3(-0.6f, 1.1f, 19.19f), Vector3.back, new Color(0.24f, 0.03f, 0.04f));
+        boxes.Add(new LocalBox { C = new Vector2(0f, 19.7f), Half = new Vector2(0.85f, 0.5f), Top = 1.1f, Label = SurfaceLabel.Table });
+        // two floor candelabra beside the altar
+        foreach (float x in new[] { -1.5f, 1.5f })
+            Box(g, new Vector3(x - 0.04f, 0.54f, 19.56f), new Vector3(x + 0.04f, 1.3f, 19.64f), new Color(0.1f, 0.09f, 0.09f));
+    }
+
+    void Plinths(Geo g)
+    {
+        for (int s = -1; s <= 1; s += 2)
+            foreach (float z in new[] { 4f, 8f, 12f, 16f })
+            {
+                float x = 4.55f * s;
+                Box(g, new Vector3(x - 0.3f, 0f, z - 0.3f), new Vector3(x + 0.3f, 0.9f, z + 0.3f), StoneLight * 0.95f);
+                Box(g, new Vector3(x - 0.34f, 0.86f, z - 0.34f), new Vector3(x + 0.34f, 0.9f, z + 0.34f), StoneLight);
+                boxes.Add(new LocalBox { C = new Vector2(x, z), Half = new Vector2(0.3f, 0.3f), Top = 0.9f, Label = SurfaceLabel.Storage });
+            }
+        foreach (float x in new[] { -1.4f, 1.4f })
+            Box(g, new Vector3(x - 0.04f, 0f, -4.54f), new Vector3(x + 0.04f, 1.0f, -4.46f), new Color(0.1f, 0.09f, 0.09f));
+    }
+
+    void Chandeliers(Geo g)
+    {
+        foreach (float z in new[] { 5f, 10f, 15f })
+        {
+            Box(g, new Vector3(-0.012f, 3.3f, z - 0.012f), new Vector3(0.012f, Hgt, z + 0.012f), new Color(0.07f, 0.065f, 0.06f));
+            for (int k = 0; k < 8; k++)
+            {
+                float a0 = k * Mathf.PI * 0.25f, a1 = (k + 1) * Mathf.PI * 0.25f;
+                Vector3 p0 = new Vector3(Mathf.Cos(a0) * 0.5f, 0f, z + Mathf.Sin(a0) * 0.5f), p1 = new Vector3(Mathf.Cos(a1) * 0.5f, 0f, z + Mathf.Sin(a1) * 0.5f);
+                Vector3 nrm = new Vector3(Mathf.Cos(0.5f * (a0 + a1)), 0f, Mathf.Sin(0.5f * (a0 + a1)));
+                Quad2(g, p0 + Vector3.up * 3.26f, p1 + Vector3.up * 3.26f, p1 + Vector3.up * 3.34f, p0 + Vector3.up * 3.34f, nrm, new Color(0.09f, 0.08f, 0.075f));
+            }
+        }
+    }
+
+    void Ceiling(Geo g)
+    {
+        for (float x = -HalfW; x < HalfW - 0.01f; x += 1f)
+            for (float z = ZBack; z < ZFar - 0.01f; z += 1f)
+                Quad(g, new Vector3(x, Hgt, z), new Vector3(x, Hgt, z + 1f), new Vector3(x + 1f, Hgt, z + 1f), new Vector3(x + 1f, Hgt, z), Vector3.down, Jitter(StoneC * 0.7f, 0.1f));
+        for (float z = ZBack + 1f; z < ZFar - 0.5f; z += 3f)
+            Box(g, new Vector3(-HalfW, Hgt - 0.38f, z - 0.17f), new Vector3(HalfW, Hgt, z + 0.17f), Wood * 0.9f, true);
+        Box(g, new Vector3(-0.2f, Hgt - 0.3f, ZBack), new Vector3(0.2f, Hgt, ZFar), Wood * 0.85f, true);
+    }
+
+    void Wax(Geo g)
+    {
+        foreach (Vector4 w in waxes)
+        {
+            Vector3 b = new Vector3(w.x, w.y, w.z);
+            Box(g, b - new Vector3(0.018f, 0f, 0.018f), b + new Vector3(0.018f, w.w, 0.018f), new Color(0.82f, 0.76f, 0.6f), false, 0.3f);
+        }
+    }
+
+    // --- flames, shafts, motes ----------------------------------------------------------------------
+
+    Mesh FlameMesh()
+    {
+        var g = new Geo();
+        var orange = new Color32(255, 140, 38, 0);
+        foreach (Vector4 f in flames)
+        {
+            Vector3 p = new Vector3(f.x, f.y, f.z);
+            float s = f.w;
+            int b = g.Add(p - Vector3.up * 0.012f * s, new Color32(255, 110, 25, 0), Vector2.zero);
+            int r0 = g.Add(p + new Vector3(0.014f * s, 0.016f * s, 0f), new Color32(255, 150, 40, 70), Vector2.zero);
+            int r1 = g.Add(p + new Vector3(0f, 0.016f * s, 0.014f * s), new Color32(255, 150, 40, 70), Vector2.zero);
+            int r2 = g.Add(p + new Vector3(-0.014f * s, 0.016f * s, 0f), new Color32(255, 150, 40, 70), Vector2.zero);
+            int r3 = g.Add(p + new Vector3(0f, 0.016f * s, -0.014f * s), new Color32(255, 150, 40, 70), Vector2.zero);
+            int t = g.Add(p + Vector3.up * 0.065f * s, new Color32(255, 235, 150, 255), Vector2.zero);
+            int[] ring = { r0, r1, r2, r3 };
+            for (int k = 0; k < 4; k++)
+            {
+                int a = ring[k], c = ring[(k + 1) % 4];
+                g.T.Add(b); g.T.Add(a); g.T.Add(c);
+                g.T.Add(a); g.T.Add(t); g.T.Add(c);
+            }
+        }
+        if (g.V.Count == 0) g.Add(Vector3.zero, orange, Vector2.zero);
+        return g.ToMesh("World Flames");
+    }
+
+    Mesh ShaftMesh()
+    {
+        var g = new Geo();
+        foreach (float z in new[] { 8f, 16f })
+            for (int s = -1; s <= 1; s += 2)
+                Shaft(g, new Vector3(HalfW * s - 0.15f * s, 3.3f, z), new Vector3(2.5f * s, 0f, z + 1.4f), 0.45f, 1.1f, Cool * 0.55f);
+        Shaft(g, new Vector3(0f, 3.4f, ZFar - 0.3f), new Vector3(0f, 0f, 16.6f), 0.9f, 1.8f, Cool * 0.6f);
+        return g.ToMesh("World Fog Shafts");
+    }
+
+    void Shaft(Geo g, Vector3 top, Vector3 bottom, float wTop, float wBot, Color tint)
+    {
+        Vector3 d = (bottom - top).normalized;
+        Vector3 e1 = Vector3.Cross(d, Vector3.up);
+        if (e1.sqrMagnitude < 1e-4f) e1 = Vector3.right;
+        e1.Normalize();
+        Vector3 e2 = Vector3.Cross(d, e1).normalized;
+        Color32 edge = new Color32(0, 0, 0, 255);
+        Color32 cTop = new Color32(B(tint.r * 0.9f), B(tint.g * 0.9f), B(tint.b * 0.9f), 255);
+        Color32 cBot = new Color32(B(tint.r * 0.28f), B(tint.g * 0.28f), B(tint.b * 0.28f), 255);
+        for (int k = 0; k < 3; k++)
+        {
+            float a = k * Mathf.PI / 3f;
+            Vector3 e = e1 * Mathf.Cos(a) + e2 * Mathf.Sin(a);
+            int tl = g.Add(top - e * wTop, edge, Vector2.zero);
+            int tc = g.Add(top, cTop, Vector2.zero);
+            int tr = g.Add(top + e * wTop, edge, Vector2.zero);
+            int bl = g.Add(bottom - e * wBot, edge, Vector2.zero);
+            int bc = g.Add(bottom, cBot, Vector2.zero);
+            int br = g.Add(bottom + e * wBot, edge, Vector2.zero);
+            g.T.Add(tl); g.T.Add(tc); g.T.Add(bc); g.T.Add(tl); g.T.Add(bc); g.T.Add(bl);
+            g.T.Add(tc); g.T.Add(tr); g.T.Add(br); g.T.Add(tc); g.T.Add(br); g.T.Add(bc);
+        }
+    }
+
+    Mesh MoteMesh()
+    {
+        var g = new Geo();
+        for (int i = 0; i < 150; i++)
+        {
+            Vector3 p = new Vector3(Mathf.Lerp(-4.6f, 4.6f, Rf()), Mathf.Lerp(0.2f, 3.9f, Rf()), Mathf.Lerp(-4f, 20f, Rf()));
+            byte ph = (byte)rnd.Next(0, 255);
+            var c = new Color32(150, 140, 110, ph);
+            int a = g.Add(p, c, new Vector2(-1f, -1f));
+            g.Add(p, c, new Vector2(1f, -1f));
+            g.Add(p, c, new Vector2(1f, 1f));
+            g.Add(p, c, new Vector2(-1f, 1f));
+            g.T.Add(a); g.T.Add(a + 1); g.T.Add(a + 2); g.T.Add(a); g.T.Add(a + 2); g.T.Add(a + 3);
+        }
+        Mesh m = g.ToMesh("World Motes");
+        m.bounds = new Bounds(new Vector3(0f, 2f, 8f), new Vector3(14f, 8f, 34f)); // the shader drifts them
+        return m;
+    }
+}

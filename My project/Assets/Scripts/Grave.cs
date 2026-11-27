@@ -151,7 +151,8 @@ public class Grave : MonoBehaviour
         }
         if (rimHand != null)
         {
-            bool ok = rimHand.Tracked && Pinched(rimHand, out Vector3 mid) && OnRim(mid) && !AnyHeld();
+            Vector3 mid = Vector3.zero;
+            bool ok = rimHand.Tracked && Pinched(rimHand, out mid) && OnRim(mid) && !AnyHeld();
             if (!ok) { rimHand = null; rimSince = -1f; return; }
             if (now - rimSince >= RimHoldS)
             {

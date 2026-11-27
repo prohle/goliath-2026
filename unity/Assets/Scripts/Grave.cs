@@ -46,6 +46,13 @@ public class Grave : MonoBehaviour
     Material photonMat;
     float R, discY;
     float bootAt;
+    // brief 48: pinch-hold the rim 0.4 s and drag to move the black hole
+    HandPose pose;
+    HandPose.Hand rimHand;
+    float rimSince = -1f;
+    Vector3 rimOffset;
+    bool moving;
+    const float RimHoldS = 0.4f;
     int swallowed;
     readonly List<Ghost> tombs = new List<Ghost>();
     readonly List<Ghost> killBuf = new List<Ghost>();
@@ -66,6 +73,7 @@ public class Grave : MonoBehaviour
         voices = GetComponent<GhostVoices>();
         trap = GetComponent<TrapCircle>();
         recognizer = GetComponent<FlickRecognizer>();
+        pose = GetComponent<HandPose>();
     }
 
     void Start() => bootAt = Time.unscaledTime;
@@ -86,10 +94,12 @@ public class Grave : MonoBehaviour
             return;
         }
         float dt = Time.deltaTime;
+        Move(now);
         for (int i = 0; i < rings.Length; i++) rings[i].localRotation *= Quaternion.Euler(0f, -RingSpin[i] * Mathf.Rad2Deg * dt, 0f);
         float pulse = 0.75f + 0.25f * Mathf.Sin(now * 5.3f) * Mathf.Sin(now * 1.7f);
         photonMat.SetColor(BaseColorId, new Color(1f, 0.86f, 0.62f, 0.85f * pulse));
         photon.localRotation *= Quaternion.Euler(0f, -3.5f * Mathf.Rad2Deg * dt, 0f);
+        halo.localScale = Vector3.one * (1f + 0.04f * Mathf.Sin(now * 2.1f)); // the shadow breathes
         killBuf.Clear();
         for (int i = tombs.Count - 1; i >= 0; i--)
         {
@@ -102,6 +112,82 @@ public class Grave : MonoBehaviour
         }
         if (killBuf.Count > 0) Swallow(now);
         FrameCost.Add(FrameCost.Grave, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+    }
+
+    // ------------------------------------------------------------------ brief 48: movable
+
+    bool AnyHeld()
+    {
+        IReadOnlyList<Ghost> live = factory.Live;
+        for (int i = 0; i < live.Count; i++)
+            if (live[i].Held) return true;
+        return false;
+    }
+
+    /// <summary>Pinch the black hole's rim (its drawn edge, +-5 cm, within 8 cm of the floor plane), hold 0.4 s, drag: it
+    /// follows on the floor plane. Never while a ghost is held (that pinch is a drop). shortcut: the plane height stays
+    /// where it opened (no re-check of the floor under the new spot); move it over bare floor.</summary>
+    void Move(float now)
+    {
+        if (pose == null) return;
+        IReadOnlyList<HandPose.Hand> hs = pose.Hands;
+        if (moving)
+        {
+            bool still = rimHand.Tracked && Pinched(rimHand, out Vector3 mid0);
+            if (still)
+            {
+                Pinched(rimHand, out Vector3 mid);
+                Vector3 to = mid + rimOffset;
+                root.position = new Vector3(to.x, discY, to.z);
+                return;
+            }
+            moving = false;
+            rimHand = null;
+            rimSince = -1f;
+            Where = "moved by hand";
+            Debug.Log($"[GOLIATH grave] t={now:F2}: the black hole is MOVED to {root.position.ToString("F3")} " +
+                      $"({Vector3.Distance(new Vector3(factory.HeadWorld.x, discY, factory.HeadWorld.z), root.position):F2} m from the eye)");
+            return;
+        }
+        if (rimHand != null)
+        {
+            Vector3 mid = Vector3.zero;
+            bool ok = rimHand.Tracked && Pinched(rimHand, out mid) && OnRim(mid) && !AnyHeld();
+            if (!ok) { rimHand = null; rimSince = -1f; return; }
+            if (now - rimSince >= RimHoldS)
+            {
+                moving = true;
+                rimOffset = root.position - mid;
+                rimOffset.y = 0f;
+                Debug.Log($"[GOLIATH grave] t={now:F2}: the rim is held {RimHoldS:F1} s: dragging the black hole from {root.position.ToString("F3")}");
+            }
+            return;
+        }
+        if (AnyHeld()) return;
+        for (int i = 0; i < hs.Count; i++)
+        {
+            HandPose.Hand h = hs[i];
+            if (!h.Tracked || !Pinched(h, out Vector3 mid) || !OnRim(mid)) continue;
+            rimHand = h;
+            rimSince = now;
+            return;
+        }
+    }
+
+    bool Pinched(HandPose.Hand h, out Vector3 mid)
+    {
+        mid = default;
+        if (h.Thumb == null || h.Index == null) return false;
+        mid = 0.5f * (h.Thumb.position + h.Index.position);
+        float gap = Vector3.Distance(h.Thumb.position, h.Index.position);
+        return gap < 0.025f || (h.Ovr != null && h.Ovr.GetFingerPinchStrength(OVRHand.HandFinger.Index) > 0.8f);
+    }
+
+    bool OnRim(Vector3 p)
+    {
+        float dx = p.x - root.position.x, dz = p.z - root.position.z;
+        float r = Mathf.Sqrt(dx * dx + dz * dz);
+        return Mathf.Abs(r - R) <= 0.05f && p.y - discY <= 0.08f;
     }
 
     // ------------------------------------------------------------------ the take
@@ -180,11 +266,11 @@ public class Grave : MonoBehaviour
         float floor = factory.FloorY;
         Vector3 at = default;
         bool found = false;
-        // Brief 35: the bare patch nearest the centre of the gaze, 1.1-2.3 m out (in view, not under the feet)
+        // Brief 35: the bare patch nearest the centre of the gaze; brief 48: 0.6-1.1 m out, within arm's reach
         Vector3 look = head.forward;
         float bestView = float.MaxValue;
         float[] degs = { 0f, 15f, -15f, 30f, -30f, 45f, -45f };
-        float[] dists = { 1.1f, 1.4f, 1.7f, 2.0f, 2.3f };
+        float[] dists = { 0.6f, 0.7f, 0.8f, 0.95f, 1.1f }; // brief 48: within arm's reach (the founder's hand drops them in)
         foreach (float dist in dists)
         {
             foreach (float deg in degs)
@@ -200,7 +286,7 @@ public class Grave : MonoBehaviour
         }
         if (!found)
         {
-            at = eye + fwd * 1.4f; // no clear patch (or no scan): open floor straight ahead, in view
+            at = eye + fwd * 0.7f; // no clear patch (or no scan): open floor straight ahead, in view
             at.y = floor;
         }
         discY = at.y;
@@ -241,13 +327,13 @@ public class Grave : MonoBehaviour
         root = new GameObject("Black Hole").transform;
         root.position = at;
         Material unlit = factory.UnlitMaterial;
-        Texture2D swirl = SwirlTexture();
+        Texture2D swirlA = SwirlTexture(4, 7.5f, 1), swirlB = SwirlTexture(6, -6f, 2);
         Texture2D shadow = ShadowTexture();
         halo = Layer("Shadow", Annulus(R * 0.9f, R * 1.3f, R * 1.3f, 72), unlit, shadow, Color.white, 2990, 0.0015f);
         for (int i = 0; i < rings.Length; i++)
         {
             float r0 = R * (i == 0 ? 0.40f : i == 1 ? 0.56f : 0.76f), r1 = R * (i == 0 ? 0.62f : i == 1 ? 0.82f : 1.0f);
-            rings[i] = Layer("Accretion " + i, Annulus(r0, r1, R, 72), unlit, swirl, new Color(1f, 1f, 1f, i == 2 ? 0.9f : 1f), 2991 + i, 0.002f + 0.0006f * i);
+            rings[i] = Layer("Accretion " + i, Annulus(r0, r1, R, 72), unlit, i == 1 ? swirlB : swirlA, new Color(1f, 1f, 1f, i == 2 ? 0.9f : 1f), 2991 + i, 0.002f + 0.0006f * i);
             rings[i].localRotation = Quaternion.Euler(0f, i * 47f, 0f);
         }
         photon = Layer("Photon Ring", Annulus(R * 0.415f, R * 0.45f, R, 72), unlit, null, new Color(1f, 0.86f, 0.62f, 0.85f), 2995, 0.0045f);
@@ -337,35 +423,64 @@ public class Grave : MonoBehaviour
         return m;
     }
 
-    /// <summary>The accretion swirl, 256 px: four log-spiral arms, hot white-gold at the throat (r 0.42) through
-    /// violet to a dark indigo rim, the alpha full to 0.9 R and gone at R (the visible edge is the capture edge).</summary>
-    static Texture2D SwirlTexture()
+    /// <summary>The accretion swirl, 256 px (brief 48, richer): log-spiral arms (`arms` of them, wound by `pitch`; a negative
+    /// pitch winds the other way so adjacent rings shear against each other), a fine second set of filaments, a hash-noise
+    /// turbulence breaking the arms into streaks, hot white-gold at the throat (r 0.42) through violet to dark indigo, a
+    /// darkening inside 0.55 R (the inner darkness: the light drowns toward the horizon), and the alpha full to 0.9 R and
+    /// gone at R (the visible edge is the capture edge). One-off at boot, per-frame cost zero.</summary>
+    static Texture2D SwirlTexture(int arms, float pitch, int seed)
     {
         const int N = 256;
         var tex = new Texture2D(N, N, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, anisoLevel = 4 };
         var px = new Color[N * N];
         Color hot = new Color(1f, 0.82f, 0.55f), violet = new Color(0.52f, 0.16f, 0.78f), indigo = new Color(0.07f, 0.02f, 0.16f);
+        Color white = new Color(1f, 0.96f, 0.9f);
         for (int y = 0; y < N; y++)
             for (int x = 0; x < N; x++)
             {
                 float u = (x + 0.5f) / N * 2f - 1f, w = (y + 0.5f) / N * 2f - 1f;
                 float r = Mathf.Sqrt(u * u + w * w);
                 float th = Mathf.Atan2(w, u);
-                float arm = 0.5f + 0.5f * Mathf.Cos(4f * th + 7.5f * Mathf.Log(Mathf.Max(r, 0.05f)));
-                arm = Mathf.Pow(arm, 2.2f);
-                float fine = 0.5f + 0.5f * Mathf.Cos(11f * th + 16f * Mathf.Log(Mathf.Max(r, 0.05f)) + 1.3f);
+                float lr = Mathf.Log(Mathf.Max(r, 0.05f));
+                float arm = Mathf.Pow(0.5f + 0.5f * Mathf.Cos(arms * th + pitch * lr), 2.2f);
+                float fine = 0.5f + 0.5f * Mathf.Cos((arms * 3 - 1) * th + 2.2f * pitch * lr + 1.3f + seed);
+                // turbulence: value noise in the spiral's own frame (angle, log radius), so the streaks follow the arms
+                float turb = Noise(th * (16f / (2f * Mathf.PI)) + seed * 3f, lr * 9f);
                 float k = Mathf.InverseLerp(0.42f, 1f, r);
                 Color c = k < 0.35f ? Color.Lerp(hot, violet, k / 0.35f) : Color.Lerp(violet, indigo, (k - 0.35f) / 0.65f);
-                float lum = Mathf.Lerp(0.35f, 1.15f, arm) * (0.85f + 0.15f * fine) * Mathf.Lerp(1.4f, 0.8f, k);
+                float lum = Mathf.Lerp(0.3f, 1.2f, arm) * (0.75f + 0.25f * fine) * (0.7f + 0.6f * turb) * Mathf.Lerp(1.4f, 0.8f, k);
                 c *= lum;
+                // hot spots: the arms' crests near the throat burn white
+                c = Color.Lerp(c, white, Mathf.Clamp01((arm - 0.7f) * 3f) * Mathf.Clamp01(1f - k * 2.5f) * 0.7f);
+                // inner darkness: fade toward black inside 0.55 R
+                c *= Mathf.Lerp(0.25f, 1f, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.42f, 0.62f, r)));
                 float a = r < 0.4f ? 0f : r > 1f ? 0f : r > 0.9f ? 1f - (r - 0.9f) / 0.1f : 1f;
-                a *= Mathf.Lerp(0.78f, 1f, arm);
+                a *= Mathf.Lerp(0.7f, 1f, Mathf.Clamp01(arm + 0.35f * turb));
                 c.a = Mathf.Clamp01(a);
                 px[y * N + x] = c;
             }
         tex.SetPixels(px);
         tex.Apply(true);
         return tex;
+    }
+
+    static float Hash(int x, int y)
+    {
+        uint h = (uint)(x * 374761393 + y * 668265263);
+        h = (h ^ (h >> 13)) * 1274126177u;
+        return ((h ^ (h >> 16)) & 0xFFFFu) / 65535f;
+    }
+
+    /// <summary>Smooth value noise 0..1, periodic in x with period 16 cells (so it closes round the disc).</summary>
+    static float Noise(float x, float y)
+    {
+        int xi = Mathf.FloorToInt(x), yi = Mathf.FloorToInt(y);
+        float fx = x - xi, fy = y - yi;
+        fx = fx * fx * (3f - 2f * fx);
+        fy = fy * fy * (3f - 2f * fy);
+        int x0 = ((xi % 16) + 16) % 16, x1 = (x0 + 1) % 16;
+        float a = Mathf.Lerp(Hash(x0, yi), Hash(x1, yi), fx), b = Mathf.Lerp(Hash(x0, yi + 1), Hash(x1, yi + 1), fx);
+        return Mathf.Lerp(a, b, fy);
     }
 
     /// <summary>The shadow round it: black, its alpha 0.65 at 0.9 R falling to 0 at 1.3 R (the floor darkens toward it).</summary>

@@ -183,12 +183,22 @@ public class TrapCircle : MonoBehaviour
         return lr;
     }
 
-    bool Busy(HandPose.Hand h) => h.Ovr != null && grab != null && grab.Busy(h.Ovr);
+    // Brief 48, the bubble regression: Busy used GhostGrab.Busy, which counts the PINCH flag. Since briefs 40/44 the lenient
+    // grasp opens a pinch on the proximity gap with any candidate (or the gear) near, and only closes it when strength AND
+    // gap AND curl all read open, so a pointing hand that had just pinched (or whose thumb rests near the index) stayed
+    // "pinching" and every stroke was refused silently. Only a real carry blocks the drawing now, and a refusal is logged.
+    bool Busy(HandPose.Hand h) => h.Ovr != null && grab != null && grab.Carrying(h.Ovr);
+    float busyLogAt;
 
     void Draw(Stroke s, float now, float dt)
     {
         HandPose.Hand h = s.Hand;
         bool pointing = h.Tracked && h.Pointing && !Busy(h);
+        if (h.Tracked && h.Pointing && !pointing && now >= busyLogAt)
+        {
+            busyLogAt = now + 2f;
+            Debug.Log($"[GOLIATH trap] t={now:F2}: {h.Side} points but carries something: no drawing");
+        }
         if (pointing) s.LastPointing = now;
         bool live = h.Tracked && s.LastPointing >= 0f && now - s.LastPointing <= endGraceS && !Busy(h);
         if (live)
@@ -432,6 +442,12 @@ public class TrapCircle : MonoBehaviour
         float rmax = 0f;
         for (int j = from; j < n; j++) rmax = Mathf.Max(rmax, Vector3.Distance(s.P[j], c));
         bool playing = game != null && game.IsPlaying;
+        if (!playing && inside.Count > 0 && game != null)
+        {
+            // Brief 48: a sealed circle round ghosts before the first grab starts play (never a dead gesture)
+            game.OnTrapStart();
+            playing = game.IsPlaying;
+        }
         bool fizzle = inside.Count == 0 || !playing;
         var names = new System.Text.StringBuilder();
         for (int i = 0; i < inside.Count; i++) names.Append(i == 0 ? "" : ", ").Append(inside[i].name);
@@ -716,7 +732,7 @@ public class TrapCircle : MonoBehaviour
             if (!g.Alive || g.Held || g.Trapped || g.Entombed || g.Burrowing) continue;
             Vector3 d = g.Centre - eye;
             float m = d.magnitude;
-            if (m < 0.5f || m > 3f) continue;
+            if (m < 0.5f || m > 7f) continue; // brief 48: the Director's ghosts stalk at ~4 m and enter 3-6 m out
             float dot = Vector3.Dot(d / m, fwd);
             if (dot > bestDot)
             {

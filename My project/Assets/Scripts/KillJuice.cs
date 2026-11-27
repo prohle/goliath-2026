@@ -114,6 +114,28 @@ public class KillJuice : MonoBehaviour
     int burstCount;
     Label burstLabel;
 
+    // ---------------------------------------------------------------- brief 47/48: the gross juice
+    // Goo (blood and ectoplasm), bone chips and a flame-soul wisp on every kill; the mosquito slap adds the fattest
+    // splat: a flattened stain left where it died, a ring of goo, more bones. Pooled quads on four shared materials
+    // (one SRP batch each), nothing allocated after Start.
+    const int GoreCap = 256, SplatCap = 10;
+    Transform[] gTf;
+    Vector3[] gVel;
+    float[] gAge, gLife, gScale;
+    byte[] gKind; // 0 blood, 1 ectoplasm, 2 bone, 3 soul
+    Transform[] sTf;
+    float[] sAge, sScale;
+    Material[] goreMats;
+    Material splatMat;
+    int gNext, sNext;
+    static readonly Color[] GoreColors =
+    {
+        new Color(0.42f, 0.02f, 0.03f, 1f),  // old blood
+        new Color(0.55f, 0.95f, 0.45f, 1f),  // ectoplasm
+        new Color(0.93f, 0.89f, 0.78f, 1f),  // bone
+        new Color(1.0f, 0.62f, 0.25f, 1f),   // the flame-soul
+    };
+
     public int PointsPerKill => pointsPerKill;
     public int MultiKill => multiKill;
 
@@ -140,6 +162,7 @@ public class KillJuice : MonoBehaviour
         pAge = new float[particleCapacity];
         pScale = new float[particleCapacity];
         Transform root = new GameObject("Particles").transform;
+        BuildGore(root);
         for (int i = 0; i < particleCapacity; i++)
         {
             GameObject q = GameObject.CreatePrimitive(PrimitiveType.Quad);
@@ -166,7 +189,10 @@ public class KillJuice : MonoBehaviour
         float s = factory.WorldScale;
         float h = sweep != null ? sweep.HitCentreHeight : 1.1f;
         for (int i = 0; i < killed.Count; i++)
+        {
             SpawnParticles(killed[i].transform.position + Vector3.up * (h * s * killed[i].HeightK), killed[i].Size);
+            Gore(killed[i].Centre, Mathf.Max(killed[i].HeightM, 0.04f), 8, 3, 1, 1f);
+        }
         float now = Time.unscaledTime;
         shakeAt = now;
         shakeMulti = multi || big;
@@ -326,6 +352,8 @@ public class KillJuice : MonoBehaviour
             }
         }
 
+        UpdateGore(dt, face);
+
         // shake: web shakeAmplitude in px, as an angle about the head
         Transform horde = factory.Horde;
         if (horde != null && head != null)
@@ -363,6 +391,181 @@ public class KillJuice : MonoBehaviour
             Color c = l.Color;
             c.a = 1f - k;
             l.Text.color = c;
+        }
+    }
+
+    void BuildGore(Transform root)
+    {
+        goreMats = new Material[GoreColors.Length];
+        for (int k = 0; k < goreMats.Length; k++)
+        {
+            goreMats[k] = new Material(factory.UnlitMaterial);
+            goreMats[k].SetColor("_BaseColor", GoreColors[k]);
+        }
+        splatMat = new Material(factory.UnlitMaterial);
+        splatMat.SetColor("_BaseColor", new Color(0.30f, 0.015f, 0.02f, 1f));
+        gTf = new Transform[GoreCap];
+        gVel = new Vector3[GoreCap];
+        gAge = new float[GoreCap];
+        gLife = new float[GoreCap];
+        gScale = new float[GoreCap];
+        gKind = new byte[GoreCap];
+        for (int i = 0; i < GoreCap; i++)
+        {
+            GameObject q = GameObject.CreatePrimitive(i % 4 == 2 ? PrimitiveType.Cube : PrimitiveType.Quad);
+            Destroy(q.GetComponent<Collider>());
+            q.name = "Gore";
+            q.transform.SetParent(root, false);
+            MeshRenderer mr = q.GetComponent<MeshRenderer>();
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            q.SetActive(false);
+            gTf[i] = q.transform;
+            gAge[i] = -1f;
+        }
+        sTf = new Transform[SplatCap];
+        sAge = new float[SplatCap];
+        sScale = new float[SplatCap];
+        Mesh disc = SplatMesh();
+        for (int i = 0; i < SplatCap; i++)
+        {
+            var go = new GameObject("Splat");
+            go.transform.SetParent(root, false);
+            go.AddComponent<MeshFilter>().sharedMesh = disc;
+            MeshRenderer mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = splatMat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            go.SetActive(false);
+            sTf[i] = go.transform;
+            sAge[i] = -1f;
+        }
+    }
+
+    /// <summary>A ragged splat: a disc with 9 uneven lobes and a few flung droplets, unit radius, facing +z.</summary>
+    static Mesh SplatMesh()
+    {
+        var rnd = new System.Random(48);
+        const int n = 36;
+        var v = new List<Vector3> { Vector3.zero };
+        var t = new List<int>();
+        for (int i = 0; i < n; i++)
+        {
+            float a = i * Mathf.PI * 2f / n;
+            float r = 0.62f + 0.38f * Mathf.Abs(Mathf.Sin(a * 4.5f + 0.7f)) * (0.6f + 0.4f * (float)rnd.NextDouble());
+            v.Add(new Vector3(Mathf.Cos(a) * r, Mathf.Sin(a) * r, 0f));
+        }
+        for (int i = 0; i < n; i++) { t.Add(0); t.Add(1 + (i + 1) % n); t.Add(1 + i); }
+        for (int d = 0; d < 7; d++)
+        {
+            float a = (float)rnd.NextDouble() * Mathf.PI * 2f, r = 1.15f + 0.5f * (float)rnd.NextDouble(), s = 0.07f + 0.08f * (float)rnd.NextDouble();
+            Vector3 c = new Vector3(Mathf.Cos(a) * r, Mathf.Sin(a) * r, 0f);
+            int b = v.Count;
+            for (int k = 0; k < 6; k++) v.Add(c + new Vector3(Mathf.Cos(k * Mathf.PI / 3f) * s, Mathf.Sin(k * Mathf.PI / 3f) * s, 0f));
+            for (int k = 1; k < 5; k++) { t.Add(b); t.Add(b + k + 1); t.Add(b + k); }
+        }
+        var m = new Mesh { name = "Splat" };
+        m.SetVertices(v);
+        m.SetTriangles(t, 0);
+        m.RecalculateNormals();
+        m.RecalculateBounds();
+        return m;
+    }
+
+    /// <summary>Brief 48, the mosquito slap: the fattest splat: a ragged stain where it died (flat on the ground
+    /// under it, or facing the eye in the air), a ring of goo, bones, the soul, a wet squelch on top of the pop.</summary>
+    public void Splat(IReadOnlyList<Ghost> killed)
+    {
+        if (sTf == null) return;
+        Transform head = recognizer != null ? recognizer.Head : null;
+        for (int i = 0; i < killed.Count; i++)
+        {
+            Ghost g = killed[i];
+            float hgt = Mathf.Max(g.HeightM, 0.04f);
+            Vector3 c = g.Centre;
+            Gore(c, hgt, 30, 7, 2, 1.7f);
+            float ground = factory.GroundBelow(c + Vector3.up * 0.02f);
+            bool onGround = c.y - ground < hgt * 1.2f;
+            int k = sNext;
+            sNext = (sNext + 1) % SplatCap;
+            Vector3 at = onGround ? new Vector3(c.x, ground + 0.002f, c.z) : c;
+            Quaternion rot = onGround ? Quaternion.LookRotation(Vector3.down, Vector3.forward) * Quaternion.Euler(0f, 0f, Random.value * 360f)
+                                      : (head != null ? Quaternion.LookRotation(head.position - c) : Quaternion.identity);
+            sTf[k].SetPositionAndRotation(at, rot);
+            sScale[k] = hgt * 0.9f;
+            sAge[k] = 0f;
+            sTf[k].localScale = Vector3.one * (sScale[k] * 0.3f);
+            sTf[k].gameObject.SetActive(true);
+            if (voices != null) voices.Play(Sfx.Squelch, c, 1f, 0.7f + 0.2f * Random.value);
+        }
+        Debug.Log($"[GOLIATH juice] t={Time.unscaledTime:F2}: SPLAT x{killed.Count} (the mosquito slap: stain, goo ring, bones, soul)");
+    }
+
+    /// <summary>goo blood/ectoplasm droplets, bone chips, flame-soul wisps from c, sized to a ghost of height hgt.</summary>
+    void Gore(Vector3 c, float hgt, int goo, int bones, int souls, float force)
+    {
+        if (gTf == null) return;
+        int total = goo + bones + souls;
+        for (int n = 0; n < total; n++)
+        {
+            int i = gNext;
+            gNext = (gNext + 1) % GoreCap;
+            byte kind = n < goo ? (byte)(n % 3 == 0 ? 1 : 0) : n < goo + bones ? (byte)2 : (byte)3;
+            Vector3 dir = Random.onUnitSphere;
+            float sp = hgt * force * (kind == 3 ? 2f : 6f + 9f * Random.value);
+            gVel[i] = kind == 3 ? Vector3.up * hgt * 6f + dir * hgt : new Vector3(dir.x * sp, Mathf.Abs(dir.y) * sp * 0.8f + hgt * 4f, dir.z * sp);
+            gScale[i] = hgt * (kind == 2 ? 0.09f + 0.07f * Random.value : kind == 3 ? 0.35f : 0.07f + 0.1f * Random.value) * (force > 1f ? 1.3f : 1f);
+            gLife[i] = kind == 3 ? 0.9f : kind == 2 ? 0.8f + 0.4f * Random.value : 0.45f + 0.35f * Random.value;
+            gAge[i] = 0f;
+            gKind[i] = kind;
+            Transform t = gTf[i];
+            t.position = c + dir * hgt * 0.15f;
+            t.GetComponent<MeshRenderer>().sharedMaterial = goreMats[kind];
+            t.localScale = Vector3.one * gScale[i];
+            t.gameObject.SetActive(true);
+        }
+    }
+
+    void UpdateGore(float dt, Quaternion face)
+    {
+        if (gTf == null) return;
+        for (int i = 0; i < GoreCap; i++)
+        {
+            if (gAge[i] < 0f) continue;
+            gAge[i] += dt;
+            float k = gAge[i] / gLife[i];
+            Transform t = gTf[i];
+            if (k >= 1f)
+            {
+                gAge[i] = -1f;
+                t.gameObject.SetActive(false);
+                continue;
+            }
+            byte kind = gKind[i];
+            if (kind == 3) gVel[i] *= 1f - 1.5f * dt; // the soul floats up and slows
+            else gVel[i].y -= 9.8f * dt;
+            t.position += gVel[i] * dt;
+            if (kind == 2) t.rotation *= Quaternion.Euler(720f * dt, 410f * dt, 0f); // bone chips tumble
+            else t.rotation = face;
+            float sz = kind == 3 ? gScale[i] * Mathf.Sin(Mathf.PI * k) : gScale[i] * (k < 0.7f ? 1f : (1f - k) / 0.3f);
+            if (kind <= 1) t.localScale = new Vector3(sz, sz * (1f + 0.02f * gVel[i].magnitude / Mathf.Max(gScale[i], 1e-3f)), sz); // drops stretch with speed
+            else t.localScale = Vector3.one * sz;
+        }
+        for (int i = 0; i < SplatCap; i++)
+        {
+            if (sAge[i] < 0f) continue;
+            sAge[i] += dt;
+            float a = sAge[i];
+            if (a >= 3f)
+            {
+                sAge[i] = -1f;
+                sTf[i].gameObject.SetActive(false);
+                continue;
+            }
+            // slams out in 60 ms, holds, then shrinks away (an opaque stain cannot fade: it soaks in)
+            float grow = a < 0.06f ? Mathf.Lerp(0.3f, 1.15f, a / 0.06f) : a < 0.15f ? Mathf.Lerp(1.15f, 1f, (a - 0.06f) / 0.09f) : 1f;
+            float shrink = a < 2.2f ? 1f : 1f - (a - 2.2f) / 0.8f;
+            sTf[i].localScale = Vector3.one * (sScale[i] * grow * shrink);
         }
     }
 

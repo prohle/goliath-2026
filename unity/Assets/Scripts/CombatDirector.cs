@@ -440,13 +440,52 @@ public class CombatDirector : MonoBehaviour
         bool first = Now == Phase.Ready && !LureAlive(); // the lure (again, if it was lost before the first grab)
         // brief 42: the first lure is a flyer (no room needed); the rest wait for the room
         if (!first && !waves.RoomIsSettled) return;
-        nextSpawnAt = now + respawnGapS;
+        // Brief 48, the floor rule: no room read (no anchors, no depth surfaces, not the ghost world) = spawning PAUSES
+        // (the HUD says "no room read — switch to WORLD"); nobody is ever floor-spawned instead.
+        RoomScene room = factory.Room;
+        if (!first && room != null && !room.RoomRead)
+        {
+            if (now >= nextPauseLog)
+            {
+                nextPauseLog = now + 10f;
+                Debug.Log($"[GOLIATH director] spawning PAUSED: no room read ({room.RoomReadWhy}); the gear offers the ghost world");
+            }
+            return;
+        }
+        // Brief 48, strategic front spawning: one entrance at a time, each in a lane of the front arc (never the same lane
+        // twice running), at a readable distance, a beat apart, so the player always sees where the next threat comes from.
+        nextSpawnAt = now + Mathf.Max(respawnGapS, LaneBeatS);
         Role role = PickRole(first);
-        Sector sector = PickSector(role);
-        // a flank with no spawn point tries the other flank before the front (the shares hold in a lopsided room)
-        if (SpawnInSector(role, sector)) return;
-        if ((sector == Sector.Left || sector == Sector.Right) && SpawnInSector(role, sector == Sector.Left ? Sector.Right : Sector.Left)) return;
-        if (sector != Sector.Front) SpawnInSector(role, Sector.Front);
+        int lane0 = role == Role.Tease ? 2 : NextLane();
+        for (int k = 0; k < Lanes.Length; k++)
+        {
+            int lane = (lane0 + LaneOrder[k]) % Lanes.Length;
+            laneYaw = role == Role.Tease && k == 0 ? 0f : Lanes[lane];
+            Sector sector = Mathf.Abs(laneYaw) <= 20f ? Sector.Front : laneYaw < 0f ? Sector.Left : Sector.Right;
+            if (SpawnInSector(role, sector))
+            {
+                lastLane = lane;
+                laneYaw = float.NaN;
+                return;
+            }
+        }
+        laneYaw = float.NaN;
+    }
+
+    // brief 48: the front arc's lanes (degrees off the gaze): wide left, left, centre, right, wide right
+    static readonly float[] Lanes = { -48f, -24f, 0f, 24f, 48f };
+    static readonly int[] LaneOrder = { 0, 2, 3, 1, 4 };
+    static readonly int[] LaneCycle = { 2, 0, 4, 1, 3, 2, 4, 0, 3, 1 };
+    const float LaneHalfDeg = 9f, LaneMinM = 3f, LaneMaxM = 6f, LaneBeatS = 1.8f;
+    float laneYaw = float.NaN;
+    int lastLane = -1, laneStep;
+    float nextPauseLog;
+
+    int NextLane()
+    {
+        int lane = LaneCycle[laneStep++ % LaneCycle.Length];
+        if (lane == lastLane) lane = LaneCycle[laneStep++ % LaneCycle.Length];
+        return lane;
     }
 
     Role PickRole(bool firstLure)
@@ -497,6 +536,12 @@ public class CombatDirector : MonoBehaviour
 
     void YawRange(Sector s, Role role, out float lo, out float hi)
     {
+        if (!float.IsNaN(laneYaw))
+        {
+            lo = laneYaw - LaneHalfDeg;
+            hi = laneYaw + LaneHalfDeg;
+            return;
+        }
         switch (s)
         {
             case Sector.Left: lo = -flankOuterDeg; hi = -frontHalfDeg; break;
@@ -516,12 +561,13 @@ public class CombatDirector : MonoBehaviour
         Bestiary.Record rec = waves.PickRecord(role, lure, out bool crawl);
         float minM = spawnFloorM;
         bool relaxed = false;
-        if (!waves.PlanDirected(rec, crawl, role, lo, hi, minM, spawnMinM, spawnMaxM, noRoomDepthM, lastYaw, rnd.Next, out WaveManager.Plan plan))
+        float wantMin = float.IsNaN(laneYaw) ? spawnMinM : LaneMinM, wantMax = float.IsNaN(laneYaw) ? spawnMaxM : LaneMaxM; // brief 48: readable
+        if (!waves.PlanDirected(rec, crawl, role, lo, hi, minM, wantMin, wantMax, noRoomDepthM, lastYaw, rnd.Next, out WaveManager.Plan plan))
         {
             // a small room: nothing in this sector is 2.5 m away. Closer (never in the face) beats no ghost at all.
             relaxed = true;
             minM = 1.6f;
-            if (!waves.PlanDirected(rec, crawl, role, lo, hi, minM, spawnMinM, spawnMaxM, noRoomDepthM, lastYaw, rnd.Next, out plan))
+            if (!waves.PlanDirected(rec, crawl, role, lo, hi, minM, wantMin, wantMax, noRoomDepthM, lastYaw, rnd.Next, out plan))
             {
                 if (++noPoint > 6 && noPoint % 25 != 0) return false;
                 Debug.Log($"[GOLIATH sector] no spawn point in the {sector.ToString().ToUpperInvariant()} sector ({lo:F0}..{hi:F0} deg) for " +
@@ -536,7 +582,7 @@ public class CombatDirector : MonoBehaviour
         lastYaw = plan.Yaw;
         spawns++;
         sectorTally[(int)sector]++;
-        Debug.Log($"[GOLIATH sector] t={Time.unscaledTime:F2}: spawn #{spawns} {plan.Who}: {plan.Sector} ({plan.Yaw:F0} deg {(plan.Yaw < 0f ? "left" : "right")} of the gaze), " +
+        Debug.Log($"[GOLIATH sector] t={Time.unscaledTime:F2}: spawn #{spawns} {plan.Who}: {plan.Sector}{(float.IsNaN(laneYaw) ? "" : $" lane {laneYaw:+0;-0;0} deg")} ({plan.Yaw:F0} deg {(plan.Yaw < 0f ? "left" : "right")} of the gaze), " +
                   $"{plan.Dist:F1} m (wanted {plan.Wanted:F1}, room allows {plan.RoomM:F1}{(relaxed ? ", RELAXED to 1.6 m: no point 2.5 m out in this room" : "")}), " +
                   $"{plan.Kind}, role {plan.Role}, phase {Now}{(lure ? " (a lure)" : "")}; tally front {sectorTally[0]}, left {sectorTally[1]}, " +
                   $"right {sectorTally[2]}, behind {sectorTally[3]}{(behindOn ? "" : " (OFF)")}");

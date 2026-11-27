@@ -70,6 +70,11 @@ public class GhostGrab : MonoBehaviour
     [SerializeField] float snapMaxS = 0.12f;
     [Tooltip("A fresh pinch that takes nothing while a free ghost is within this of it is logged as [GOLIATH miss] with its geometry.")]
     [SerializeField] float fairMissM = 0.6f;
+    [Header("Brief 48: the magnet grasp (full arm reach)")]
+    [SerializeField] float magnetExtraM = 0.15f;
+    [SerializeField] float magnetConeDeg = 40f;
+    [SerializeField] float magnetNearM = 0.15f;
+    [SerializeField] float magnetSnapMaxS = 0.26f;
     [Header("Brief 43: the grasp at the face (the founder: \"i cant grasp it, recalculate grasp ability\")")]
     [Tooltip("A ghost this close to the eye is taken when the pinch covers it AS SEEN: the angle between it and the pinch point " +
              "from the eye, less its own angular radius, under sightConeDeg, whatever the depth of the fingers (short of it, past it, beside it).")]
@@ -215,6 +220,8 @@ public class GhostGrab : MonoBehaviour
     /// <summary>Brief 40: pinches that missed a fair attempt since launch (the founder's next session must log 0).</summary>
     public static int Misses;
     public static int LenientTakes;
+    /// <summary>Brief 48: captures by the magnet (nothing on the rays, pulled in from arm reach).</summary>
+    public static int MagnetTakes;
 
     readonly List<HandState> hands = new List<HandState>();
     readonly List<Ghost> killBuf = new List<Ghost>();
@@ -287,6 +294,9 @@ public class GhostGrab : MonoBehaviour
     /// hand palm-down, so the left hand flips the sign.</summary>
     public float PalmUp(Ghost g)
     {
+        // Brief 48: the held ghost really turns with the hand and hangs from the seized part, so "upside down" is the
+        // body's own orientation (a leg grab dangles it head-down; turning the pinch over turns it over).
+        if (g != null && g.Held) return g.Inverted;
         for (int i = 0; i < hands.Count; i++)
         {
             HandState h = hands[i];
@@ -384,7 +394,7 @@ public class GhostGrab : MonoBehaviour
 
     void Track(HandState h)
     {
-        bool ok = h.Thumb != null && h.Index != null && h.Hand != null && h.Hand.IsTracked;
+        bool ok = h.Thumb != null && h.Index != null && h.Hand != null && h.Hand.IsTracked && !GoliathSettings.SoakIsolate;
         if (h.Held != null && !h.Held.Alive) Detach(h);
         if (!ok)
         {
@@ -529,6 +539,9 @@ public class GhostGrab : MonoBehaviour
         if (g == null && fresh && !gearHot && smugNear == null && h.Whiffed == null)
         {
             g = RayPick(PalmOf(h, mid), mid, Travel(h, out float spd), spd, factory.HeadWorld, out rh);
+            // Brief 48, the magnet (absolute): nothing on the rays, but a graspable ghost within full arm reach that
+            // the pinch points toward is captured and lerps into the hand.
+            if (g == null) g = MagnetPick(PalmOf(h, mid), mid, Travel(h, out float spd2), factory.HeadWorld, out rh);
             if (g != null) gd = g.DistanceTo(mid);
         }
         if (g == null)
@@ -601,7 +614,10 @@ public class GhostGrab : MonoBehaviour
         }
         bool lenient = rh.G == g;
         if (lenient) LenientTakes++;
-        float snapS = assisted ? Mathf.Clamp(0.05f + 0.5f * gd, 0.05f, snapMaxS) : 0f; // brief 40: the promise, <= 120 ms
+        bool magnet = lenient && rh.Ray == "magnet";
+        if (magnet) MagnetTakes++;
+        // brief 40: the promise, <= 120 ms; brief 48: the magnet's longer pull is still a visible flight (<= 260 ms)
+        float snapS = assisted ? (magnet ? Mathf.Clamp(0.08f + 0.3f * gd, 0.1f, magnetSnapMaxS) : Mathf.Clamp(0.05f + 0.5f * gd, 0.05f, snapMaxS)) : 0f;
         if (logPinches) Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: GRAB {g.name} at {gd * 100f:F1} cm from its visual bounds " +
                                   $"(reach {GrabRadiusM * 100f:F1} cm, assist {AssistM(g) * 100f:F1} cm, " +
                                   $"{(lenient ? $"LENIENT: nearest the {rh.Ray} ray, {rh.Off * 100f:F1} cm off it (cone {rh.Cone * 100f:F0} cm), {rh.Beyond * 100f:F1} cm beyond the fingers, reach {rh.Speed:F2} m/s" : assisted ? "SNAPPED by the assist" : "in reach")}" +
@@ -614,7 +630,7 @@ public class GhostGrab : MonoBehaviour
     /// <summary>The held ghost's start (a fresh grab, or the end of a peel): it follows the hand from here.</summary>
     void Hold0(HandState h, Ghost g, float now, float snapS)
     {
-        g.Grab(h.Mid, snapS);
+        g.Grab(h.Mid, snapS, h.Wrist != null ? h.Wrist.rotation : Quaternion.identity, h.Wrist != null); // brief 48: hang point + twist
         TakeHandful(h, g, now);
         factory.GuardOpaque(g, "grab"); // brief 38: the founder sees it ON LIFT: the paint state at the grab
         factory.DumpPaint(g, "grab");
@@ -705,6 +721,7 @@ public class GhostGrab : MonoBehaviour
                 }
             }
         }
+        else if (h.Wrist != null) g.HoldAt(h.Mid, h.Wrist.rotation); // brief 48: it turns with the hand
         else g.HoldAt(h.Mid);
         HoldHandful(h, felt);
 
@@ -1313,6 +1330,15 @@ public class GhostGrab : MonoBehaviour
         return false;
     }
 
+    /// <summary>Brief 48, the bubble regression: this hand really carries something (a ghost, a ward, an arrow). Unlike
+    /// Busy, a sticky or misread pinch flag alone does not count (it was eating the trap circle's drawing stroke).</summary>
+    public bool Carrying(OVRHand hand)
+    {
+        for (int i = 0; i < hands.Count; i++)
+            if (hands[i].Hand == hand) return hands[i].Held != null || hands[i].Prop != null || hands[i].ArrowHeld != null;
+        return false;
+    }
+
     /// <summary>Forget the ghost without dropping it (it died, or another hand keeps it).</summary>
     void Detach(HandState h)
     {
@@ -1465,12 +1491,85 @@ public class GhostGrab : MonoBehaviour
         return hit.G;
     }
 
+    /// <summary>
+    /// Brief 48, the magnet grasp (the founder: "as long as user has grasp with all their reach the ghosts should be
+    /// graspable (like magnetized)"). After the plain radius, the assist and the brief-40 rays found nothing: any
+    /// graspable ghost within FULL ARM REACH (its centre within the head's arm-reach envelope + magnetExtraM
+    /// horizontally, or within fairMissM of the pinch) that the pinch points toward (the eye-through-fingers, palm or
+    /// reach direction within magnetConeDeg of it, its own angular size allowed) is captured; within magnetNearM of the
+    /// pinch, any direction counts. Lowest angle + distance wins. Never a smug (intangible), held, flying, trapped or
+    /// buried one.
+    /// </summary>
+    Ghost MagnetPick(Vector3 palm, Vector3 mid, Vector3 travel, Vector3 eye, out RayHit hit)
+    {
+        hit = default;
+        Vector3 pd = mid - palm, ed = mid - eye;
+        bool hasPalm = pd.sqrMagnitude > 1e-6f, hasReach = travel.sqrMagnitude > 0.03f * 0.03f, hasEye = ed.sqrMagnitude > 1e-6f;
+        float envelope = factory.ArmReachM + magnetExtraM;
+        float best = float.PositiveInfinity;
+        IReadOnlyList<Ghost> live = factory.Live;
+        for (int i = 0; i < live.Count; i++)
+        {
+            Ghost g = live[i];
+            if (!g.Alive || g.Held || g.Flying || g.Trapped || g.Entombed || (g.Smug && !g.Flickering)) continue;
+            Vector3 c = g.Centre;
+            Vector3 fh = c - eye;
+            fh.y = 0f;
+            float dPinch = g.DistanceTo(mid);
+            bool inEnvelope = fh.magnitude <= envelope + g.VisualHalfWidth && c.y <= eye.y + 0.6f;
+            if (!inEnvelope && dPinch > fairMissM) continue;
+            float r = Mathf.Max(Mathf.Min(0.5f * g.HeightM, g.VisualHalfWidth), 0.01f);
+            float ang = 180f;
+            string ray = "near";
+            if (hasEye)
+            {
+                float ec = Mathf.Max((c - eye).magnitude, 0.02f);
+                float a = Vector3.Angle(c - eye, ed) - Mathf.Atan2(r, ec) * Mathf.Rad2Deg;
+                if (a < ang) { ang = a; ray = "eye"; }
+            }
+            Vector3 toC = c - mid;
+            float mc = Mathf.Max(toC.magnitude, 0.02f);
+            float own = Mathf.Atan2(r, mc) * Mathf.Rad2Deg;
+            if (hasPalm)
+            {
+                float a = Vector3.Angle(toC, pd) - own;
+                if (a < ang) { ang = a; ray = "palm"; }
+            }
+            if (hasReach)
+            {
+                float a = Vector3.Angle(toC, travel) - own;
+                if (a < ang) { ang = a; ray = "reach"; }
+            }
+            ang = Mathf.Max(ang, 0f);
+            bool toward = ang <= magnetConeDeg || dPinch <= magnetNearM;
+            if (!toward) continue;
+            float score = ang + 40f * dPinch;
+            if (score >= best) continue;
+            best = score;
+            hit.G = g;
+            hit.Ray = "magnet";
+            hit.Off = dPinch;
+            hit.Beyond = Vector3.Dot(toC, hasEye ? ed.normalized : Vector3.forward);
+            hit.Cone = magnetConeDeg;
+            hit.SightDeg = ang;
+            hit.Travel = travel;
+            magnetWhy = $"{ray} {ang:F0} deg, {(inEnvelope ? "in the arm envelope" : "near the pinch")}";
+        }
+        if (hit.G != null)
+            Debug.Log($"[GOLIATH magnet] t={Time.unscaledTime:F2}: pinch at {mid.ToString("F3")} MAGNETS {hit.G.name} ({hit.G.Where}) " +
+                      $"{hit.Off * 100f:F1} cm away ({magnetWhy}; envelope {envelope:F2} m from the head, cone {magnetConeDeg:F0} deg)");
+        return hit.G;
+    }
+
+    string magnetWhy = "";
+
     /// <summary>A fresh pinch took nothing while a free ghost was within fairMissM: every number needed to tune the cone.</summary>
     void LogMiss(HandState h, Vector3 mid, float now)
     {
         Ghost g = NearestAny(mid, out float d);
         if (g == null || d > fairMissM) return;
-        Misses++;
+        bool fair = !(g.Smug && !g.Flickering); // brief 48: a smug ghost is intangible by design, not a missed fair pinch
+        if (fair) Misses++;
         Vector3 palm = PalmOf(h, mid);
         Vector3 travel = Travel(h, out float spd);
         Vector3 eye = factory.HeadWorld;
@@ -1522,6 +1621,108 @@ public class GhostGrab : MonoBehaviour
         h.NextHoldLog = now + logHoldEveryS;
         Debug.Log($"[GOLIATH glass] {Side(h)} t={now:F2}: {g.name} comes OFF the glass after {now - h.HeldSince:F1} s of peel: held");
         Hold0(h, g, now, 0.08f);
+    }
+
+    // ---------------------------------------------------------------- brief 48: the magnet soak (adb extra goliath_b48)
+
+    /// <summary>
+    /// Brief 48, the magnet grasp: 20 reaches at a ghost pinned anywhere in the arm's reach (30-80 cm out horizontally,
+    /// 50 deg either side of the gaze, from knee height to the eye), the pinch landing 10-45 cm SHORT of it with up to
+    /// 25 deg of aim error, the wrist behind the fingers: the real chain (plain radius and assist, the brief-40 rays and
+    /// the sight rule, then the magnet) must capture the target and fly it into the grip. Every fourth capture is then
+    /// turned over by the wrist (180 deg roll in 0.6 s): it must end upside down. Logged "[GOLIATH b48] SOAK magnet".
+    /// </summary>
+    public IEnumerator Soak48Magnet()
+    {
+        var rnd = new System.Random(48);
+        int captured = 0, byMagnet = 0, turned = 0, turnTries = 0;
+        float worstLand = 0f;
+        var h = new HandState();
+        var wristGo = new GameObject("Soak48 wrist");
+        h.Wrist = wristGo.transform;
+        Transform head = recognizer != null ? recognizer.Head : null;
+        for (int i = 0; i < 20; i++)
+        {
+            Ghost g = null;
+            for (int tries = 0; tries < 60 && g == null; tries++)
+            {
+                g = SoakPick(out _);
+                if (g == null) yield return new WaitForSeconds(0.25f);
+            }
+            if (g == null) { Debug.Log($"[GOLIATH b48] SOAK magnet {i + 1}/20: no free ghost"); continue; }
+            Vector3 eye = factory.HeadWorld;
+            Vector3 fwd = head != null ? Flat(head.forward) : Vector3.forward;
+            Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
+            float horiz = 0.3f + 0.5f * (float)rnd.NextDouble();
+            float az = ((float)rnd.NextDouble() * 2f - 1f) * 50f;
+            float floor = factory.FloorY;
+            float y = Mathf.Lerp(Mathf.Max(floor + 0.45f, eye.y - 1.1f), eye.y - 0.05f, (float)rnd.NextDouble());
+            Vector3 centreAt = eye + Quaternion.AngleAxis(az, Vector3.up) * fwd * horiz;
+            centreAt.y = y;
+            g.SoakPin(centreAt - Vector3.up * (0.5f * g.HeightM));
+            yield return null;
+            yield return null;
+            Vector3 c = g.Centre;
+            Vector3 shoulder = eye + Vector3.down * 0.2f + right * (az < 0f ? -0.18f : 0.18f);
+            Vector3 dir = (c - shoulder).normalized;
+            float err = 25f * (float)rnd.NextDouble() * Mathf.Deg2Rad;
+            Vector3 lat = Vector3.Cross(dir, (float)rnd.NextDouble() < 0.5 ? Vector3.up : right).normalized;
+            Vector3 aim = (dir * Mathf.Cos(err) + lat * Mathf.Sin(err)).normalized;
+            float shortBy = 0.1f + 0.35f * (float)rnd.NextDouble();
+            float reach = Mathf.Max(0.15f, (c - shoulder).magnitude - shortBy);
+            Vector3 p = shoulder + aim * reach;
+            Vector3 palm = p - aim * 0.07f;
+            Vector3 travel = aim * 0.6f * reachWindowS;
+            h.Mid = p;
+            h.Gap = 0.015f;
+            h.CurlNow = 0.16f;
+            h.Wrist.SetPositionAndRotation(p - aim * 0.12f, Quaternion.LookRotation(aim, Vector3.up));
+            Ghost pick = Nearest(h, p, out float gd, out float ru, out Ghost smug);
+            RayHit rh = default;
+            if (pick == null && smug == null) pick = RayPick(palm, p, travel, 0.6f, eye, out rh);
+            if (pick == null && smug == null) pick = MagnetPick(palm, p, travel, eye, out rh);
+            float off = g.DistanceTo(p);
+            string geo = $"{g.name} {horiz * 100f:F0} cm out, {az:F0} deg, {y - floor:F2} m up; pinch {off * 100f:F1} cm short of its bounds, aim error {err * Mathf.Rad2Deg:F0} deg";
+            if (pick == null)
+            {
+                g.SoakUnpin();
+                Debug.Log($"[GOLIATH b48] SOAK magnet {i + 1}/20: {geo} -> MISSED (geometry: pinch {p.ToString("F3")}, palm {palm.ToString("F3")}, eye {eye.ToString("F3")}, centre {c.ToString("F3")})");
+                continue;
+            }
+            gd = pick.DistanceTo(p);
+            float t0 = Time.unscaledTime;
+            Take(h, pick, gd, ru, gd > GrabRadiusM, 0.9f, true, false, t0, rh);
+            soakHand = h;
+            float landed = -1f;
+            bool turn = i % 4 == 3 && pick == g;
+            Quaternion w0 = h.Wrist.rotation;
+            float inv = 0f;
+            while (Time.unscaledTime - t0 < (turn ? 1.6f : 0.5f) && h.Held == pick && pick.Alive)
+            {
+                h.Mid = p;
+                float tt = Time.unscaledTime - t0;
+                if (turn && tt > 0.4f) h.Wrist.rotation = w0 * Quaternion.AngleAxis(180f * Mathf.Clamp01((tt - 0.4f) / 0.6f), Vector3.forward);
+                SoakStep(h);
+                yield return null;
+                if (landed < 0f && !pick.Snapping) landed = Time.unscaledTime - t0;
+                inv = pick.Inverted;
+            }
+            bool ok = pick == g && landed >= 0f;
+            if (ok) captured++;
+            if (rh.G == pick && rh.Ray == "magnet") byMagnet++;
+            if (turn) { turnTries++; if (inv > 0.5f) turned++; }
+            worstLand = Mathf.Max(worstLand, landed);
+            Debug.Log($"[GOLIATH b48] SOAK magnet {i + 1}/20: {geo} -> {(pick == g ? "CAPTURED" : "took " + pick.name + " instead")} " +
+                      $"{(rh.G == pick ? $"by the {rh.Ray}" : gd <= GrabRadiusM ? "in reach" : "by the assist")}, in the grip after " +
+                      $"{(landed >= 0f ? (landed * 1000f).ToString("F0") + " ms" : "NEVER")}{(turn ? $"; wrist rolled 180 deg: inverted {inv:F2}" : "")}");
+            if (g != pick) g.SoakUnpin();
+            if (h.Held != null) Let(h, Vector3.zero);
+            soakHand = null;
+            yield return new WaitForSeconds(0.5f);
+        }
+        Destroy(wristGo);
+        Debug.Log($"[GOLIATH b48] SOAK magnet {(captured == 20 ? "PASSED" : "FAILED")}: {captured}/20 captured from arm's reach ({byMagnet} by the magnet), " +
+                  $"slowest into the grip {worstLand * 1000f:F0} ms; turned over by the wrist {turned}/{turnTries}");
     }
 
     // ---------------------------------------------------------------- brief 43: the soak (adb extra goliath_b43)
@@ -1946,11 +2147,18 @@ public class GhostGrab : MonoBehaviour
     {
         if (h.Bubble == null || h.Held == null) return;
         float now = Time.unscaledTime;
-        if (now >= h.NextLineAt && h.Lines != null && h.Lines.Count > 0 && (argue == null || !argue.Owns(h.Held)))
+        float talk = GoliathSettings.Talkative; // brief 48: the gear's HOW TALKATIVE (0 silent .. 2 chatty)
+        bool aiOwns = argue != null && argue.Owns(h.Held);
+        if (talk <= 0.01f && !aiOwns)
+        {
+            if (h.Bubble.gameObject.activeSelf) h.Bubble.gameObject.SetActive(false);
+            return;
+        }
+        if (now >= h.NextLineAt && h.Lines != null && h.Lines.Count > 0 && !aiOwns)
         {
             h.Bubble.text = h.Lines[h.Line % h.Lines.Count];
             h.Line++;
-            h.NextLineAt = now + lineEveryS;
+            h.NextLineAt = now + lineEveryS / Mathf.Max(talk, 0.1f);
         }
         Transform head = recognizer != null ? recognizer.Head : null;
         Vector3 at = h.Held.Centre + Vector3.up * (h.Held.HeightM * 0.5f + bubbleGapAtRef * factory.SizeK);

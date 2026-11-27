@@ -58,9 +58,9 @@ public struct RoomSurface
 /// mesh's boundary edges, where a walkable triangle meets a non-walkable one. A safety floor box sits
 /// meshFloorDropM under the scene floor, for holes in the mesh.
 /// Mode "boxes": no room mesh (or it gave no usable spawn edge): the brief 24 box colliders and edges.
-/// Fallback "ring": no permission, no Space Setup, no anchors, or a fetch that fails or times out: Ready stays
-/// false and WaveManager uses its floor ring around the player (1-3 m); ghosts walk on the tracking
-/// floor (y 0) with nothing to climb. A later grant switches to the room on the next spawn.
+/// No room (no permission, no Space Setup, no anchors, or a fetch that fails or times out): Ready stays false
+/// and RoomRead is false. Brief 48: there is NO floor-ring fallback any more; ghosts do not spawn until a room is
+/// read (a later grant switches to it) or the authored ghost world is switched on (WorldMode, mode "world").
 /// </summary>
 public class RoomScene : MonoBehaviour
 {
@@ -164,6 +164,8 @@ public class RoomScene : MonoBehaviour
     readonly List<OVRSemanticLabels.Classification> classBuf = new List<OVRSemanticLabels.Classification>();
     bool meshMode;
     bool depthMode;
+    bool worldRoom;
+    DepthSnap lastDepth; // brief 48: the depth room as last given, replayed when the ghost world is switched off
     string meshWhy = "no scene model";
 
     /// <summary>
@@ -196,12 +198,33 @@ public class RoomScene : MonoBehaviour
     }
 
     /// <summary>True once the room is read and at least one spawn edge exists.</summary>
-    public bool Ready => (state == State.Ready || depthMode) && edges.Count > 0;
+    public bool Ready => (state == State.Ready || depthMode || worldRoom) && edges.Count > 0;
+    /// <summary>Brief 48, the floor rule: the room's surfaces were READ (the scene model gave walls or furniture, the
+    /// depth mesh gave surfaces, or the authored ghost world is on). False means ghosts must NOT spawn: there is no
+    /// floor fallback any more (the integrator gates the spawner and the HUD says "no room read - switch to WORLD").</summary>
+    public bool RoomRead => Ready || WorldMode.On;
+    /// <summary>Brief 48: one line saying why RoomRead is what it is (for the HUD log and the soak).</summary>
+    public string RoomReadWhy
+    {
+        get
+        {
+            if (worldRoom) return $"ghost world: authored terrain, {wallList.Count} walls, {obstacles.Count} furniture, ceiling {(haveCeiling ? "yes" : "no")}";
+            if (Ready)
+                return $"{(meshMode ? "scene mesh" : depthMode ? "depth mesh" : "anchors")}: {wallList.Count} walls, {obstacles.Count} furniture, " +
+                       $"{edges.Count} spawn edges";
+            return $"no room read: 0 surfaces ({anchors.Count} anchors, state {state}, depth {(DepthGaveUp ? "gave up" : "reading")}, " +
+                   $"permission {(denied ? "denied" : asked ? "asked" : "pending")}); no floor spawn, switch to WORLD";
+        }
+    }
+    /// <summary>Brief 48: the authored ghost world (WorldMode) is the room.</summary>
+    public bool WorldRoom => worldRoom;
+    /// <summary>Brief 48: the real room (anchors, scene mesh or depth) is the room: Ready and not the ghost world.</summary>
+    public bool RealReady => Ready && !worldRoom;
     public float FloorY { get; private set; }
     public int EdgeCount => edges.Count;
     public int ObstacleCount => obstacles.Count;
-    /// <summary>"mesh", "boxes", "depth" (brief 42) or "ring": for the log and the report.</summary>
-    public string Source => Ready ? (meshMode ? "mesh" : depthMode ? "depth" : "boxes") : "ring";
+    /// <summary>"mesh", "boxes", "depth" (brief 42), "world" (brief 48) or "none": for the log and the report.</summary>
+    public string Source => Ready ? (worldRoom ? "world" : meshMode ? "mesh" : depthMode ? "depth" : "boxes") : "none";
     public bool MeshMode => Ready && meshMode;
     /// <summary>Brief 42: the room came from the Depth API's live reconstruction, not the scene model.</summary>
     public bool DepthMode => Ready && depthMode;
@@ -247,8 +270,8 @@ public class RoomScene : MonoBehaviour
             OrbLine($"t={Time.realtimeSinceStartup:F1} s");
         }
         if (!roomLogged && Time.realtimeSinceStartup > 20f)
-            RoomLine("ring", $"still {state} after 20 s (permission {(denied ? "denied" : asked ? "asked" : "not asked")}, " +
-                             $"{anchors.Count} anchors fetched, {pendingLocates} locates pending): the ring until it resolves");
+            RoomLine("none", $"still {state} after 20 s (permission {(denied ? "denied" : asked ? "asked" : "not asked")}, " +
+                             $"{anchors.Count} anchors fetched, {pendingLocates} locates pending): no room read, no spawns until it resolves");
         switch (state)
         {
             case State.WaitingPermission:
@@ -298,8 +321,8 @@ public class RoomScene : MonoBehaviour
     {
         denied = true;
         NoScanWhy = why;
-        Debug.Log("RoomScene: " + why + ". No room scan: floor only (the HUD says so). A later grant reads the room.");
-        RoomLine("ring", "spatial data permission: " + why);
+        Debug.Log("RoomScene: " + why + ". No room read (no floor spawning; the HUD offers WORLD). A later grant reads the room.");
+        RoomLine("none", "spatial data permission: " + why);
     }
 
     // Brief 42, the root cause to the metal: every fetch logs the permission state at the call, the exact call, its
@@ -358,6 +381,17 @@ public class RoomScene : MonoBehaviour
         nextPoll = 0f;
     }
 
+    // Brief 48, the room-read root cause. The old call put three component types in ONE FetchOptions.ComponentTypes
+    // (Bounded2D, Bounded3D, TriangleMesh). The SDK doc says the types are OR'd, but OVRAnchor.FetchOptions.DiscoverSpaces
+    // turns each into its own SpaceDiscoveryFilterType.Component filter and the runtime (xrDiscoverSpacesMETA) applies
+    // the filters together: an anchor must carry ALL three components, and no scene anchor does (a wall is 2D, a couch
+    // is 3D, only the scene mesh has a triangle mesh). Every Meta sample queries ONE component per call
+    // (SingleComponentType) instead. So the permission, the Space Setup data (17 anchors) and the pose reads were fine;
+    // the query was an AND of three. Fix: one single-type fetch per component, merged by UUID.
+    static readonly Type[] FetchTypes = { typeof(OVRBounded2D), typeof(OVRBounded3D), typeof(OVRTriangleMesh) };
+    readonly HashSet<Guid> fetchSeen = new HashSet<Guid>();
+    string fetchParts = "";
+
     void Fetch()
     {
         state = State.Fetching;
@@ -365,42 +399,104 @@ public class RoomScene : MonoBehaviour
         fetchAt = Time.realtimeSinceStartup;
         string perm = PermState();
         Debug.Log($"[GOLIATH room] fetch #{k} at t={fetchAt:F1} s: {perm}; call OVRAnchor.FetchAnchorsAsync(list, FetchOptions " +
-                  "{ ComponentTypes = OVRBounded2D | OVRBounded3D | OVRTriangleMesh }) -> OVRPlugin.DiscoverSpaces (xrDiscoverSpacesMETA)");
+                  "{ SingleComponentType = OVRBounded2D, then OVRBounded3D, then OVRTriangleMesh }) merged by uuid " +
+                  "(brief 48: one component per query, never several in one: the runtime ANDs the filters)");
+        anchors.Clear();
+        fetchSeen.Clear();
+        fetchParts = "";
+        FetchStep(k, 0);
+    }
+
+    void FetchStep(int k, int i)
+    {
+        if (i >= FetchTypes.Length)
+        {
+            FetchDone(k);
+            return;
+        }
         try
         {
-            var options = new OVRAnchor.FetchOptions
+            var part = new List<OVRAnchor>();
+            Type t = FetchTypes[i];
+            OVRAnchor.FetchAnchorsAsync(part, new OVRAnchor.FetchOptions { SingleComponentType = t }).ContinueWith(result =>
             {
-                ComponentTypes = new[] { typeof(OVRBounded2D), typeof(OVRBounded3D), typeof(OVRTriangleMesh) },
-            };
-            OVRAnchor.FetchAnchorsAsync(anchors, options).ContinueWith(result =>
-            {
-                Debug.Log($"[GOLIATH room] fetch #{k} returned after {(Time.realtimeSinceStartup - fetchAt) * 1000f:F0} ms: status {result.Status} " +
-                          $"(success {result.Success}), {anchors.Count} anchors with a 2D/3D bound or a mesh; at return: {PermState()}");
-                Unfiltered(k);
-                // Brief 34: never open Space Setup by itself. The scan offer (ScanOffer) asks; the player pinches
-                // the cog to choose it. Until then the game plays on the depth room (brief 42) or the ring.
-                if (!result.Success || anchors.Count == 0)
-                {
-                    if (retriesUsed < fetchRetries)
+                int added = 0;
+                foreach (OVRAnchor a in part)
+                    if (fetchSeen.Add(a.Uuid))
                     {
-                        retriesUsed++;
-                        Debug.Log($"[GOLIATH room] fetch #{k}: nothing read; retry {retriesUsed}/{fetchRetries} in {fetchRetryS:F0} s " +
-                                  "(the depth room builds meanwhile)");
-                        state = State.WaitingPermission;
-                        nextPoll = Time.unscaledTime + fetchRetryS;
-                        return;
+                        anchors.Add(a);
+                        added++;
                     }
-                    Fail("no scene anchors (fetch " + result.Status + ", " + anchors.Count + " anchors after " + fetchN +
-                         " fetches): the depth room or the scan offer, the ring only if both fail");
-                    return;
-                }
-                Locate();
+                fetchParts += $"{t.Name} {part.Count} ({result.Status}{(added < part.Count ? ", " + (part.Count - added) + " duplicate" : "")}) ";
+                FetchStep(k, i + 1);
             });
         }
         catch (Exception e)
         {
             Fail("fetch threw " + e.Message);
         }
+    }
+
+    /// <summary>Brief 48: the fetch result with counts per semantic label, then the old retry/locate flow.</summary>
+    void FetchDone(int k)
+    {
+        Debug.Log($"[GOLIATH room] fetch #{k} returned after {(Time.realtimeSinceStartup - fetchAt) * 1000f:F0} ms: " +
+                  $"{anchors.Count} anchors [{fetchParts.TrimEnd()}]; at return: {PermState()}");
+        LabelCounts(k);
+        Unfiltered(k);
+        // Brief 34: never open Space Setup by itself. The scan offer (ScanOffer) asks; the player pinches
+        // the cog to choose it. Until then the game plays on the depth room (brief 42) or the ghost world.
+        if (anchors.Count == 0)
+        {
+            if (retriesUsed < fetchRetries)
+            {
+                retriesUsed++;
+                Debug.Log($"[GOLIATH room] fetch #{k}: nothing read; retry {retriesUsed}/{fetchRetries} in {fetchRetryS:F0} s " +
+                          "(the depth room builds meanwhile)");
+                state = State.WaitingPermission;
+                nextPoll = Time.unscaledTime + fetchRetryS;
+                return;
+            }
+            Fail("no scene anchors (" + fetchParts.TrimEnd() + " after " + fetchN +
+                 " fetches): the depth room or the scan offer; no floor spawning if both fail (WORLD is the fallback)");
+            return;
+        }
+        Locate();
+    }
+
+    /// <summary>Brief 48: how many fetched anchors carry each semantic label (floor, wall face, couch, table, ...),
+    /// read before they are located, so a zero or a surprise is visible in the log.</summary>
+    void LabelCounts(int k)
+    {
+        var counts = new Dictionary<string, int>();
+        int unlabelled = 0;
+        foreach (OVRAnchor a in anchors)
+        {
+            try
+            {
+                if (!a.TryGetComponent(out OVRSemanticLabels sl) || !sl.IsEnabled)
+                {
+                    unlabelled++;
+                    continue;
+                }
+                sl.GetClassifications(classBuf);
+                if (classBuf.Count == 0) unlabelled++;
+                foreach (OVRSemanticLabels.Classification c in classBuf)
+                {
+                    string n = c.ToString();
+                    counts.TryGetValue(n, out int v);
+                    counts[n] = v + 1;
+                }
+            }
+            catch (Exception)
+            {
+                unlabelled++;
+            }
+        }
+        var sb = new System.Text.StringBuilder($"[GOLIATH room] fetch #{k} labels:");
+        foreach (var kv in counts) sb.Append($" {kv.Key} {kv.Value},");
+        sb.Append($" unlabelled {unlabelled} (of {anchors.Count})");
+        Debug.Log(sb.ToString());
     }
 
     /// <summary>Brief 42: the same query with no filter at all, logged next to the filtered one: if this finds
@@ -501,8 +597,8 @@ public class RoomScene : MonoBehaviour
     {
         state = State.Failed;
         NoScanWhy = why;
-        Debug.Log("RoomScene: " + why + (depthMode ? ". The depth room stays." : ". The depth room, else the floor ring."));
-        RoomLine(depthMode ? "depth" : "ring", why);
+        Debug.Log("RoomScene: " + why + (depthMode ? ". The depth room stays." : ". The depth room, else no room read (no floor spawn)."));
+        RoomLine(depthMode ? "depth" : "none", why);
     }
 
     // --- reading the room -------------------------------------------------------------------------
@@ -586,6 +682,13 @@ public class RoomScene : MonoBehaviour
 
     void Build()
     {
+        if (worldRoom)
+        {
+            // the ghost world is the room: keep the fetched anchors; ClearWorld builds them when WORLD goes off
+            state = State.Ready;
+            Debug.Log($"[GOLIATH world] {anchors.Count} anchors read while the ghost world is on: kept for the way back");
+            return;
+        }
         if (roomLogged) ClearRoom();
         Transform space = TrackingSpace();
         var planes = new List<ScenePlane>();
@@ -720,8 +823,8 @@ public class RoomScene : MonoBehaviour
               $"{edges.Count} spawn edges from the mesh's walkable boundaries (the box model had {boxEdges})."
             : $"RoomScene: MODE boxes ({meshWhy}). Colliders: floor + {walls.Count} walls + {obstacles.Count} " +
               $"furniture boxes on layer {Layer}; {edges.Count} spawn edges.");
-        if (edges.Count == 0) Debug.Log("RoomScene: no walls or furniture in the scene model; spawning from the floor ring.");
-        RoomLine(meshMode ? "mesh" : edges.Count > 0 ? "boxes" : "ring",
+        if (edges.Count == 0) Debug.Log("RoomScene: no walls or furniture in the scene model: RoomRead stays false, no floor spawning (brief 48).");
+        RoomLine(meshMode ? "mesh" : edges.Count > 0 ? "boxes" : "none",
                  $"{planes.Count} planes, {volumes.Count} volumes, {meshes.Count} room meshes, ceiling {(haveCeiling ? ceilingY.ToString("F2") : "none")}");
         Debug.Log($"[GOLIATH scan] room read: {anchors.Count} anchors, floor {(haveFloor ? "yes" : "no")}, {walls.Count} walls, " +
                   $"{obstacles.Count} furniture, ceiling {(haveCeiling ? "yes" : "no")}: playing with what made it in");
@@ -796,13 +899,53 @@ public class RoomScene : MonoBehaviour
     /// </summary>
     public bool ApplyDepth(float floorY, List<DepthWall> walls, bool ceiling, float ceilY, List<DepthTop> tops, string detail)
     {
+        if (walls.Count == 0 && tops.Count == 0) return false;
+        // brief 48: remembered either way, replayed by ClearWorld when the ghost world is switched off
+        lastDepth = new DepthSnap { FloorY = floorY, Walls = new List<DepthWall>(walls), Ceiling = ceiling, CeilY = ceilY, Tops = new List<DepthTop>(tops), Detail = detail };
+        if (worldRoom)
+        {
+            Debug.Log($"[GOLIATH world] depth room kept for the way back ({detail})");
+            return true;
+        }
         if (state == State.Ready && anchors.Count > 0 && !ForceDepth)
         {
             Debug.Log($"[GOLIATH room] depth room not applied: the scene model's {anchors.Count} anchors are the room ({detail})");
             return false;
         }
-        if (walls.Count == 0 && tops.Count == 0) return false;
-        if (roomLogged) ClearRoom();
+        var boxes = new List<WorldBox>(tops.Count);
+        foreach (DepthTop t in tops)
+            boxes.Add(new WorldBox { C = 0.5f * (t.Min + t.Max), Yaw = 0f, Half = 0.5f * (t.Max - t.Min), Top = t.Top, Label = SurfaceLabel.Other });
+        SetRoom(floorY, walls, ceiling, ceilY, boxes);
+        depthMode = true;
+        RoomLine("depth", detail);
+        return true;
+    }
+
+    /// <summary>Brief 48: one authored box of the ghost world (a pew, a step, an altar, a plinth): a footprint rotated
+    /// by Yaw (radians, about +y, in world xz) with half extents, and the height of its top.</summary>
+    public struct WorldBox
+    {
+        public Vector2 C;
+        public float Yaw;
+        public Vector2 Half;
+        public float Top;
+        public SurfaceLabel Label;
+    }
+
+    struct DepthSnap
+    {
+        public float FloorY, CeilY;
+        public bool Ceiling;
+        public List<DepthWall> Walls;
+        public List<DepthTop> Tops;
+        public string Detail;
+    }
+
+    /// <summary>Shared by the depth room and the ghost world: replaces the room with these walls, ceiling and boxes
+    /// (obstacles, colliders, spawn edges). Mesh, depth and world flags are the caller's.</summary>
+    void SetRoom(float floorY, List<DepthWall> walls, bool ceiling, float ceilY, List<WorldBox> boxes)
+    {
+        ClearRoom();
         obstacles.Clear();
         art.Clear();
         FloorY = floorY;
@@ -810,28 +953,71 @@ public class RoomScene : MonoBehaviour
         ceilingY = ceilY;
         var list = new List<Wall>(walls.Count);
         foreach (DepthWall w in walls) list.Add(new Wall { A = w.A, B = w.B, Normal = w.Normal, Height = w.Height });
-        foreach (DepthTop t in tops)
+        foreach (WorldBox t in boxes)
         {
-            Vector2 c = 0.5f * (t.Min + t.Max);
+            var u = new Vector2(Mathf.Cos(t.Yaw), Mathf.Sin(t.Yaw));
             obstacles.Add(new Obstacle
             {
-                C = c,
-                U = Vector2.right,
-                V = Vector2.up,
-                Hu = Mathf.Max(0.5f * (t.Max.x - t.Min.x), 0.04f),
-                Hv = Mathf.Max(0.5f * (t.Max.y - t.Min.y), 0.04f),
+                C = t.C,
+                U = u,
+                V = new Vector2(-u.y, u.x), // BuildColliders: LookRotation(V) has its local x along U
+                Hu = Mathf.Max(t.Half.x, 0.04f),
+                Hv = Mathf.Max(t.Half.y, 0.04f),
                 Top = t.Top,
-                Label = SurfaceLabel.Other,
+                Label = t.Label,
             });
         }
         wallList.Clear();
         wallList.AddRange(list);
         MakeEdges(list);
         meshMode = false;
-        depthMode = true;
+        depthMode = false;
         BuildColliders(list);
-        RoomLine("depth", detail);
+    }
+
+    /// <summary>
+    /// Brief 48, the ghost world: WorldMode's authored cathedral becomes the room (walls, ceiling, pews, steps, altar,
+    /// plinths as obstacles; the same colliders and spawn edges the scene model makes), whatever was read before is
+    /// kept for ClearWorld. False when it has no wall to spawn at.
+    /// </summary>
+    public bool ApplyWorld(float floorY, List<DepthWall> walls, bool ceiling, float ceilY, List<WorldBox> boxes, string detail)
+    {
+        if (walls.Count == 0 && boxes.Count == 0) return false;
+        SetRoom(floorY, walls, ceiling, ceilY, boxes);
+        worldRoom = true;
+        string census = $"{walls.Count} walls, {(ceiling ? "ceiling " + (ceilY - floorY).ToString("F1") + " m, " : "")}{boxes.Count} boxes (furniture), {edges.Count} spawn edges";
+        Debug.Log($"[GOLIATH room] world: authored surface set - {census} - {detail}");
+        RoomLine("world", detail + "; " + census);
         return true;
+    }
+
+    /// <summary>Brief 48: the ghost world went off: the real room comes back (anchors rebuilt from the kept fetch, else
+    /// the last depth room replayed, else nothing: RoomRead false and the spawner paused).</summary>
+    public void ClearWorld(string why)
+    {
+        if (!worldRoom) return;
+        worldRoom = false;
+        ClearRoom();
+        obstacles.Clear();
+        wallList.Clear();
+        edges.Clear();
+        haveCeiling = false;
+        meshMode = false;
+        depthMode = false;
+        if (anchors.Count > 0 && state == State.Ready)
+        {
+            Build();
+            Debug.Log($"[GOLIATH room] world off ({why}): the scene model rebuilt, {wallList.Count} walls, {obstacles.Count} furniture, ready {Ready}");
+        }
+        else if (lastDepth.Walls != null && ApplyDepth(lastDepth.FloorY, lastDepth.Walls, lastDepth.Ceiling, lastDepth.CeilY, lastDepth.Tops, lastDepth.Detail))
+        {
+            Debug.Log($"[GOLIATH room] world off ({why}): the depth room replayed, {wallList.Count} walls, {obstacles.Count} tops");
+        }
+        else
+        {
+            FloorY = TrackingFloorY;
+            Debug.Log($"[GOLIATH room] world off ({why}): no real room to restore; RoomRead false (no floor spawning)");
+        }
     }
 
     /// <summary>Brief 42, the floor is lava: the nearest point ON a wall (on its plane, at floor height, 5 mm off it)
