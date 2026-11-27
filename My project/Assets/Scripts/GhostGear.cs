@@ -30,8 +30,6 @@ public class GhostGear : MonoBehaviour
     const float CogPokeSlack = 0.02f;      // a fingertip this far outside the cog's drawn edge still pokes it
     const float CogRearm = 0.045f;         // ...and must leave this far before it can poke again
     const float RimHoldS = 0.5f;           // pinch-hold the cog this long to move it
-    const float CogRecallDeg = 70f;
-    const float CogRecallM = 1.0f;
     const float Capture = 0.02f;           // a fingertip within this of a control's drawn bounds counts
     const float PressZ = -0.002f;          // fingertip depth (metres, + away from the player) at which a push registers
     const float ReleaseZ = -0.012f;        // pulled back past this, the push is over
@@ -46,7 +44,9 @@ public class GhostGear : MonoBehaviour
     const float MaxSpeedMul = 2f;
     const float LabelPx = 14f;
     const float GrabStrength = 0.8f, ReleaseStrength = 0.4f, ProxPinchM = 0.02f, ProxReleaseM = 0.035f;
-    static readonly Vector3 CogAnchorOffset = new Vector3(0.42f, 0.2f, 0.3f); // ahead, left, down from the eye
+    // Brief 51 (the founder: "the gear constantly change place, it should stay to the left of the user and not moving
+    // around"): anchored ONCE at launch at the player's left, about arm height; only the player's own rim drag moves it.
+    static readonly Vector3 CogAnchorOffset = new Vector3(0.24f, 0.4f, 0.45f); // ahead, left, down from the eye
     static readonly Color CogColor = new Color(0.92f, 0.86f, 0.72f, 1f);
     static readonly Color CapIdle = new Color(0.55f, 0.66f, 0.62f, 0.96f);
     static readonly Color CapOn = new Color(0.9f, 0.75f, 0.3f, 0.97f);
@@ -112,14 +112,15 @@ public class GhostGear : MonoBehaviour
     Texture2D ringTex;
     Ctl cSize, cSpeed, cTalk, cScan, cMR, cWorld, cReal, cGhost, cOff;
     bool open, built, placed, userMoved, soaking;
-    float lastTouch, nextDiscovery, spin, glideT = -1f, cogFlashAt = -1e9f, nextRefresh;
-    Vector3 cogAt, cogTo;
+    float lastTouch, nextDiscovery, spin, cogFlashAt = -1e9f, nextRefresh;
+    Vector3 cogAt;
     HandState mover;
     int presses;
     bool lastNoRoom;
 
     void Awake()
     {
+        Instance = this;
         factory = GetComponent<GhostFactory>();
         juice = GetComponent<KillJuice>();
         recognizer = GetComponent<FlickRecognizer>();
@@ -215,9 +216,39 @@ public class GhostGear : MonoBehaviour
         cGhost.IsOn = () => RealHands.Look == HandLook.Ghost;
         cOff.IsOn = () => RealHands.Look == HandLook.Off;
 
+        // Brief 51: the help card over the panel: the kill menu, always there when the gear is open
+        GameObject hb = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        Plain(hb);
+        hb.name = "Gear Help Board";
+        hb.transform.SetParent(panel, false);
+        hb.transform.localPosition = new Vector3(0f, 0.25f, CapDepth + 0.006f);
+        hb.transform.localScale = new Vector3(0.32f, 0.14f, 0.004f);
+        hb.GetComponent<Renderer>().sharedMaterial = NewMat(BoardColor, 3099);
+        helpText = juice.MakeText("Gear Help", panel, HelpInk, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
+        OnTop(helpText);
+        helpText.transform.localPosition = new Vector3(0f, 0.25f, -0.004f);
+        helpText.rectTransform.sizeDelta = new Vector2(0.3f, 0.13f);
+        helpText.textWrappingMode = TextWrappingModes.Normal;
+        helpText.enableAutoSizing = true; // the largest size that fits the card (SetOpen sets the ceiling for the depth)
+        helpText.text = HelpCard;
+
         ringTex = RingTexture();
         panel.gameObject.SetActive(false);
         built = true;
+    }
+
+    /// <summary>Brief 51: the kill menu on the gear's help card (the brief's verb list).</summary>
+    public const string HelpCard = "YOUR HANDS\ngrab \u00b7 slap \u00b7 clap \u00b7 squish \u00b7 throw \u00b7 bubble\n" +
+                                   "black hole \u00b7 tornado \u00b7 galaxy \u00b7 garlic \u00b7 cross\n" +
+                                   "circle on a surface = a black hole (10 s)";
+    static readonly Color HelpInk = new Color(0.9f, 0.95f, 0.88f, 1f);
+    TextMeshPro helpText;
+
+    /// <summary>Brief 51, "the panel's labels do not render" (brief 48's photos): TMP draws at queue 3000, the caps and the
+    /// board (transparent, no depth write) at 3099-3100 painted over every word. The labels now draw after them.</summary>
+    static void OnTop(TextMeshPro t)
+    {
+        if (t != null && t.fontMaterial != null) t.fontMaterial.renderQueue = 3110;
     }
 
     Ctl AddButton(string name, string label, float x, float y, float hw, System.Action act)
@@ -231,6 +262,7 @@ public class GhostGear : MonoBehaviour
         cap.GetComponent<Renderer>().sharedMaterial = c.Mat;
         c.Cap = cap.transform;
         c.Label = juice.MakeText("Gear " + name + " label", panel, InkColor, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
+        OnTop(c.Label);
         c.Label.text = label;
         Geom(c, x, hw);
         ctls.Add(c);
@@ -262,6 +294,7 @@ public class GhostGear : MonoBehaviour
         kn.GetComponent<Renderer>().sharedMaterial = NewMat(KnobColor, 3102);
         c.Knob = kn.transform;
         c.Label = juice.MakeText("Gear " + name + " label", panel, InkColor, TextAlignmentOptions.Left, new Vector2(0f, 0.5f));
+        OnTop(c.Label);
         Geom(c, 0f, c.Hw);
         ctls.Add(c);
         return c;
@@ -315,41 +348,33 @@ public class GhostGear : MonoBehaviour
         {
             placed = true;
             cogAt = AnchorFor(head);
+            Vector3 af = head.forward;
+            af.y = 0f;
+            anchorFwd = af.sqrMagnitude > 1e-6f ? af.normalized : Vector3.forward;
             Debug.Log($"[GOLIATH gear] the cog is anchored in the world {CogAnchorOffset.x * 100f:F0} cm ahead, {CogAnchorOffset.y * 100f:F0} cm left, " +
                       $"{CogAnchorOffset.z * 100f:F0} cm under the eyes, at {cogAt.ToString("F2")}; poke it with a fingertip, or pinch-hold its rim to move it");
         }
-        if (mover != null)
-        {
-            glideT = -1f;
-            cog.position = cogAt;
-            return;
-        }
-        Vector3 to = cogAt - head.position;
-        Vector3 flat = new Vector3(to.x, 0f, to.z);
-        Vector3 gaze = new Vector3(head.forward.x, 0f, head.forward.z);
-        bool lost = userMoved
-            ? to.magnitude > 2.5f
-            : to.magnitude > CogRecallM || (gaze.sqrMagnitude > 1e-6f && Vector3.Angle(gaze, flat) > CogRecallDeg);
-        if (glideT < 0f && lost && !open)
-        {
-            glideT = 0f;
-            cogTo = AnchorFor(head);
-            userMoved = false;
-        }
-        if (glideT >= 0f)
-        {
-            glideT += Time.unscaledDeltaTime / 0.4f;
-            float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(glideT));
-            Vector3 p = Vector3.Lerp(cogAt, cogTo, k);
-            if (glideT >= 1f)
-            {
-                cogAt = cogTo;
-                glideT = -1f;
-                p = cogAt;
-            }
-            cog.position = p;
-        }
-        else cog.position = cogAt;
+        // brief 51: no recall, no glide: it never wanders on its own (brief 48's look-away recall moved it on every turn)
+        cog.position = cogAt;
+    }
+
+    /// <summary>Brief 51: the anchor's facing (the player's forward at launch), for the ward rack beside the cog.</summary>
+    Vector3 anchorFwd = Vector3.forward;
+
+    /// <summary>Brief 51: the gear, once anchored (the ward rack stands under it).</summary>
+    public static GhostGear Instance { get; private set; }
+    public bool Anchored => placed;
+    public Vector3 CogAt => cogAt;
+
+    /// <summary>Brief 51: the ward rack's two slots, under the cog toward the player's centre line: the garlic then the cross.</summary>
+    public bool RackSlots(out Vector3 garlic, out Vector3 cross, out float yawDeg)
+    {
+        Vector3 right = Vector3.Cross(Vector3.up, anchorFwd);
+        Vector3 basePt = cogAt + Vector3.down * 0.11f + right * 0.05f;
+        garlic = basePt - right * 0.045f;
+        cross = basePt + right * 0.045f;
+        yawDeg = Mathf.Atan2(anchorFwd.x, anchorFwd.z) * Mathf.Rad2Deg;
+        return placed;
     }
 
     void ToggleFromCog(Vector3 at, string who)
@@ -391,7 +416,7 @@ public class GhostGear : MonoBehaviour
             if (hands[i].Tracked) anyTracked = true;
         }
 
-        bool cogOn = anyTracked || placed;
+        bool cogOn = anyTracked || placed || Time.timeSinceLevelLoad > 1.5f; // brief 51: anchored at launch (the rack lives under it)
         if (cog.gameObject.activeSelf != cogOn) cog.gameObject.SetActive(cogOn);
         if (cogOn)
         {
@@ -479,9 +504,9 @@ public class GhostGear : MonoBehaviour
             {
                 h.Moving = false;
                 mover = null;
-                userMoved = true;
-                Debug.Log($"[GOLIATH gear] t={now:F2}: the gear is MOVED: new anchor {cogAt.ToString("F2")} " +
+                Debug.Log($"[GOLIATH gear] t={now:F2}: the gear is MOVED{(userMoved ? " again" : "")} by the player: new anchor {cogAt.ToString("F2")} " +
                           $"({Vector3.Distance(cogAt, recognizer.Head.position):F2} m from the eye)");
+                userMoved = true;
             }
             else if (h.CogHold >= 0f && near) ToggleFromCog(h.Mid, h.Who + " (pinch)");
             h.CogHold = -1f;
@@ -666,6 +691,11 @@ public class GhostGear : MonoBehaviour
             for (int i = 0; i < ctls.Count; i++)
             {
                 ctls[i].Label.fontSize = juice.FontSizeFor(LabelPx, depth);
+                if (helpText != null)
+                {
+                    helpText.fontSizeMax = juice.FontSizeFor(LabelPx, depth);
+                    helpText.fontSizeMin = helpText.fontSizeMax * 0.35f;
+                }
                 ctls[i].ShownT = -1f;
                 ctls[i].Downer = null;
                 ctls[i].Dragger = null;

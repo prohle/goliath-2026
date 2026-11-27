@@ -31,6 +31,15 @@ public static class Bestiary
     }
 
     [Serializable]
+    public class Text
+    {
+        public string appearance;
+        public string colour;
+        public string movement;
+        public string death;
+    }
+
+    [Serializable]
     public class Record
     {
         public int id;
@@ -44,6 +53,8 @@ public static class Bestiary
         public float size = 1f;
         public int hp = 1;
         public float speed = 1f;
+        // Brief 28: the designed prose (the local AI's persona reads it).
+        public Text text;
         // Brief 29: the lie it tells about its death, and the truth that breaks its smugness.
         public string excuse;
         public string callout;
@@ -52,6 +63,14 @@ public static class Bestiary
         public bool archer;
         // Brief 32: "broom" (the witch) or "hop" (the jack-o'-lantern); empty = walks on its body.
         public string locomotion;
+        // Brief 49, story mode: the featured ghosts (two per setting; 0 = not featured) carry a history
+        // (told in the setting's beat, their taunts and their persona), the truth they confess upside down,
+        // and their own taunts.
+        public int featured;
+        public string[] backstory;
+        public string confession;
+        public string[] taunts;
+        public bool Featured => featured > 0 && backstory != null && backstory.Length > 0;
         /// <summary>Brief 29: the five mini-bosses are always smug.</summary>
         public bool MiniBoss => id >= 91 && id <= 95;
     }

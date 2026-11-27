@@ -126,6 +126,13 @@ public class FrameStats : MonoBehaviour
                 }
                 // Brief 48: -e goliath_b48 1: the batch soak (magnet 20, mosquito slaps 20, the bubble's full cycle, both
                 // spells, every menu control 20/20, the ghost world and the hands), then the Director plays on for the soak
+                // Brief 51: -e goliath_b51 1: the clarity soak (desync, approach census, objective, coaching once each, the ward
+                // rack + both effects, the drawn black hole's full cycle, the SFX audit table); -e goliath_coach reset alone
+                // forgets which coaching lines were shown.
+                string b51 = intent.Call<string>("getStringExtra", "goliath_b51");
+                if (!string.IsNullOrEmpty(b51)) StartCoroutine(B51());
+                string coach = intent.Call<string>("getStringExtra", "goliath_coach");
+                if (coach == "reset") GameManager.ResetCoaching();
                 string b48 = intent.Call<string>("getStringExtra", "goliath_b48");
                 if (!string.IsNullOrEmpty(b48)) StartCoroutine(B48());
                 string b48w = intent.Call<string>("getStringExtra", "goliath_b48world");
@@ -329,6 +336,93 @@ public class FrameStats : MonoBehaviour
         GoliathSettings.SoakIsolate = false;
         Debug.Log($"[GOLIATH b48] SOAK batch done: unfilled fair pinches {GhostGrab.Misses}, magnet takes {GhostGrab.MagnetTakes}, " +
                   $"mosquito slaps {HandSmash.SlapKills}, world {WorldMode.On}, hands {RealHands.Look}; the Director plays on");
+    }
+
+    /// <summary>Brief 51, the clarity soak. Every check logs PASSED or FAILED under "[GOLIATH b51]"; SHOT lines mark the photos.</summary>
+    System.Collections.IEnumerator B51()
+    {
+        GameManager.ResetCoaching();
+        yield return new WaitForSecondsRealtime(6f);
+        GameManager game = GetComponent<GameManager>();
+        GhostFactory f = GetComponent<GhostFactory>();
+        RoomScene room = GetComponent<RoomScene>();
+        WorldMode world = GetComponent<WorldMode>();
+        GoliathSettings.SoakIsolate = true;
+        if (game != null && !game.IsPlaying) game.Soak(1);
+        float t0 = Time.unscaledTime;
+        while (Time.unscaledTime - t0 < 30f && Alive(f) < 4) yield return new WaitForSecondsRealtime(0.5f);
+        if (Alive(f) < 3 && world != null && !WorldMode.On)
+        {
+            Debug.Log("[GOLIATH b51] SOAK: too few ghosts in MR (no room read here): the ghost world carries the soak");
+            world.SetOn(true, "soak b51: no room read in MR");
+            t0 = Time.unscaledTime;
+            while (Time.unscaledTime - t0 < 30f && Alive(f) < 4) yield return new WaitForSecondsRealtime(0.5f);
+        }
+        Debug.Log($"[GOLIATH b51] SOAK start: {Alive(f)} alive; room {(room != null ? room.Source : "none")}; objective \"{(game != null ? game.Objective : "")}\"");
+
+        // 1+2. the approach census and the desync, every 5 s for 40 s
+        int insideBest = 0, freeAtBest = 0;
+        for (int k = 0; k < 8; k++)
+        {
+            yield return new WaitForSecondsRealtime(5f);
+            int free = 0, inside = 0, came = 0;
+            var b = new System.Text.StringBuilder();
+            var tempos = new System.Collections.Generic.List<float>();
+            var phases = new System.Collections.Generic.List<float>();
+            foreach (Ghost g in f.Live)
+            {
+                if (!g.Alive || g.Held || g.Flying || g.Entombed || g.Trapped || g.Burrowing) continue;
+                free++;
+                Vector3 d = g.Centre - f.HeadWorld;
+                float flat = Mathf.Sqrt(d.x * d.x + d.z * d.z);
+                if (flat <= f.ArmReachM) inside++;
+                if (g.CameToYou) came++;
+                tempos.Add(g.Tempo);
+                phases.Add(g.GaitPhase);
+                b.Append($" {g.name} {g.Stratum} {flat:F2} m (tempo {g.Tempo:F2}, gait {g.GaitPhase:F2});");
+            }
+            if (free > 0 && inside * freeAtBest >= insideBest * free) { insideBest = inside; freeAtBest = free; }
+            Debug.Log($"[GOLIATH b51] approach census {k + 1}/8 at {5 * (k + 1)} s: {inside}/{free} free ghosts inside the {f.ArmReachM:F2} m arm reach, {came} came off their surface:{b}");
+            if (k == 3)
+            {
+                float minDt = 9f, minDp = 9f;
+                for (int i = 0; i < tempos.Count; i++)
+                    for (int j = i + 1; j < tempos.Count; j++)
+                    {
+                        minDt = Mathf.Min(minDt, Mathf.Abs(tempos[i] - tempos[j]));
+                        float dp = Mathf.Abs(phases[i] - phases[j]);
+                        minDp = Mathf.Min(minDp, Mathf.Min(dp, 1f - dp));
+                    }
+                Debug.Log("[GOLIATH b51] SOAK SHOT desync now: the ghosts mid-move");
+                Debug.Log(tempos.Count >= 2 && minDt > 0.005f
+                    ? $"[GOLIATH b51] desync PASSED: {tempos.Count} ghosts, the closest two tempos differ by {minDt:F3}, the closest gait phases by {minDp:F2} (no shared beat)"
+                    : $"[GOLIATH b51] desync FAILED: {tempos.Count} ghosts, min tempo gap {minDt:F3}");
+            }
+        }
+        Debug.Log(freeAtBest > 0 && insideBest == freeAtBest
+            ? $"[GOLIATH b51] approach PASSED: at best {insideBest}/{freeAtBest} free ghosts inside arm reach"
+            : $"[GOLIATH b51] approach FAILED: at best {insideBest}/{freeAtBest} free ghosts inside arm reach");
+        Debug.Log($"[GOLIATH b51] SOAK SHOT objective now: \"{(game != null ? game.Objective : "")}\" (coaching: \"{(game != null ? game.CoachNow : "")}\")");
+
+        // 4. the ward rack and the two effects
+        Wards wards = GetComponent<Wards>();
+        if (wards != null) yield return wards.Soak();
+        yield return new WaitForSecondsRealtime(1f);
+
+        // 5. the drawn black hole
+        Grave grave = GetComponent<Grave>();
+        TrapCircle trap = GetComponent<TrapCircle>();
+        if (grave != null) yield return grave.SoakDrawn(trap);
+
+        // 3. the gear never moved by itself
+        GhostGear gear = GetComponent<GhostGear>();
+        if (gear != null) Debug.Log($"[GOLIATH b51] gear anchored {gear.Anchored} at {gear.CogAt.ToString("F2")} (it never moves by itself: no recall code left)");
+
+        // 7. the coaching lines (each once) and 6. the SFX audit
+        yield return new WaitForSecondsRealtime(20f);
+        if (game != null) Debug.Log($"[GOLIATH b51] coaching: {game.CoachFired}/{GameManager.CoachLines.Length} lines shown once this session; objective \"{game.Objective}\", {game.Kills} kills");
+        if (f.Voices != null) Debug.Log($"[GOLIATH sfx] audit: {f.Voices.AuditLine()} | kill thuds {(game != null ? game.Kills : 0)}");
+        Debug.Log("[GOLIATH b51] SOAK done; the Director plays on");
     }
 
     static int Alive(GhostFactory f)

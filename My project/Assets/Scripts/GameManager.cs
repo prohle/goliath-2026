@@ -67,12 +67,15 @@ public class GameManager : MonoBehaviour
     float guideAt = -1f;
     bool guideDone;
     const float GuideS = 20f;
-    public const string KillMenu = "kill: throw · slap down · clap between palms · fist crush · fist pound · pull apart · grave · bubble";
+    public const string KillMenu = "grab · slap · clap · squish · throw · bubble · black hole · tornado · galaxy · garlic · cross  (the list stays on the gear)"; // brief 51
     RoomScene room;
     bool shownNoScan;
     int attacksUnlogged;
     int shownScore = -1;
     int shownWave = -1;
+    int shownKills = -1, shownCoach = -2;
+    string shownStory;
+    State objState = (State)(-1);
     State shownState = (State)(-1);
     bool shownPrompt;
     bool everGrabbed;
@@ -80,6 +83,99 @@ public class GameManager : MonoBehaviour
     State state = State.Ready;
     int score;
     int attacks; // brief 44: attacks that landed (nothing is lost by them)
+    int kills; // brief 51: the objective line's count
+    float playedAt = -1f;
+
+    // ---------------------------------------------------------------- brief 51: the player always knows what is going on
+
+    /// <summary>Brief 51: story mode's objective line (brief 49 sets it, e.g. "ERADICATE THE DEAD \u2014 7 remain");
+    /// null = endless mode ("SURVIVE \u2014 wave N, X kills").</summary>
+    public static string StoryObjective;
+    public int Kills => kills;
+    public string Objective { get; private set; } = "";
+    /// <summary>Brief 51: the first-minute coaching, one line per mechanic, each shown ONCE (PlayerPrefs), then never again.</summary>
+    public static readonly string[] CoachLines =
+    {
+        "Pinch near a ghost to grab it",
+        "Throw them in the black hole",
+        "Draw a circle on a surface to open a black hole",
+        "Right palm up \u2014 charge the tornado, then throw it",
+        "Left palm up \u2014 the galaxy, then throw it",
+        "Garlic and the cross hang on the rack under the gear",
+    };
+    const int CoachGrab = 0, CoachThrow = 1, CoachCircle = 2, CoachTornado = 3, CoachGalaxy = 4, CoachWards = 5;
+    const float CoachShowS = 4.5f, CoachGapS = 1.5f;
+    readonly float[] coachShownAt = { -1f, -1f, -1f, -1f, -1f, -1f };
+    int coachNow = -1;
+    float coachUntil = -1f, coachNextCheck, coachFreeAt;
+    int coachFired;
+    float heldSince = -1f;
+    /// <summary>Brief 51: coaching lines shown this session (the soak's verdict).</summary>
+    public int CoachFired => coachFired;
+    public string CoachNow => coachNow >= 0 ? CoachLines[coachNow] : "";
+    static string CoachKey(int i) => "goliath.coach." + i;
+
+    /// <summary>Brief 51, the soak (-e goliath_coach reset or the b51 soak): forget which lines were shown.</summary>
+    public static void ResetCoaching()
+    {
+        for (int i = 0; i < CoachLines.Length; i++) PlayerPrefs.DeleteKey(CoachKey(i));
+        PlayerPrefs.Save();
+        Debug.Log($"[GOLIATH coach] reset: all {CoachLines.Length} lines will show once again");
+    }
+
+    bool CoachSeen(int i) => PlayerPrefs.GetInt(CoachKey(i), 0) == 1 || coachShownAt[i] >= 0f;
+
+    void CoachTick(float now)
+    {
+        if (coachNow >= 0 && now >= coachUntil)
+        {
+            coachNow = -1;
+            coachFreeAt = now + CoachGapS;
+        }
+        if (coachNow >= 0 || now < coachFreeAt || now < coachNextCheck) return;
+        coachNextCheck = now + 0.25f;
+        int want = -1;
+        float played = playedAt >= 0f ? now - playedAt : 0f;
+        if (!CoachSeen(CoachGrab) && GhostInReach()) want = CoachGrab;
+        else if (!CoachSeen(CoachThrow) && heldSince >= 0f && now - heldSince > 1f) want = CoachThrow;
+        else if (!CoachSeen(CoachCircle) && state == State.Playing && (kills >= 1 || played > 25f) && (grave == null || grave.DrawnOpened == 0)
+                 && (coachShownAt[CoachThrow] < 0f || now - coachShownAt[CoachThrow] > 6f)) want = CoachCircle;
+        else if (!CoachSeen(CoachTornado) && state == State.Playing && (kills >= 2 || played > 40f)) want = CoachTornado;
+        else if (!CoachSeen(CoachGalaxy) && state == State.Playing && coachShownAt[CoachTornado] >= 0f && now - coachShownAt[CoachTornado] > 15f) want = CoachGalaxy;
+        else if (!CoachSeen(CoachWards) && state == State.Playing && (attacks >= 1 || played > 60f)) want = CoachWards;
+        if (want < 0) return;
+        coachNow = want;
+        coachUntil = now + CoachShowS;
+        coachShownAt[want] = now;
+        coachFired++;
+        PlayerPrefs.SetInt(CoachKey(want), 1);
+        PlayerPrefs.Save();
+        Debug.Log($"[GOLIATH coach] t={now:F2}: line {want + 1}/{CoachLines.Length} shows ONCE: \"{CoachLines[want]}\" ({coachFired} this session)");
+    }
+
+    bool GhostInReach()
+    {
+        Vector3 eye = factory.HeadWorld;
+        float r = factory.ArmReachM + 0.1f;
+        IReadOnlyList<Ghost> live = factory.Live;
+        for (int i = 0; i < live.Count; i++)
+        {
+            Ghost g = live[i];
+            if (!g.Alive || g.Held || g.Entombed || g.Trapped) continue;
+            Vector3 d = g.Centre - eye;
+            if (d.x * d.x + d.z * d.z <= r * r) return true;
+        }
+        return false;
+    }
+
+    void ObjectiveTick()
+    {
+        string o = StoryObjective ?? (state == State.Playing ? $"SURVIVE \u2014 wave {waves.Wave}, {kills} kills" : "SURVIVE \u2014 grab one to begin");
+        if (o == Objective) return;
+        Objective = o;
+        waveText.text = o;
+        Debug.Log($"[GOLIATH objective] t={Time.unscaledTime:F2}: {o}");
+    }
     float popAt = -1e9f;
     bool hudBuilt;
 
@@ -330,6 +426,7 @@ public class GameManager : MonoBehaviour
     public void OnGrab(Ghost g)
     {
         everGrabbed = true; // the prompt has done its job
+        heldSince = Time.unscaledTime; // brief 51: the "throw them in the black hole" line
         if (state == State.Ready)
         {
             Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: first grab ({g.name}): start, {factory.Live.Count} on the board adopted");
@@ -359,6 +456,8 @@ public class GameManager : MonoBehaviour
     {
         score = 0;
         attacks = 0;
+        kills = 0;
+        playedAt = Time.unscaledTime;
         state = State.Playing;
         factory.Frozen = false;
         waves.Begin(adopt);
@@ -380,6 +479,7 @@ public class GameManager : MonoBehaviour
         if (killed.Count == 0) return;
         waves.Killed(Counted(killed));
         Tell(killed);
+        kills += killed.Count;
         score += killed.Count * juice.PointsPerKill;
         popAt = Time.unscaledTime * 1000f;
         juice.Kill(killed);
@@ -413,6 +513,7 @@ public class GameManager : MonoBehaviour
         if (killed.Count == 0) return;
         waves.Killed(Counted(killed));
         Tell(killed);
+        kills += killed.Count;
         score += killed.Count * juice.PointsPerKill;
         popAt = Time.unscaledTime * 1000f;
         juice.Kill(killed, big || mosquito, shakeK);
@@ -498,7 +599,7 @@ public class GameManager : MonoBehaviour
         {
             shownState = state;
             scoreText.gameObject.SetActive(state != State.Ready);
-            waveText.gameObject.SetActive(state == State.Playing);
+            waveText.gameObject.SetActive(true); // brief 51: the objective line, always
             centreText.text = ""; // brief 44: no game over
         }
         if (score != shownScore)
@@ -506,18 +607,24 @@ public class GameManager : MonoBehaviour
             shownScore = score;
             scoreText.SetText("{0}", score);
         }
-        if (waves.Wave != shownWave)
+        if (waves.Wave != shownWave || kills != shownKills || StoryObjective != shownStory || state != objState)
         {
             shownWave = waves.Wave;
-            waveText.SetText("WAVE {0}", waves.Wave);
+            shownKills = kills;
+            shownStory = StoryObjective;
+            objState = state;
+            ObjectiveTick();
         }
+        if (heldSince >= 0f && !AnyHeld()) heldSince = -1f;
+        CoachTick(Time.unscaledTime);
         float pop = juice.PopScale(now - popAt);
         if (scoreText.transform.localScale.x != pop) scoreText.transform.localScale = Vector3.one * pop;
         bool showPrompt = !everGrabbed;
-        if (showPrompt != shownPrompt || messageText.text.Length == 0 && showPrompt)
+        if (showPrompt != shownPrompt || coachNow != shownCoach || messageText.text.Length == 0 && showPrompt)
         {
             shownPrompt = showPrompt;
-            messageText.text = showPrompt ? prompt : "";
+            shownCoach = coachNow;
+            messageText.text = coachNow >= 0 ? CoachLines[coachNow] : showPrompt ? prompt : ""; // brief 51: a coaching line takes the slot
         }
 
         // Brief 48: no room read (no anchors, no depth surfaces, not the ghost world) = no spawns, and the HUD says so
@@ -530,6 +637,14 @@ public class GameManager : MonoBehaviour
         }
 
         Guide();
+    }
+
+    bool AnyHeld()
+    {
+        IReadOnlyList<Ghost> live = factory.Live;
+        for (int i = 0; i < live.Count; i++)
+            if (live[i].Held) return true;
+        return false;
     }
 
     /// <summary>Brief 35: once the wards and the grave are down, say where they are and the kill menu, GuideS seconds.</summary>
@@ -570,9 +685,10 @@ public class GameManager : MonoBehaviour
         scoreText.fontSize = juice.FontSizeFor(hudFontPx, d);
         scoreText.transform.localPosition = new Vector3((halfW - hudRightPx) * m, (halfH - hudTopPx) * m, d);
 
-        waveText = juice.MakeText("HUD Wave", head, hudColor, TextAlignmentOptions.TopRight, new Vector2(1f, 1f));
+        // brief 51: the objective line, top-left ("SURVIVE - wave N, X kills"; story mode: "ERADICATE THE DEAD - N remain")
+        waveText = juice.MakeText("HUD Objective", head, hudColor, TextAlignmentOptions.TopLeft, new Vector2(0f, 1f));
         waveText.fontSize = juice.FontSizeFor(hudFontPx, d);
-        waveText.transform.localPosition = new Vector3((halfW - hudRightPx) * m, (halfH - hudTopPx - hudFontPx * 1.4f) * m, d);
+        waveText.transform.localPosition = new Vector3(-(halfW - hudRightPx) * m, (halfH - hudTopPx) * m, d);
 
         messageText = juice.MakeText("HUD Message", head, messageColor, TextAlignmentOptions.Bottom, new Vector2(0.5f, 0f));
         messageText.fontSize = juice.FontSizeFor(messageFontPx, d);

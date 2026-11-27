@@ -209,6 +209,22 @@ public class Ghost : MonoBehaviour
     // brief 44: the Director's token, the stalk orbit, the feet probe, the black hole's spiral
     float stalkSign = 1f, stalkR = -1f, stalkRAt = -1e9f;
     bool stalkingNow;
+    // brief 51: its own tempo (every animation clock runs at it, so no two ghosts share a beat), when it leaves its
+    // surface and comes to the player, the cross's stun, the attack's telegraph, the footstep counter
+    float tempo = 1f;
+    float approachAt = 2f;
+    bool cameToYou;
+    float stunUntil = -1f;
+    float tellUntil = -1f;
+    int stepCount;
+    /// <summary>Brief 51: this ghost's animation tempo (0.8-1.2, spawn-seeded).</summary>
+    public float Tempo => tempo;
+    /// <summary>Brief 51: it left its wall, ceiling, rope or floor and floats in to the player.</summary>
+    public bool CameToYou => cameToYou;
+    /// <summary>Brief 51: knocked down by the cross, cowering, not moving.</summary>
+    public bool Stunned => Time.unscaledTime < stunUntil;
+    /// <summary>Brief 51: the gait phase (0..1), for the desync soak.</summary>
+    public float GaitPhase => Mathf.Repeat(gaitU, 1f);
     float feetProbeAt;
     int airLogs;
     bool vortex;
@@ -328,6 +344,67 @@ public class Ghost : MonoBehaviour
     /// buried by the black hole: a ghost never falls in by itself).</summary>
     public bool FromHand => flying && (flightWhy == "thrown" || flightWhy == "let go" || flightWhy == "off the palm");
     public bool VortexDone => vortex && tombT >= vortexS;
+
+    // ------------------------------------------------------------------------------ brief 51: they come to you
+
+    const float TellS = 0.9f;
+
+    /// <summary>Brief 51: approach is the default. A free ghost (no token) on a wall, the ceiling, a rope, the floor or a
+    /// far top leaves it after its own settle (approachAt, 1.2-4 s of life) and floats in to the ring inside arm's reach.</summary>
+    bool WantsToCome()
+    {
+        if (cameToYou || !Stalks || f.Frozen || Repelled || latched || glass || riding || age < approachAt) return false;
+        if (Locomotion == Loco.Broom || Locomotion == Loco.Hover && habitat == Habitat.Ground) return false; // it flies in already
+        if (habitat != Habitat.Ground) return true;
+        if (OnTheFloor) return true; // the floor is lava (brief 42): it rises off it toward the player
+        return Flat(transform.position - f.HeadWorld) > 1.2f; // a top out of reach
+    }
+
+    /// <summary>Brief 51: off its surface and into the air, a slow drift in at chest height (Hover does the rest).</summary>
+    void ComeToYou()
+    {
+        string from = Stratum;
+        Unhook();
+        Vector3 p = transform.localPosition;
+        bx = p.x;
+        by = p.y;
+        bz = p.z;
+        climbing = false;
+        climbTop = float.NegativeInfinity;
+        dashing = false;
+        Locomotion = Loco.Hover;
+        Vector3 head = f.HeadLocal;
+        hoverAlt = Mathf.Clamp(head.y - f.FloorY - 0.42f, 0.7f, 1.5f);
+        airVel = Vector3.zero;
+        hoverBack = 0f;
+        cameToYou = true;
+        Vector3 to = new Vector3(head.x - p.x, 0f, head.z - p.z);
+        transform.localRotation = Quaternion.LookRotation(to.sqrMagnitude > 1e-6f ? to.normalized : Vector3.forward, Vector3.up);
+        Debug.Log($"[GOLIATH approach] t={Time.unscaledTime:F2}: {name} leaves the {from} {Flat(transform.position - f.HeadWorld):F1} m out " +
+                  $"after {age:F1} s and comes to the player (ring {StalkRadius():F2} m, inside the {f.ArmReachM:F2} m arm reach)");
+    }
+
+    /// <summary>Brief 51, threat legibility: an attack telegraphs with sound first (the in-breath and a hiss), TellS before it comes.</summary>
+    void Telegraph(string what)
+    {
+        tellUntil = age + TellS;
+        if (f.Voices != null)
+        {
+            f.Voices.Say(this, VoiceKind.Spotted);
+            f.Voices.Play(Sfx.Snicker, Centre, 0.7f, VoicePitch * 0.8f);
+        }
+        Debug.Log($"[GOLIATH tell] t={Time.unscaledTime:F2}: {name} TELEGRAPHS {what} ({TellS:F1} s: the hiss first, reared back) from {Flat(transform.position - f.HeadWorld):F2} m");
+    }
+
+    /// <summary>Brief 51, the cross's holy light: it is knocked down and cowers, frozen, for seconds (never a kill).</summary>
+    public void Banish(Vector3 fromWorld, float seconds)
+    {
+        if (!Alive || Held || trapped || entombed || Burrowing || spawnMs < f.MaterialiseMs) return;
+        Repel(fromWorld);
+        stunUntil = Time.unscaledTime + seconds;
+        repelUntil = Mathf.Max(repelUntil, stunUntil); // the arms stay up the whole time
+        cowering = true;
+    }
 
     /// <summary>Brief 44: the orbit radius toward where it is now, re-measured against the room every half second.</summary>
     float StalkRadius()
@@ -617,6 +694,15 @@ public class Ghost : MonoBehaviour
         detourSign = driftPhase < Mathf.PI ? 1f : -1f;
         stalkSign = Frac(driftPhase * 1.93f) < 0.5f ? 1f : -1f; // brief 44: its own way round the player
         bobT = bobOffset;
+        // Brief 51, no lockstep (the founder: "their hand go back and forth at the same time"): the spawn gap was a
+        // whole number of beats, so every clock that started at zero (gait, haul, crawl) and every global rate lined up.
+        tempo = 0.8f + 0.4f * Frac(driftPhase * 7.31f + bobOffset * 0.37f);
+        gaitU = Frac(bobOffset * 0.618f + driftPhase * 0.11f);
+        haulT = Frac(driftPhase * 3.3f) * 2f;
+        approachAt = 1.2f + 2.8f * Frac(driftPhase * 5.17f + 0.3f);
+        cameToYou = false;
+        stunUntil = -1f;
+        tellUntil = -1f;
         transform.localPosition = new Vector3(bx, by, bz);
         groundTarget = by;
         FaceHead(bx, bz);
@@ -931,7 +1017,7 @@ public class Ghost : MonoBehaviour
         float pitch = 35f * (1f - Mathf.SmoothStep(0.55f, 1f, k));
         float wob = (1f - k) * k * 4f * f.RiseWobbleDeg * Mathf.Sin(crackT * 13f);
         transform.localRotation = Quaternion.LookRotation(crackN, Vector3.up) * Quaternion.Euler(pitch, 0f, wob);
-        bobT += dt * 0.5f;
+        bobT += tempo * dt * 0.5f;
         Pose(Vector3.one);
         Gaze(dt);
         if (k < 1f)
@@ -1259,7 +1345,7 @@ public class Ghost : MonoBehaviour
         tumble += (80f + 760f * u) * dt;
         transform.rotation = Quaternion.AngleAxis(tumble, tumbleAxis) * Quaternion.LookRotation(Vector3.Cross(Vector3.up, radial), Vector3.up);
         vortexK = Mathf.Max(0.02f, Mathf.Pow(1f - u, 0.85f));
-        bobT += dt * 3f;
+        bobT += tempo * dt * 3f;
         Pose(Vector3.one);
         if (!clipCapable) rend.enabled = vortexK > 0.06f && transform.position.y + HeightM * 0.5f > tombFloorY;
         Repaint(1f, tombFloorY);
@@ -1303,7 +1389,7 @@ public class Ghost : MonoBehaviour
     /// <summary>Brief 27: in the bubble. Kicks, gazes at the eye; TrapBubble places it.</summary>
     void Imprisoned(float dt)
     {
-        bobT += dt * 3f;
+        bobT += tempo * dt * 3f;
         Pose(HitPulse(dt));
         Gaze(dt);
         Repaint(1f);
@@ -1321,7 +1407,7 @@ public class Ghost : MonoBehaviour
         tombT += dt;
         float k = Mathf.Clamp01(tombT / 0.35f);
         transform.position = Vector3.Lerp(tombFrom, tombTo, k * k);
-        bobT += dt * 2f;
+        bobT += tempo * dt * 2f;
         Pose(Vector3.one);
         if (!clipCapable) rend.enabled = transform.position.y + HeightM * 0.9f > tombFloorY;
         Repaint(1f, tombFloorY);
@@ -1343,7 +1429,7 @@ public class Ghost : MonoBehaviour
     void Tick()
     {
         float dt = Mathf.Min(Time.deltaTime, 0.05f); // web main loop caps dt at 50 ms
-        bobT += dt;
+        bobT += tempo * dt;
         lifeT += dt;
         DentStep(dt);
         if (!seen && lifeT >= 3f) LogSeen();
@@ -1448,6 +1534,15 @@ public class Ghost : MonoBehaviour
         // Brief 44: ready to attack, it asks the Director for a token (granted or queued); every attack below reads HasToken.
         if (D != null && f.Playing && !Lure && age >= attackReadyAt && !Repelled) D.Request(this);
         stalkingNow = Stalks;
+        if (Time.unscaledTime < stunUntil)
+        {
+            // brief 51: knocked down by the cross: it cowers where it is, arms up, until the holy light fades
+            Pose(HitPulse(dt));
+            Gaze(dt);
+            Repaint(1f);
+            return;
+        }
+        if (WantsToCome()) ComeToYou();
         FeetProbe();
         if (Locomotion == Loco.Broom && !latched && habitat == Habitat.Ground)
         {
@@ -1466,7 +1561,7 @@ public class Ghost : MonoBehaviour
             Repaint(1f);
             return;
         }
-        if (crawler) crawlT += dt;
+        if (crawler) crawlT += tempo * dt;
         if (latched || habitat != Habitat.Ground)
         {
             age += dt;
@@ -1512,7 +1607,7 @@ public class Ghost : MonoBehaviour
         Vector3 head = f.HeadLocal;
         float yaw = Mathf.Atan2(head.x - bx, head.z - bz) * Mathf.Rad2Deg;
         transform.localRotation = Quaternion.Euler(0f, yaw, wob);
-        bobT += dt * 0.5f; // a slow claw
+        bobT += tempo * dt * 0.5f; // a slow claw
         Pose(Vector3.one);
         Gaze(dt);
         Repaint(1f, burrowY, up > 0.3f ? 1f : 0f, up > 0.97f ? 1f : 0f);
@@ -1669,19 +1764,12 @@ public class Ghost : MonoBehaviour
         bool stalk = !fleeing && Stalks && !f.Frozen;
         if (stalk)
         {
+            // brief 51: approach is the default: on the floor or a top it walks in to the ring inside arm's reach
             canLatch = false;
-            if (by > f.FloorY + 0.15f)
-            {
-                reach = 1e3f;
-                reached = true;
-            }
-            else
-            {
-                toHead = StalkHeading(toHead, d);
-                d = 1e3f;
-                reach = 0f;
-                reached = false;
-            }
+            toHead = StalkHeading(toHead, d);
+            d = 1e3f;
+            reach = 0f;
+            reached = false;
         }
         standingNow = reached;
         if (detourT > 0f) detourT -= dt;
@@ -1693,7 +1781,8 @@ public class Ghost : MonoBehaviour
             // brief 44: a slow, watching orbit; well inside the ring (it just bit) it scuttles back out to it first
             Vector3 hp = f.HeadLocal;
             float dNow = Mathf.Sqrt((hp.x - bx) * (hp.x - bx) + (hp.z - bz) * (hp.z - bz));
-            speedK *= dNow < StalkRadius() - 0.4f ? Mathf.Max(1f, f.FloorDashMps / Mathf.Max(speed, 1e-3f)) : D.StalkSpeedK;
+            float ring = StalkRadius();
+            speedK *= dNow < ring - 0.3f ? Mathf.Max(1f, f.FloorDashMps / Mathf.Max(speed, 1e-3f)) : dNow > ring + 0.3f ? 1f : 0.3f; // brief 51
         }
         if (Locomotion == Loco.Hop)
         {
@@ -1741,7 +1830,7 @@ public class Ghost : MonoBehaviour
         if (climbTop > by + 1e-4f)
         {
             // Brief 25: up the face along its own slope, feet on the face.
-            haulT += dt;
+            haulT += tempo * dt;
             climbed = f.ClimbSpeedMps * dt * (crawler ? 1f : Haul());
             by += climbFwd.y * climbed;
             bx += climbFwd.x * climbed;
@@ -1793,7 +1882,7 @@ public class Ghost : MonoBehaviour
             by = FloorClamp(by, "walk"); // brief 40: never under the floor, not even 1 mm: back onto it and keep walking
             if (groundTarget < by) groundTarget = by;
         }
-        float drift = climbing ? 0f : f.DriftAmplitude * s * Mathf.Sin(age * f.DriftRadPerS + phase);
+        float drift = climbing ? 0f : f.DriftAmplitude * s * Mathf.Sin(age * tempo * f.DriftRadPerS + phase);
         float x = bx + (-toHead.y) * drift; // perpendicular to the heading
         float z = bz + toHead.x * drift;
         float stepPhase = legs != null ? 2f * Mathf.PI * gaitU : bobT * f.StepRate;
@@ -1809,6 +1898,14 @@ public class Ghost : MonoBehaviour
             // Distance-locked gait: one cycle per stride walked (or climbed), so the planted foot cannot skate.
             float moved = climbing ? climbed : new Vector2(x - before.x, z - before.z).magnitude;
             gaitU += moved / Mathf.Max(legs.StrideM(s * meshK, f.StrideLegs), 1e-4f);
+            int steps = Mathf.FloorToInt(gaitU * 2f);
+            if (steps != stepCount)
+            {
+                // brief 51: a footfall per step near the player (an idle sfx slot only: it never steals a kill's sound)
+                stepCount = steps;
+                if (!climbing && moved > 0f && f.Voices != null && Flat(transform.position - f.HeadWorld) < 2.2f)
+                    f.Voices.PlaySoft(Sfx.Scuff, transform.position, 0.12f, 1.5f + 0.5f * tempo);
+            }
         }
         // Brief 31: arriving is never an attack at the feet (and never a death): it latches and climbs; the
         // bite lands at torso height (Climb).
@@ -1861,7 +1958,7 @@ public class Ghost : MonoBehaviour
     void Climb(float dt)
     {
         Vector3 head = f.HeadLocal;
-        haulT += dt;
+        haulT += tempo * dt;
         float climbed = f.PlayerClimbMps * f.MarchK * dt * (crawler ? CrawlSurge() : Haul());
         latchH += climbed;
         latchR = Mathf.MoveTowards(latchR, f.PlayerRadiusM, 0.8f * dt);
@@ -1990,9 +2087,9 @@ public class Ghost : MonoBehaviour
             glassUp = Vector3.Slerp(glassUp, (Vector3.up + 0.8f * dir).normalized, Mathf.Clamp01(3f * dt)).normalized;
         }
         climbing = true;
-        haulT += dt;
+        haulT += tempo * dt;
         if (legs != null) gaitU += step / Mathf.Max(legs.StrideM(f.WorldScale * meshK, f.StrideLegs), 1e-4f);
-        if (crawler) crawlT += dt;
+        if (crawler) crawlT += tempo * dt;
         GlassPose();
         if (age >= glassBiteAt && peelK <= 0f && f.Playing && f.Reached(this))
         {
@@ -2215,7 +2312,7 @@ public class Ghost : MonoBehaviour
         Vector3 dir = dist > 1e-3f ? to / dist : Vector3.zero;
         if (dir != Vector3.zero) dir = f.AroundArt(p, n, dir);
         float hes = Mathf.Repeat(age + phase, hesEvery) >= hesDur ? 1f : 0f;
-        haulT += dt;
+        haulT += tempo * dt;
         float haul = crawler ? CrawlSurge() : dir.y > 0.3f ? Haul() : 1f;
         float step = Mathf.Min(speed * f.MarchK * hes * dt * haul, Mathf.Max(dist - keep, 0f));
         p += dir * step;
@@ -2452,7 +2549,7 @@ public class Ghost : MonoBehaviour
         fwd = Quaternion.AngleAxis(12f * Mathf.Sin(0.7f * t + phase * 2f), ropeDir) * fwd; // a slow twist
         transform.localPosition = feet;
         transform.localRotation = Quaternion.LookRotation(fwd, ropeDir);
-        bobT += dt * 0.3f;
+        bobT += tempo * dt * 0.3f;
         if (rope != null)
         {
             rope.SetPosition(0, hangAnchor);
@@ -2749,7 +2846,7 @@ public class Ghost : MonoBehaviour
         by = local.y;
         bz = local.z;
         Scruff(now, dt);
-        bobT += Time.unscaledDeltaTime * (2f + 2f * tension); // the panic's pedalling clock
+        bobT += tempo * Time.unscaledDeltaTime * (2f + 2f * tension); // the panic's pedalling clock
         if (hitMs < 0f) flashK = 0f; // the tension blanch below is per frame
         Vector3 pulse = HitPulse(Mathf.Min(Time.deltaTime, 0.05f));
         if (tension > 0f)
@@ -3213,7 +3310,12 @@ public class Ghost : MonoBehaviour
         float d = flat.magnitude;
         Vector3 dir = d > 1e-4f ? flat / d : Vector3.forward;
         if (hoverAlt <= 0f) hoverAlt = Mathf.Clamp(p.y - f.FloorY, 0.8f, 1.6f);
-        bool canBite = !Lure && f.Playing && !f.Frozen && age >= attackReadyAt && HasToken; // brief 44
+        bool wantsBite = !Lure && f.Playing && !f.Frozen && age >= attackReadyAt && HasToken && !Repelled; // brief 44
+        // Brief 51, threat legibility: the attack telegraphs with sound first (a hiss and the in-breath), then it comes
+        if (!wantsBite) tellUntil = -1f;
+        else if (tellUntil < 0f) Telegraph("the flying bite");
+        bool canBite = wantsBite && age >= tellUntil;
+        bool telling = wantsBite && !canBite;
         // brief 44, nothing blocks the view: only an attack comes up to the face; the lure waits under the eye line
         float face = canBite ? head.y - 0.1f : head.y - 0.32f;
         bool stalk = Stalks && !Repelled;
@@ -3244,20 +3346,22 @@ public class Ghost : MonoBehaviour
         }
         else if (stalk)
         {
-            // brief 44: the airborne orbit at the Director's radius
+            // brief 51: it comes to the player: in to the ring inside arm's reach (fast from afar), then a slow sidle there
+            float ring = StalkRadius();
             Vector2 sh = StalkHeading(new Vector2(dir.x, dir.z), d);
             want = new Vector3(sh.x, 0f, sh.y);
-            spd *= d < StalkRadius() - 0.4f ? 2.5f : D.StalkSpeedK; // back out to the ring fast, then a slow orbit
+            spd *= d < ring - 0.25f ? 1.2f : d > 2f ? 1.6f : d > ring + 0.3f ? 1f : 0.25f;
         }
+        else if (telling) spd = 0f; // brief 51: it rears back, hissing, before it comes
         else if (d <= stopAt) spd = 0f;
         standingNow = spd == 0f;
         // the Casper drift: a slow sideways sway on the approach
-        Vector3 side = new Vector3(-dir.z, 0f, dir.x) * (0.35f * Mathf.Sin(age * 0.8f + phase));
+        Vector3 side = new Vector3(-dir.z, 0f, dir.x) * (0.35f * Mathf.Sin(age * tempo * 0.8f + phase));
         Vector3 v = (want + side).normalized * spd;
         airVel = Vector3.Lerp(airVel, v, Mathf.Clamp01(2.5f * dt));
         p.x += airVel.x * dt;
         p.z += airVel.z * dt;
-        float bob = 0.25f * h * Mathf.Sin(2f * Mathf.PI * 0.55f * age + phase);
+        float bob = 0.25f * h * Mathf.Sin(2f * Mathf.PI * 0.55f * tempo * age + phase);
         p.y = Mathf.MoveTowards(p.y, alt + bob, 0.35f * dt);
         transform.localPosition = p;
         bx = p.x;
@@ -3265,7 +3369,8 @@ public class Ghost : MonoBehaviour
         bz = p.z;
         float yaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
         float tilt = Mathf.Clamp(airVel.magnitude * 40f, 0f, 10f);
-        transform.localRotation = Quaternion.Euler(tilt, yaw, 4f * Mathf.Sin(age * 0.9f + phase));
+        if (telling) tilt = -22f * Mathf.Clamp01(1f - (tellUntil - age) / TellS); // brief 51: reared back, about to come
+        transform.localRotation = Quaternion.Euler(tilt, yaw, 4f * Mathf.Sin(age * tempo * 0.9f + phase));
         if (canBite && (Centre - f.HeadWorld).magnitude < 0.16f + VisualHalfWidth && f.Reached(this))
         {
             attackReadyAt = age + f.AttackCooldownS;
@@ -3304,8 +3409,10 @@ public class Ghost : MonoBehaviour
             bool attack = f.Playing && !f.Frozen && !Lure && HasToken; // brief 44: a swoop is an attack
             if (nextSwoop <= 0f) nextSwoop = age + Random.Range(4f, 7f);
             // brief 44: without a token her arcs widen to the stalking radius
-            broomRNow = Mathf.MoveTowards(broomRNow > 0f ? broomRNow : broomR, Stalks ? Mathf.Max(broomR, StalkRadius()) : broomR, 0.6f * dt);
-            Vector3 cruise = new Vector3(head.x + Mathf.Cos(broomTheta) * broomRNow, cruiseY + 0.1f * Mathf.Sin(age * 0.7f),
+            // brief 51: without a token she closes in to ride round the player inside arm's reach, under the eye line
+            broomRNow = Mathf.MoveTowards(broomRNow > 0f ? broomRNow : broomR, Stalks ? Mathf.Min(broomR, StalkRadius() + 0.2f) : broomR, 0.6f * dt);
+            if (Stalks) cruiseY = Mathf.Min(cruiseY, head.y - 0.4f);
+            Vector3 cruise = new Vector3(head.x + Mathf.Cos(broomTheta) * broomRNow, cruiseY + 0.1f * Mathf.Sin(age * tempo * 0.7f + phase),
                                          head.z + Mathf.Sin(broomTheta) * broomRNow);
             switch (swoop)
             {

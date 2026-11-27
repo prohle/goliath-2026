@@ -1354,6 +1354,27 @@ public class GhostGrab : MonoBehaviour
 
     /// <summary>Open the pinch. If the other hand still holds it, it stays held there; else a throw over
     /// throwSpeedMps (1 damage on landing) or a drop (harmless).</summary>
+    /// <summary>Brief 51, "anything dragged in goes": the hand holding g lets it go, a plain release (the black hole then
+    /// takes it under its own capture rule). True when a hand held it.</summary>
+    public bool LetGoOf(Ghost g, string why)
+    {
+        if (g == null) return false;
+        for (int i = 0; i < hands.Count; i++)
+            if (hands[i].Held == g)
+            {
+                Debug.Log($"[GOLIATH grab] t={Time.unscaledTime:F2}: {g.name} is let go: {why}");
+                Let(hands[i], Vector3.zero);
+                return true;
+            }
+        if (soakHand != null && soakHand.Held == g)
+        {
+            Debug.Log($"[GOLIATH grab] t={Time.unscaledTime:F2}: {g.name} is let go (the soak's hand): {why}");
+            Let(soakHand, Vector3.zero);
+            return true;
+        }
+        return false;
+    }
+
     void Let(HandState h, Vector3 velocity)
     {
         Ghost g = h.Held;

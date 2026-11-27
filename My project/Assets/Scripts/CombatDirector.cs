@@ -153,7 +153,7 @@ public class CombatDirector : MonoBehaviour
         float b = behindOn ? behindShare : 0f;
         float sum = frontShare + flankShare + b;
         Debug.Log($"[GOLIATH director] up: availableTokens {availableTokens} (Climax {climaxTokens}), cooldown {cooldownS:F1} s, " +
-                  $"stalk at {stalkRadiusM:F1} m, population exactly {populationCap}; sectors front {frontShare / sum * 100f:F0}%, " +
+                  $"free ghosts APPROACH to {ApproachRingM:F2} m (brief 51; tokens gate attacks only), population exactly {populationCap}; sectors front {frontShare / sum * 100f:F0}%, " +
                   $"flanks {flankShare / sum * 100f:F0}% (each {flankShare / sum * 50f:F0}%), behind {(behindOn ? (b / sum * 100f).ToString("F0") + "%" : "OFF (the founder: 180 deg in front of the headset until the pacing feels good)")}; " +
                   $"spawns {spawnMinM:F0}-{spawnMaxM:F0} m (room-clamped, never under {spawnFloorM:F1} m), {tearS:F1} s entry tear; " +
                   $"phases Tease {teaseS:F0} s, Crossfire {crossfireS:F0} s, Climax {climaxS:F0} s, Breather {breatherS:F0} s");
@@ -409,23 +409,13 @@ public class CombatDirector : MonoBehaviour
         return false;
     }
 
-    /// <summary>Brief 44, the orbit's radius toward a bearing: stalkRadiusM, or less where a wall is nearer (never under stalkMinM).</summary>
-    public float StalkRadius(Vector3 headLocal, Vector3 dirFlat)
-    {
-        if (dirFlat.sqrMagnitude < 1e-6f) return stalkRadiusM;
-        dirFlat.Normalize();
-        RoomScene room = factory.Room;
-        float r = stalkRadiusM;
-        if (room != null && room.Ready)
-        {
-            Vector3 o = new Vector3(headLocal.x, Mathf.Max(headLocal.y - 0.4f, factory.FloorY + 0.9f), headLocal.z);
-            if (Physics.Raycast(factory.Horde.TransformPoint(o), factory.Horde.TransformDirection(dirFlat), out RaycastHit hit, stalkRadiusM + 0.6f,
-                                RoomScene.Mask, QueryTriggerInteraction.Ignore))
-                r = Mathf.Min(r, hit.distance - 0.4f);
-        }
-        else r = Mathf.Min(r, noRoomDepthM - 0.3f);
-        return Mathf.Max(r, stalkMinM);
-    }
+    /// <summary>Brief 51 (the founder: "the ghost is not moving toward me"): the token-less ring is no longer a 4 m stalk.
+    /// Approach is the default: every free ghost closes to this ring (horizontal metres from the eye), inside the
+    /// GhostFactory arm-reach envelope, and sidles there, grabbable. Tokens govern the attacks only.</summary>
+    public const float ApproachRingM = 0.55f;
+
+    /// <summary>Brief 51: the ring every token-less ghost comes in to (was brief 44's 4 m stalk orbit).</summary>
+    public float StalkRadius(Vector3 headLocal, Vector3 dirFlat) => Mathf.Min(ApproachRingM, factory.ArmReachM - 0.1f);
 
     // ------------------------------------------------------------------------------------------ spawns
 

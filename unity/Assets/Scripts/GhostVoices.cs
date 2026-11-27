@@ -586,10 +586,42 @@ public class GhostVoices : MonoBehaviour
     }
 
     /// <summary>A non-voice sound at a world point (the seal's chime, a pop, a bang, the dirt).</summary>
+    /// <summary>Brief 51: a background sound (a footfall): only on an idle sfx source, never stealing one that plays.</summary>
+    public void PlaySoft(Sfx s, Vector3 at, float volume, float pitch)
+    {
+        for (int i = 0; i < sfx.Count; i++)
+            if (!sfx[i].isPlaying)
+            {
+                Play(s, at, volume, pitch);
+                return;
+            }
+    }
+
+    /// <summary>Brief 51, the SFX audit: every sound that reached a source since boot, by Sfx and by VoiceKind; and the
+    /// requests that found no clip (a silent event).</summary>
+    public readonly int[] SfxPlayed = new int[System.Enum.GetValues(typeof(Sfx)).Length];
+    public readonly int[] SfxSilent = new int[System.Enum.GetValues(typeof(Sfx)).Length];
+    public readonly int[] VoicePlayed = new int[System.Enum.GetValues(typeof(VoiceKind)).Length];
+
+    /// <summary>Brief 51: the audit table, one line.</summary>
+    public string AuditLine()
+    {
+        var b = new System.Text.StringBuilder("sfx played (silent):");
+        for (int i = 0; i < SfxPlayed.Length; i++) b.Append(' ').Append((Sfx)i).Append(' ').Append(SfxPlayed[i]).Append(SfxSilent[i] > 0 ? $" ({SfxSilent[i]} SILENT)" : "");
+        b.Append(" | voices:");
+        for (int i = 0; i < VoicePlayed.Length; i++) b.Append(' ').Append((VoiceKind)i).Append(' ').Append(VoicePlayed[i]);
+        return b.ToString();
+    }
+
     public void Play(Sfx s, Vector3 at, float volume = 1f, float pitch = 1f)
     {
-        AudioClip c = sfxClips[(int)s];
-        if (c == null) return;
+        AudioClip c = sfxClips != null ? sfxClips[(int)s] : null;
+        if (c == null || sfx.Count == 0)
+        {
+            SfxSilent[(int)s]++;
+            return;
+        }
+        SfxPlayed[(int)s]++;
         AudioSource best = sfx[0];
         float bestLeft = float.PositiveInfinity;
         for (int i = 0; i < sfx.Count; i++)
@@ -613,6 +645,7 @@ public class GhostVoices : MonoBehaviour
 
     void Play(Slot s, Ghost g, VoiceKind kind, int variant, AudioClip clip, float now)
     {
+        VoicePlayed[(int)kind]++;
         s.Src.Stop();
         s.G = g;
         s.Kind = kind;

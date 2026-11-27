@@ -422,6 +422,15 @@ public class TrapCircle : MonoBehaviour
         Vector3 c = Vector3.zero;
         for (int j = from; j < n; j++) c += s.P[j];
         c /= n - from;
+        if (SurfaceHole(s.P, from, n, s.Hand.Side.ToString(), now))
+        {
+            // brief 51: drawn ON a surface: a black hole opens there instead of a bubble; the trail fades
+            s.Drawing = false;
+            s.LastPointing = -1f;
+            s.FadeAt = now;
+            s.FadeS = 0.3f;
+            return;
+        }
         Basis(eye, c, out Vector3 fwd, out Vector3 right, out Vector3 up);
         poly.Clear();
         for (int j = from; j < n; j++) poly.Add(Proj(s.P[j], eye, fwd, right, up));
@@ -525,6 +534,53 @@ public class TrapCircle : MonoBehaviour
         s.Core.enabled = s.Halo.enabled = false;
         s.P.Clear();
         s.T.Clear();
+    }
+
+    /// <summary>Brief 51, the drawn black hole: a closed loop lying flat (Newell's normal within 53 deg of vertical) with at
+    /// least 70% of its samples within -3..+8 cm of the surface under them (a table top, the floor, any walkable top) is a
+    /// circle drawn ON that surface: Grave.OpenDrawn opens a hole of the loop's size there. True when it did.</summary>
+    public bool SurfaceHole(List<Vector3> pts, int from, int n, string who, float now)
+    {
+        Grave grave = factory.Grave;
+        int count = n - from;
+        if (grave == null || count < 8) return false;
+        Vector3 c = Vector3.zero;
+        for (int j = from; j < n; j++) c += pts[j];
+        c /= count;
+        Vector3 nrm = Vector3.zero;
+        for (int j = from; j < n; j++) nrm += Vector3.Cross(pts[j] - c, pts[j + 1 < n ? j + 1 : from] - c);
+        if (nrm.sqrMagnitude < 1e-12f) return false;
+        float flatK = Mathf.Abs(nrm.normalized.y);
+        int on = 0;
+        float sumY = 0f, sumR = 0f;
+        for (int j = from; j < n; j++)
+        {
+            Vector3 p = pts[j];
+            float gy = factory.GroundBelow(p + Vector3.up * 0.03f);
+            float h = p.y - gy;
+            if (h > -0.03f && h < 0.08f)
+            {
+                on++;
+                sumY += gy;
+            }
+            sumR += new Vector2(p.x - c.x, p.z - c.z).magnitude;
+        }
+        float share = on / (float)count;
+        if (flatK < 0.6f || share < 0.7f)
+        {
+            if (share >= 0.3f)
+                Debug.Log($"[GOLIATH trap] t={now:F2}: {who} loop near a surface but not ON it ({share * 100f:F0}% of {count} samples within 8 cm, " +
+                          $"flatness {flatK:F2}; need 70% and 0.60): the bubble rules apply");
+            return false;
+        }
+        float y = sumY / on;
+        float r = sumR / count;
+        float up = y - factory.FloorY;
+        string onWhat = up < 0.1f ? "on the floor" : $"on a top {up:F2} m up";
+        Debug.Log($"[GOLIATH trap] t={now:F2}: {who} SURFACE LOOP CLOSED {onWhat}: {r * 200f:F0} cm across, {share * 100f:F0}% of {count} samples on the surface, " +
+                  $"flatness {flatK:F2}: a black hole opens there");
+        grave.OpenDrawn(new Vector3(c.x, y + 0.002f, c.z), r, onWhat);
+        return true;
     }
 
     /// <summary>The seal's beat: snap to the ring with a chase light, hold and brighten, then fly to the

@@ -21,6 +21,12 @@ using UnityEngine;
 /// horizon (Ghost.Vortex), and dies there: the burial, a sanctioned kill (scored, the big shake, a thump). A smug
 /// ghost is not taken (it is intangible until roasted). Every take, and every landing that missed the edge by under
 /// 15 cm, logs the geometry against the drawn edge. Logged as "[GOLIATH grave]".
+///
+/// Brief 51, the DRAWN black hole (the founder: "show up when user draw a complete shape like a circle on a surface and
+/// after 10 seconds, it will auto disappear"): TrapCircle hands over a closed loop drawn ON a surface (OpenDrawn); a hole
+/// of the loop's size opens there (0.35 s), swirls DrawnLifeS (10 s), then implodes (CollapseS: it spins up, shrinks to a
+/// point, a violet spark burst and a deep thump). Same look, same capture rule as the standing hole (TakeAt). And
+/// "anything dragged in goes": a held ghost pushed down onto any hole's disc is let go there, and falls in.
 /// </summary>
 [RequireComponent(typeof(GhostFactory), typeof(HandPose))]
 public class Grave : MonoBehaviour
@@ -46,6 +52,27 @@ public class Grave : MonoBehaviour
     Material photonMat;
     float R, discY;
     float bootAt;
+    // brief 51: the drawn black holes
+    sealed class Hole
+    {
+        public Transform Root, Core, Photon, Halo;
+        public readonly Transform[] Rings = new Transform[3];
+        public Material PhotonMat;
+        public float R, DiscY, BornAt;
+        public string On;
+    }
+    readonly List<Hole> drawn = new List<Hole>();
+    readonly Dictionary<Ghost, Vector3> tombAt = new Dictionary<Ghost, Vector3>();
+    Texture2D swirlA, swirlB, shadowTex;
+    GhostGrab grab;
+    public const float DrawnLifeS = 10f;
+    const float CollapseS = 0.7f, OpenS = 0.35f;
+    const int MaxDrawn = 2;
+    /// <summary>Brief 51: drawn holes opened / imploded since boot, and open now.</summary>
+    public int DrawnOpened { get; private set; }
+    public int DrawnCollapsed { get; private set; }
+    public int DrawnOpen => drawn.Count;
+    public int Swallowed => swallowed;
     // brief 48: pinch-hold the rim 0.4 s and drag to move the black hole
     HandPose pose;
     HandPose.Hand rimHand;
@@ -74,6 +101,7 @@ public class Grave : MonoBehaviour
         trap = GetComponent<TrapCircle>();
         recognizer = GetComponent<FlickRecognizer>();
         pose = GetComponent<HandPose>();
+        grab = GetComponent<GhostGrab>();
     }
 
     void Start() => bootAt = Time.unscaledTime;
@@ -85,6 +113,7 @@ public class Grave : MonoBehaviour
     {
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         float now = Time.unscaledTime;
+        TickDrawn(now, Time.deltaTime);
         if (state == State.Unplaced)
         {
             RoomScene room = factory.Room;
@@ -107,13 +136,117 @@ public class Grave : MonoBehaviour
             if (g == null || !g.Alive) { tombs.RemoveAt(i); continue; }
             if (!g.VortexDone) continue;
             tombs.RemoveAt(i);
-            g.Unearth(root.position + Vector3.up * 0.01f); // the burst comes out of the throat
+            Vector3 throat = tombAt.TryGetValue(g, out Vector3 ta) ? ta : root.position;
+            tombAt.Remove(g);
+            g.Unearth(throat + Vector3.up * 0.01f); // the burst comes out of the throat
             killBuf.Add(g);
         }
         if (killBuf.Count > 0) Swallow(now);
+        DragIn(root.position, R, discY);
         FrameCost.Add(FrameCost.Grave, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
     }
 
+    // ------------------------------------------------------------------ brief 51: the drawn black hole
+
+    /// <summary>TrapCircle: a closed loop drawn on a surface. A hole of the loop's size opens there (centre on the surface).</summary>
+    public void OpenDrawn(Vector3 centre, float r, string on)
+    {
+        if (factory.UnlitMaterial == null) return;
+        if (drawn.Count >= MaxDrawn)
+        {
+            Hole oldest = drawn[0];
+            oldest.BornAt = Mathf.Min(oldest.BornAt, Time.unscaledTime - DrawnLifeS); // it implodes now
+        }
+        r = Mathf.Clamp(r, Mathf.Max(holeRadiusMinM * 0.75f, 0.1f), 0.32f);
+        Hole h = BuildLook(centre, r, "Drawn Black Hole");
+        h.DiscY = centre.y;
+        h.BornAt = Time.unscaledTime;
+        h.On = on;
+        h.Root.localScale = Vector3.one * 0.01f;
+        drawn.Add(h);
+        DrawnOpened++;
+        if (voices != null)
+        {
+            voices.Play(Sfx.Whoosh, centre, 1f, 0.5f);
+            voices.Play(Sfx.Dirt, centre, 0.6f, 0.6f);
+        }
+        Motes m = trap != null ? trap.Motes : null;
+        if (m != null)
+            for (int i = 0; i < 20; i++)
+            {
+                float a = Random.value * Mathf.PI * 2f;
+                Vector3 rim = centre + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * r * 1.2f + Vector3.up * 0.01f;
+                m.Emit(rim, (centre - rim) * 1.5f + Vector3.up * 0.05f, new Color(0.7f, 0.45f, 1f, 0.9f), Random.Range(0.004f, 0.009f), 0.6f, 0f, 0.4f);
+            }
+        Debug.Log($"[GOLIATH grave] t={Time.unscaledTime:F2}: a DRAWN black hole opens {on} at {centre.ToString("F3")}, R {r * 100f:F1} cm " +
+                  $"(= the capture radius), {Vector3.Distance(factory.HeadWorld, centre):F2} m from the eye: it implodes in {DrawnLifeS:F0} s ({DrawnOpened} drawn so far)");
+    }
+
+    void TickDrawn(float now, float dt)
+    {
+        for (int k = drawn.Count - 1; k >= 0; k--)
+        {
+            Hole h = drawn[k];
+            float age = now - h.BornAt;
+            float collapse = Mathf.Clamp01((age - DrawnLifeS) / CollapseS);
+            float spin = 1f + 7f * collapse * collapse;
+            for (int i = 0; i < h.Rings.Length; i++) h.Rings[i].localRotation *= Quaternion.Euler(0f, -RingSpin[i] * spin * Mathf.Rad2Deg * dt, 0f);
+            h.Photon.localRotation *= Quaternion.Euler(0f, -3.5f * spin * Mathf.Rad2Deg * dt, 0f);
+            float pulse = 0.75f + 0.25f * Mathf.Sin(now * 5.3f) * Mathf.Sin(now * 1.7f);
+            h.PhotonMat.SetColor(BaseColorId, new Color(1f, 0.86f, 0.62f, Mathf.Clamp01(0.85f * pulse + collapse)));
+            float open = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(age / OpenS));
+            float shrink = 1f - collapse * collapse;
+            h.Root.localScale = Vector3.one * Mathf.Max(open * shrink * (1f + 0.15f * Mathf.Sin(collapse * Mathf.PI)), 0.01f);
+            if (collapse < 1f)
+            {
+                if (age < DrawnLifeS) DragIn(h.Root.position, h.R, h.DiscY);
+                continue;
+            }
+            // the implosion's end: a violet spark burst out of the point, a deep thump
+            Vector3 c = h.Root.position;
+            Motes m = trap != null ? trap.Motes : null;
+            if (m != null)
+                for (int i = 0; i < 36; i++)
+                    m.Emit(c + Vector3.up * 0.01f, Random.onUnitSphere * Random.Range(0.3f, 1.1f) + Vector3.up * 0.3f,
+                           i % 3 == 0 ? new Color(1f, 0.9f, 0.7f, 0.95f) : new Color(0.65f, 0.4f, 1f, 0.9f), Random.Range(0.004f, 0.01f), 0.7f, 0.6f, 1.2f);
+            if (voices != null)
+            {
+                voices.Play(Sfx.Thump, c, 1f, 0.45f);
+                voices.Play(Sfx.Pop, c, 0.8f, 0.5f);
+            }
+            DrawnCollapsed++;
+            Debug.Log($"[GOLIATH grave] t={now:F2}: the DRAWN black hole {h.On} IMPLODES after {DrawnLifeS:F0} s ({DrawnCollapsed} collapsed so far, {swallowed} swallowed in all)");
+            DestroyHole(h);
+            drawn.RemoveAt(k);
+        }
+    }
+
+    void DestroyHole(Hole h)
+    {
+        foreach (MeshFilter mf in h.Root.GetComponentsInChildren<MeshFilter>())
+            if (mf.sharedMesh != null) Destroy(mf.sharedMesh);
+        foreach (MeshRenderer mr in h.Root.GetComponentsInChildren<MeshRenderer>())
+            if (mr.sharedMaterial != null) Destroy(mr.sharedMaterial);
+        Destroy(h.Root.gameObject);
+    }
+
+    /// <summary>Brief 51, "anything dragged in goes": a held ghost whose visual bottom is pushed down to a disc, its centre
+    /// over the disc, is let go there (GhostGrab.LetGoOf), and the fall's capture takes it.</summary>
+    void DragIn(Vector3 c, float r, float y)
+    {
+        if (grab == null) return;
+        IReadOnlyList<Ghost> live = factory.Live;
+        for (int i = 0; i < live.Count; i++)
+        {
+            Ghost g = live[i];
+            if (!g.Alive || !g.Held || g.Smug) continue;
+            Bounds b = g.VisualBounds;
+            if (b.min.y > y + 0.02f || b.max.y < y - 0.05f) continue;
+            float dx = b.center.x - c.x, dz = b.center.z - c.z;
+            if (dx * dx + dz * dz > r * r) continue;
+            grab.LetGoOf(g, $"dragged down onto a black hole's disc ({Mathf.Sqrt(dx * dx + dz * dz) * 100f:F1} cm from its centre, R {r * 100f:F1} cm)");
+        }
+    }
     // ------------------------------------------------------------------ brief 48: movable
 
     bool AnyHeld()
@@ -197,9 +330,20 @@ public class Grave : MonoBehaviour
     /// R + footprintK x its half-width of the centre.</summary>
     public bool TryTake(Ghost g, Vector3 localP)
     {
-        if (!Open || g == null || !g.Alive || root == null || g.InVortex || g.Held || !g.FromHand) return false;
+        if (g == null || !g.Alive || g.InVortex || g.Held || !g.FromHand) return false;
+        for (int i = 0; i < drawn.Count; i++)
+        {
+            Hole h = drawn[i];
+            if (Time.unscaledTime - h.BornAt >= DrawnLifeS + CollapseS) continue;
+            if (TakeAt(g, localP, h.Root.position, h.R, h.DiscY, "the DRAWN black hole")) return true;
+        }
+        return Open && root != null && TakeAt(g, localP, root.position, R, discY, "the black hole");
+    }
+
+    /// <summary>Brief 51: one hole's capture (the standing and the drawn ones share it): the rendered disc is the rule.</summary>
+    bool TakeAt(Ghost g, Vector3 localP, Vector3 c, float R, float discY, string which)
+    {
         Bounds b = g.VisualBounds;
-        Vector3 c = root.position;
         float half = Mathf.Max(b.extents.x, b.extents.z);
         float dx = b.center.x - c.x, dz = b.center.z - c.z;
         float off = Mathf.Sqrt(dx * dx + dz * dz);
@@ -223,6 +367,7 @@ public class Grave : MonoBehaviour
         }
         g.Vortex(c, discY);
         tombs.Add(g);
+        tombAt[g] = c;
         if (voices != null)
         {
             voices.Play(Sfx.Whoosh, c, 1f, 0.45f);
@@ -237,7 +382,7 @@ public class Grave : MonoBehaviour
                 Vector3 inward = (c - rim).normalized * 0.25f + Vector3.Cross(Vector3.up, c - rim).normalized * 0.35f;
                 m.Emit(rim, inward, new Color(0.7f, 0.45f, 1f, 0.9f), Random.Range(0.004f, 0.009f), 0.5f, 0f, 0.4f);
             }
-        Debug.Log($"[GOLIATH grave] t={Time.unscaledTime:F2}: {g.name} TAKEN by the black hole: its footprint centre {off * 100f:F1} cm from the centre, " +
+        Debug.Log($"[GOLIATH grave] t={Time.unscaledTime:F2}: {g.name} TAKEN by {which}: its footprint centre {off * 100f:F1} cm from the centre, " +
                   $"{(R - off) * 100f:F1} cm inside the rendered edge (R {R * 100f:F1} cm; take edge {edge * 100f:F1} cm = R + {footprintK:F2} x its " +
                   $"{half * 100f:F1} cm half-width), its soles {(b.min.y - discY) * 100f:F1} cm over the disc: it spirals in");
         return true;
@@ -324,27 +469,45 @@ public class Grave : MonoBehaviour
 
     void Build(Vector3 at)
     {
-        root = new GameObject("Black Hole").transform;
-        root.position = at;
-        Material unlit = factory.UnlitMaterial;
-        Texture2D swirlA = SwirlTexture(4, 7.5f, 1), swirlB = SwirlTexture(6, -6f, 2);
-        Texture2D shadow = ShadowTexture();
-        halo = Layer("Shadow", Annulus(R * 0.9f, R * 1.3f, R * 1.3f, 72), unlit, shadow, Color.white, 2990, 0.0015f);
-        for (int i = 0; i < rings.Length; i++)
-        {
-            float r0 = R * (i == 0 ? 0.40f : i == 1 ? 0.56f : 0.76f), r1 = R * (i == 0 ? 0.62f : i == 1 ? 0.82f : 1.0f);
-            rings[i] = Layer("Accretion " + i, Annulus(r0, r1, R, 72), unlit, i == 1 ? swirlB : swirlA, new Color(1f, 1f, 1f, i == 2 ? 0.9f : 1f), 2991 + i, 0.002f + 0.0006f * i);
-            rings[i].localRotation = Quaternion.Euler(0f, i * 47f, 0f);
-        }
-        photon = Layer("Photon Ring", Annulus(R * 0.415f, R * 0.45f, R, 72), unlit, null, new Color(1f, 0.86f, 0.62f, 0.85f), 2995, 0.0045f);
-        photonMat = photon.GetComponent<MeshRenderer>().sharedMaterial;
-        core = Layer("Event Horizon", Funnel(R * 0.43f, R * 0.22f), unlit, null, Color.black, 2996, 0.004f);
+        Hole h = BuildLook(at, R, "Black Hole");
+        root = h.Root;
+        halo = h.Halo;
+        for (int i = 0; i < rings.Length; i++) rings[i] = h.Rings[i];
+        photon = h.Photon;
+        photonMat = h.PhotonMat;
+        core = h.Core;
     }
 
-    Transform Layer(string nm, Mesh mesh, Material unlit, Texture2D tex, Color c, int queue, float lift)
+    /// <summary>The look of a hole of radius r at at (brief 51: the standing one and every drawn one).</summary>
+    Hole BuildLook(Vector3 at, float r, string nm)
+    {
+        var h = new Hole { R = r, DiscY = at.y };
+        h.Root = new GameObject(nm).transform;
+        h.Root.position = at;
+        Material unlit = factory.UnlitMaterial;
+        if (swirlA == null)
+        {
+            swirlA = SwirlTexture(4, 7.5f, 1);
+            swirlB = SwirlTexture(6, -6f, 2);
+            shadowTex = ShadowTexture();
+        }
+        h.Halo = Layer(h.Root, "Shadow", Annulus(r * 0.9f, r * 1.3f, r * 1.3f, 72), unlit, shadowTex, Color.white, 2990, 0.0015f);
+        for (int i = 0; i < h.Rings.Length; i++)
+        {
+            float r0 = r * (i == 0 ? 0.40f : i == 1 ? 0.56f : 0.76f), r1 = r * (i == 0 ? 0.62f : i == 1 ? 0.82f : 1.0f);
+            h.Rings[i] = Layer(h.Root, "Accretion " + i, Annulus(r0, r1, r, 72), unlit, i == 1 ? swirlB : swirlA, new Color(1f, 1f, 1f, i == 2 ? 0.9f : 1f), 2991 + i, 0.002f + 0.0006f * i);
+            h.Rings[i].localRotation = Quaternion.Euler(0f, i * 47f, 0f);
+        }
+        h.Photon = Layer(h.Root, "Photon Ring", Annulus(r * 0.415f, r * 0.45f, r, 72), unlit, null, new Color(1f, 0.86f, 0.62f, 0.85f), 2995, 0.0045f);
+        h.PhotonMat = h.Photon.GetComponent<MeshRenderer>().sharedMaterial;
+        h.Core = Layer(h.Root, "Event Horizon", Funnel(r * 0.43f, r * 0.22f), unlit, null, Color.black, 2996, 0.004f);
+        return h;
+    }
+
+    Transform Layer(Transform parent, string nm, Mesh mesh, Material unlit, Texture2D tex, Color c, int queue, float lift)
     {
         var go = new GameObject(nm);
-        go.transform.SetParent(root, false);
+        go.transform.SetParent(parent, false);
         go.transform.localPosition = Vector3.up * lift;
         go.AddComponent<MeshFilter>().sharedMesh = mesh;
         var mr = go.AddComponent<MeshRenderer>();
@@ -553,6 +716,75 @@ public class Grave : MonoBehaviour
         Debug.Log(taken && swallowed > before
             ? $"[GOLIATH grave] SOAK PASSED: {g.name} dropped 2 cm inside the rendered edge was taken, spiralled in and swallowed (a kill)"
             : $"[GOLIATH grave] SOAK FAILED: {g.name} dropped 2 cm inside the rendered edge: taken {taken}, swallowed {swallowed > before}");
+    }
+
+    /// <summary>Brief 51, the drawn black hole's full cycle off-head: a 30 cm circle "drawn" on the floor ahead-right goes
+    /// through TrapCircle's surface classifier (SurfaceHole), the hole opens, a ghost is dropped in (it must be swallowed),
+    /// and the hole must implode by itself DrawnLifeS after it opened. SHOT lines at the open, the swallow, the implosion.</summary>
+    public IEnumerator SoakDrawn(TrapCircle tc)
+    {
+        Transform head = recognizer != null ? recognizer.Head : null;
+        if (tc == null || head == null) { Debug.Log("[GOLIATH grave] SOAK drawn FAILED: no trap circle or head"); yield break; }
+        Vector3 eye = factory.HeadWorld;
+        Vector3 fwd = head.forward;
+        fwd.y = 0f;
+        fwd = fwd.sqrMagnitude > 1e-6f ? fwd.normalized : Vector3.forward;
+        Vector3 c = eye + Quaternion.Euler(0f, 35f, 0f) * fwd * 0.75f;
+        float gy = factory.GroundBelow(new Vector3(c.x, eye.y - 0.3f, c.z));
+        var pts = new List<Vector3>();
+        for (int i = 0; i < 28; i++)
+        {
+            float a = i / 28f * Mathf.PI * 2f;
+            pts.Add(new Vector3(c.x + Mathf.Cos(a) * 0.15f, gy + 0.02f, c.z + Mathf.Sin(a) * 0.15f));
+        }
+        int opened0 = DrawnOpened, collapsed0 = DrawnCollapsed, sw0 = swallowed;
+        float t0 = Time.unscaledTime;
+        if (!tc.SurfaceHole(pts, 0, pts.Count, "SOAK", t0) || DrawnOpened <= opened0)
+        {
+            Debug.Log("[GOLIATH grave] SOAK drawn FAILED: the circle drawn on the surface did not open a black hole");
+            yield break;
+        }
+        Hole h = drawn[drawn.Count - 1];
+        yield return new WaitForSecondsRealtime(0.6f);
+        Debug.Log($"[GOLIATH grave] SOAK SHOT drawnhole now: the drawn hole open at {h.Root.position.ToString("F2")}, R {h.R * 100f:F1} cm");
+        Ghost g = PickNear(h.Root.position);
+        bool took = false;
+        if (g != null)
+        {
+            g.Grab(h.Root.position + Vector3.up * 0.25f);
+            yield return null;
+            g.Drop(Vector3.zero, false);
+            while (swallowed == sw0 && Time.unscaledTime - t0 < 5f) yield return null;
+            took = swallowed > sw0;
+            if (took) Debug.Log($"[GOLIATH grave] SOAK SHOT drawnswallow now: {g.name} swallowed by the drawn hole");
+        }
+        while (Time.unscaledTime - t0 < DrawnLifeS + 0.3f) yield return null;
+        Debug.Log("[GOLIATH grave] SOAK SHOT drawncollapse now: the drawn hole imploding");
+        while (DrawnCollapsed == collapsed0 && Time.unscaledTime - t0 < DrawnLifeS + 4f) yield return null;
+        float life = Time.unscaledTime - t0;
+        bool gone = DrawnCollapsed > collapsed0;
+        bool ok = gone && took && life >= DrawnLifeS && life <= DrawnLifeS + CollapseS + 0.5f;
+        Debug.Log(ok ? $"[GOLIATH grave] SOAK drawn PASSED: draw -> open -> {g.name} swallowed -> imploded by itself after {life:F2} s (life {DrawnLifeS:F0} s + {CollapseS:F1} s implosion)"
+                     : $"[GOLIATH grave] SOAK drawn FAILED: swallowed {took}{(g == null ? " (no free ghost)" : "")}, imploded {gone} after {life:F2} s");
+    }
+
+    Ghost PickNear(Vector3 at)
+    {
+        Ghost best = null;
+        float bd = float.PositiveInfinity;
+        IReadOnlyList<Ghost> live = factory.Live;
+        for (int i = 0; i < live.Count; i++)
+        {
+            Ghost g = live[i];
+            if (!g.Alive || g.Held || g.Trapped || g.Entombed || g.Burrowing || g.Flying || g.Smug || g.Lure) continue;
+            float d = (g.transform.position - at).sqrMagnitude;
+            if (d < bd)
+            {
+                bd = d;
+                best = g;
+            }
+        }
+        return best;
     }
 
     Ghost Pick()
