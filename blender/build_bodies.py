@@ -10,6 +10,7 @@ import bpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ghost_bodies as gb  # noqa: E402
+import bake_definition  # noqa: E402
 
 
 def main():
@@ -17,6 +18,8 @@ def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     meshes = gb.build_all()
+    for body, me in meshes.items():  # brief 41: AO + cavity + top-light into 'Col' (slots 1 eye, 2 void keep white)
+        print(f'BAKE {body} {bake_definition.bake(me, (1, 2)):.1f}s')
     art = os.path.join(gb.REPO, 'unity', 'Assets', 'Art')
     os.makedirs(art, exist_ok=True)
 
@@ -33,8 +36,12 @@ def main():
             o.select_set(o is ob)
         bpy.context.view_layer.objects.active = ob
         path = os.path.join(art, f'{body}.glb')
-        bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True,
-                                  export_yup=True, export_apply=True, export_materials='EXPORT')
+        kw = dict(filepath=path, export_format='GLB', use_selection=True, export_yup=True, export_apply=True,
+                  export_materials='EXPORT')
+        try:
+            bpy.ops.export_scene.gltf(**kw, export_vertex_color='ACTIVE', export_attributes=False)
+        except TypeError:
+            bpy.ops.export_scene.gltf(**kw)
         tris = gb.triangles(ob.data)
         total += tris
         dims = ob.dimensions

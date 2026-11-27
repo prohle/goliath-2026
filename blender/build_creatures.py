@@ -23,6 +23,7 @@ from mathutils import Matrix, Vector
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import ghost_bodies as gb  # noqa: E402
+import bake_definition  # noqa: E402
 import parts as P  # noqa: E402
 import parts_themes  # noqa: E402,F401  (registers the parts for ids 11-100 and the variants)
 
@@ -1408,53 +1409,10 @@ AO_RAYS, AO_DIST, AO_FLOOR = 10, 0.04, 0.4
 
 
 def crease_darken(c, me):
-    """Ray-count occlusion per vertex (craft.occlusion's cosine Fibonacci hemisphere) multiplied
-    into the 'Col' corners as max(0.4, ao): creases, armpits, sockets and the seams where parts
-    overlap go dark on the headset without a texture. Eyes and voids keep their factor colour."""
-    from mathutils import bvhtree
-    ca = me.color_attributes.get(P.COL)
-    if ca is None:
-        return 0.0
-    t0 = time.time()
-    me.calc_loop_triangles()
-    co = [v.co.copy() for v in me.vertices]
-    bvh = bvhtree.BVHTree.FromPolygons(co, [tuple(t.vertices) for t in me.loop_triangles])
-    g = math.pi * (3 - math.sqrt(5))
-    dirs = []
-    for k in range(AO_RAYS):
-        r = math.sqrt((k + 0.5) / AO_RAYS)
-        dirs.append(Vector((r * math.cos(g * k), r * math.sin(g * k), math.sqrt(max(0.0, 1 - r * r)))))
+    """Brief 41: AO + cavity + top-light baked into the 'Col' corners (blender/bake_definition.py),
+    multiplied into the palette. Eyes and voids keep their factor colour."""
     skip = {i for i in range(len(c.mats)) if P.slot_kind(c, i) in ('glow', 'void')}
-    lit_v = set()
-    for p in me.polygons:
-        if p.material_index not in skip:
-            lit_v.update(p.vertices)
-    ao = [1.0] * len(co)
-    for i in lit_v:
-        n = me.vertices[i].normal
-        if n.length < 0.5:
-            continue
-        R = n.to_track_quat('Z', 'Y').to_matrix()
-        o = co[i] + n * 0.0008
-        occ = 0.0
-        for d in dirs:
-            hit = bvh.ray_cast(o, R @ d, AO_DIST)
-            if hit[0] is not None:
-                occ += 1 - hit[3] / AO_DIST
-        ao[i] = max(AO_FLOOR, 1 - occ / AO_RAYS)
-    n = len(ca.data)
-    flat = [0.0] * (n * 4)
-    ca.data.foreach_get('color', flat)
-    lv = [0] * len(me.loops)
-    me.loops.foreach_get('vertex_index', lv)
-    for li, vi in enumerate(lv):
-        k = ao[vi]
-        if k < 1.0:
-            flat[4 * li] *= k
-            flat[4 * li + 1] *= k
-            flat[4 * li + 2] *= k
-    ca.data.foreach_set('color', flat)
-    return time.time() - t0
+    return bake_definition.bake(me, skip)
 
 
 def export_material(src, name):
@@ -1564,7 +1522,7 @@ def palette_hits(cols, c):
     return hits
 
 
-def render_coloured(scene, obs, path):
+def render_coloured(scene, obs, path, height=3000):
     """ALL-COLOURED.png: the exported (decimated) meshes in a 10 x 10 grid, Workbench shading the
     'Col' attribute only, so the sheet shows exactly the colour the headset receives."""
     CW, CH = 1.0, 1.35
@@ -1609,7 +1567,7 @@ def render_coloured(scene, obs, path):
     sh.show_cavity = False
     sh.background_type = 'VIEWPORT'
     sh.background_color = (0.02, 0.022, 0.026)
-    scene.render.resolution_x, scene.render.resolution_y = int(3000 * W / H), 3000
+    scene.render.resolution_x, scene.render.resolution_y = int(height * W / H), height
     scene.render.image_settings.file_format = 'PNG'
     scene.render.filepath = path
     t0 = time.time()
@@ -1759,7 +1717,8 @@ def main():
     print(f'COLOUR-AFTER creature glbs with non-uniform COLOR_0 = {coloured} of {built} exported '
           f'(before: {before} of 100)')
     if sheet and ids is None:
-        render_coloured(scene, sheet, os.path.join(REPO, 'ALL-COLOURED.png'))
+        sheet_name = argv[argv.index('--sheet') + 1] if '--sheet' in argv else 'ALL-COLOURED.png'
+        render_coloured(scene, sheet, os.path.join(REPO, sheet_name), height=4200 if '--sheet' in argv else 3000)
     if missing:
         print('UNBUILT-PARTS ' + ' '.join(f'{k}:{v}' for k, v in sorted(missing.items())))
     if failed:

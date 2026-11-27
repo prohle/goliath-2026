@@ -1086,7 +1086,10 @@ public class GhostArgue : MonoBehaviour
     void Silence(Talk t, float now)
     {
         if (t.St != State.Idle || inPhrase || t.Playing != null || t.Clips.Count > 0 || t.Pending > 0 || t.PrefixTokens < 0) return;
-        if (now - t.LastActivity < t.QuietFor) return;
+        // Brief 48: the gear's HOW TALKATIVE slider: 0 = the AI never starts an argument, 2 = it waits half as long
+        float talk = GoliathSettings.Talkative;
+        if (talk <= 0.01f) return;
+        if (now - t.LastActivity < t.QuietFor / talk) return;
         t.QuietFor = Random.Range(silenceS.x, silenceS.y);
         t.Exchange = false;
         Talk other = null;

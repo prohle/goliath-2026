@@ -4,58 +4,59 @@ using TMPro;
 using UnityEngine;
 
 /// <summary>
-/// Brief 26, the founder's live tuning tool, MR-native: a small bone-white cog, turning and pulsing. Pinch it: two
-/// sliders open in the air beside it, world-locked and facing you. Pinch a knob (or the track) and drag:
-/// - SIZE: the size-1 ghost height, 5-45 cm (default 11); every ghost eases to it (GhostFactory.SetTargetHeight);
-/// - SPEED: the ghosts' march and attack rate, 0-2x (default 1; GhostFactory.SpeedMul);
-/// - SCAN ROOM: the system Space Setup.
-/// Pinch the cog again, or leave it alone closeAfterS, and the sliders fold away.
-/// Brief 44 (the founder: "i cant touch any menu"): what you see is what you touch.
-/// - The cog moved OFF the left wrist (brief 43's two-hand spells put both palms where the wrist cog sat, and a
-///   cog riding the very hand you aim with is a moving target): it is world-anchored low and to the left in front
-///   of you, and glides back into view when you turn away. Either hand pinches it.
-/// - Every control takes the ghost grasp's lenient capture: the pinch within captureM of what is drawn, or, seen
-///   from the eye, within captureConeDeg of its drawn edge at any depth short of it (a pinch that looks on it is on it).
-///   A slider follows the eye ray onto the panel's plane, not the raw fingertip depth.
-/// - Every press flashes (white, a swell, a soft pop) so the touch reads.
-/// A pinch on any control belongs to the gear (Hot): GhostGrab grabs nothing there. Logged as "[GOLIATH gear]".
-/// The pinch rule is GhostGrab's: strength over 0.8 or the tips under 2 cm; open under 0.4 and over 3.5 cm.
+/// Brief 48, the settings panel: REAL PUSH BUTTONS. A bone-white cog floats world-anchored low-left in front of the
+/// player. POKE it with an index fingertip (either hand) and a panel opens beside it:
+///   RESCAN PLAY AREA (button), GHOST SIZE 5-45 cm, HOW FAST 0-2x, HOW TALKATIVE 0-2 (silent..chatty),
+///   MODE MR / WORLD, HAND LOOK REAL / GHOST / OFF. With no room read, WORLD is the big gold button.
+/// Every control: (a) HOVER, the instant a fingertip is over it a dark shadow ring lands on it and it darkens;
+/// (b) a push presses the cap IN (travel), clicks and flashes white; (c) the generous capture: a fingertip within the
+/// control's drawn bounds plus 2 cm always counts. A slider is dragged by the poking fingertip. A quick pinch on the cog
+/// also toggles it; pinch-hold its rim 0.5 s and drag to MOVE it (the panel follows; the anchor is logged).
+///
+/// Why the old menu "did not respond" (founder, 26 Nov): it only ever listened to a thumb-index PINCH, taken at the
+/// midpoint of the thumb and index tips (a pointing finger has its thumb curled away, so that point sits 3-5 cm behind
+/// the fingertip and the pinch never started), on a 1.4 cm cog; a poke, the natural way to press a thing in the air,
+/// had no code path at all. Nothing showed a finger was near it either. Now the fingertip bone (IndexTip) itself is
+/// tested against the drawn bounds in the panel's own plane, with hover feedback before the press.
+/// Hot(p, eye) still gives the gear priority over GhostGrab: the cog, the whole open panel and 2 cm round them.
+/// Logged as "[GOLIATH gear]".
 /// </summary>
 [RequireComponent(typeof(GhostFactory), typeof(KillJuice))]
 public class GhostGear : MonoBehaviour
 {
-    [Header("Cog")]
-    [SerializeField] float cogRadiusM = 0.014f;
-    [SerializeField] float cogSpinDegPerS = 40f;
-    [SerializeField] Color cogColor = new Color(0.92f, 0.86f, 0.72f, 1f);
-    [Tooltip("Brief 44: the world anchor, from the eye: ahead (flat gaze), left, down (metres).")]
-    [SerializeField] Vector3 cogAnchor = new Vector3(0.42f, 0.2f, 0.3f);
-    [Tooltip("Brief 44: the cog glides back in front when it is this far off the gaze (deg) or this far away (m).")]
-    [SerializeField] float cogRecallDeg = 70f;
-    [SerializeField] float cogRecallM = 1.0f;
-
-    [Header("Sliders")]
-    [SerializeField] float trackLengthM = 0.14f;
-    [SerializeField] float rowGapM = 0.045f;
-    [SerializeField] float knobRadiusM = 0.009f;
-    [SerializeField] float labelPx = 15f;
-    [SerializeField] float closeAfterS = 12f;
-    [SerializeField] Color trackColor = new Color(0.85f, 1f, 0.92f, 0.55f);
-    [SerializeField] Color knobColor = new Color(1f, 0.95f, 0.6f, 1f);
-    [SerializeField] float maxSpeedMul = 2f;
-
-    [Header("Brief 44: the lenient capture (the ghost grasp's rule)")]
-    [Tooltip("A pinch this near a control's drawn surface takes it.")]
-    [SerializeField] float captureM = 0.04f;
-    [Tooltip("Seen from the eye, a pinch this many degrees off a control's drawn edge takes it (at any depth short of it).")]
-    [SerializeField] float captureConeDeg = 6f;
-    [SerializeField] float pressFlashS = 0.22f;
-
-    [Header("Pinch (GhostGrab's rule)")]
-    [SerializeField] float grabStrength = 0.8f;
-    [SerializeField] float releaseStrength = 0.4f;
-    [SerializeField] float proximityPinchM = 0.02f;
-    [SerializeField] float proximityReleaseM = 0.035f;
+    // ---- tuning (consts: nothing here is serialized, so no stale scene value can shadow a fix)
+    const float CogRadius = 0.028f;
+    const float CogSpinDegPerS = 40f;
+    const float CogPokeSlack = 0.02f;      // a fingertip this far outside the cog's drawn edge still pokes it
+    const float CogRearm = 0.045f;         // ...and must leave this far before it can poke again
+    const float RimHoldS = 0.5f;           // pinch-hold the cog this long to move it
+    const float CogRecallDeg = 70f;
+    const float CogRecallM = 1.0f;
+    const float Capture = 0.02f;           // a fingertip within this of a control's drawn bounds counts
+    const float PressZ = -0.002f;          // fingertip depth (metres, + away from the player) at which a push registers
+    const float ReleaseZ = -0.012f;        // pulled back past this, the push is over
+    const float HoverNear = -0.08f;        // hover zone, in front of the face...
+    const float HoverFar = 0.15f;          // ...and through it
+    const float DragEndZ = -0.03f;         // a slider drag ends when the fingertip is pulled this far back
+    const float MaxTravel = 0.010f;
+    const float CapDepth = 0.008f;
+    const float TrackHalf = 0.12f;
+    const float FlashS = 0.22f;
+    const float CloseAfterS = 25f;
+    const float MaxSpeedMul = 2f;
+    const float LabelPx = 14f;
+    const float GrabStrength = 0.8f, ReleaseStrength = 0.4f, ProxPinchM = 0.02f, ProxReleaseM = 0.035f;
+    static readonly Vector3 CogAnchorOffset = new Vector3(0.42f, 0.2f, 0.3f); // ahead, left, down from the eye
+    static readonly Color CogColor = new Color(0.92f, 0.86f, 0.72f, 1f);
+    static readonly Color CapIdle = new Color(0.55f, 0.66f, 0.62f, 0.96f);
+    static readonly Color CapOn = new Color(0.9f, 0.75f, 0.3f, 0.97f);
+    static readonly Color CapGold = new Color(1f, 0.8f, 0.2f, 0.98f);
+    static readonly Color BoardColor = new Color(0.03f, 0.03f, 0.05f, 0.82f);
+    static readonly Color TrackColor = new Color(0.08f, 0.12f, 0.12f, 1f);
+    static readonly Color KnobColor = new Color(1f, 0.95f, 0.6f, 1f);
+    static readonly Color InkColor = new Color(0.04f, 0.06f, 0.06f, 1f);
+    static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+    static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
 
     class HandState
     {
@@ -64,46 +65,58 @@ public class GhostGear : MonoBehaviour
         public Transform Thumb, Index, Wrist;
         public bool Left;
         public bool Pinching;
-        public Vector3 Mid;
+        public Vector3 Mid;        // thumb/index midpoint (the pinch point)
+        public Vector3 Tip;        // the index fingertip (the poke point)
         public bool Tracked;
         public bool Synthetic;
+        public bool Latched;       // fired a push: must pull back before the next
+        public bool CogArmed = true;
+        public float CogHold = -1f;
+        public bool Moving;
+        public Vector3 MoveOffset;
+        public Transform Ring;
+        public Material RingMat;
+        public string Who => Synthetic ? "synthetic fingertip" : Left ? "left fingertip" : "right fingertip";
     }
 
-    class Slider
+    class Ctl
     {
-        public Transform Track, Knob;
+        public string Name;
+        public bool Slider;
+        public bool Active = true;
+        public float X, Y, Hw, Hh;
+        public Transform Cap, Track, Knob;
+        public Material Mat;
         public TextMeshPro Label;
-        public float T;
-        public HandState Dragger;
+        public System.Action Act;          // buttons
+        public System.Func<bool> IsOn;     // a segment's "this is the current value"
+        public System.Action<float> Apply; // sliders
+        public System.Func<float> Read;    // sliders: current T
+        public string Fmt;                 // slider label format ({0:0.0})
+        public float T = -1f, ShownT = -1f;
+        public bool Hover;
+        public HandState Downer, Dragger;
+        public float Travel, FlashAt = -1e9f;
+        public int Acts;
+        public bool Gold;
     }
-
-    public enum Control { None, Cog, Size, Speed, Scan }
 
     readonly List<HandState> hands = new List<HandState>();
+    readonly List<Ctl> ctls = new List<Ctl>();
     GhostFactory factory;
     KillJuice juice;
     FlickRecognizer recognizer;
-    Transform cog;
-    Material cogMat, knobMat;
-    Transform panel;
-    Slider size;
-    Slider speed;
-    bool open;
-    float lastTouch;
-    // brief 34: the scan, chosen by pinching the cog while the offer shows, or the panel's SCAN button
     ScanOffer offer;
-    Transform scanBtn;
-    TextMeshPro scanLabel;
-    float nextDiscovery;
-    float spin;
-    bool built;
-    bool placed;
+    Transform cog, panel, board;
+    Material cogMat;
+    Texture2D ringTex;
+    Ctl cSize, cSpeed, cTalk, cScan, cMR, cWorld, cReal, cGhost, cOff;
+    bool open, built, placed, userMoved, soaking;
+    float lastTouch, nextDiscovery, spin, glideT = -1f, cogFlashAt = -1e9f, nextRefresh;
     Vector3 cogAt, cogTo;
-    float glideT = -1f;
-    Transform flashT;
-    float flashAt = -1e9f;
-    Vector3 flashScale;
+    HandState mover;
     int presses;
+    bool lastNoRoom;
 
     void Awake()
     {
@@ -112,180 +125,216 @@ public class GhostGear : MonoBehaviour
         recognizer = GetComponent<FlickRecognizer>();
     }
 
-    /// <summary>True when p (a pinch point, eye the head) is on one of the gear's controls by the lenient rule: no grab there.</summary>
-    public bool Hot(Vector3 p, Vector3 eye) => built && Resolve(p, eye, out _, out _) != Control.None;
+    // ---------------------------------------------------------------- the contract GhostGrab uses
 
-    /// <summary>The control a pinch at p takes, seen from eye: in reach of its drawn surface first, else by the sight
-    /// cone; the nearest wins. how: "reach" or "sight"; off: centimetres (reach) or degrees (sight) past its edge.</summary>
-    public Control Resolve(Vector3 p, Vector3 eye, out string how, out float off)
+    /// <summary>True when p (a pinch point; eye the head) or any tracked fingertip is on the cog or the open panel,
+    /// each plus 2 cm (and the pinch reach of the cog): GhostGrab grabs nothing there.</summary>
+    public bool Hot(Vector3 p, Vector3 eye)
     {
-        how = "";
-        off = 0f;
-        if (!built) return Control.None;
-        Control best = Control.None;
-        float bestReach = float.MaxValue, bestDeg = float.MaxValue;
-        Control sightBest = Control.None;
-        void Try(Control c, Vector3 at, float r)
-        {
-            float d = Vector3.Distance(p, at) - r;
-            if (d <= captureM && d < bestReach)
-            {
-                bestReach = d;
-                best = c;
-            }
-            Vector3 toC = at - eye, toP = p - eye;
-            float dc = toC.magnitude;
-            if (dc < 1e-4f || toP.magnitude > dc + 0.12f) return;
-            float deg = Vector3.Angle(toC, toP) - Mathf.Atan2(r, dc) * Mathf.Rad2Deg;
-            if (deg <= captureConeDeg && deg < bestDeg)
-            {
-                bestDeg = deg;
-                sightBest = c;
-            }
-        }
-        if (cog.gameObject.activeSelf) Try(Control.Cog, cog.position, cogRadiusM);
-        if (open)
-        {
-            Try(Control.Size, NearestOnTrack(size, p, eye), knobRadiusM);
-            Try(Control.Speed, NearestOnTrack(speed, p, eye), knobRadiusM);
-            Try(Control.Scan, scanBtn.position, knobRadiusM * 1.2f);
-        }
-        if (best != Control.None)
-        {
-            how = "reach";
-            off = Mathf.Max(bestReach, 0f) * 100f;
-            return best;
-        }
-        if (sightBest != Control.None)
-        {
-            how = "sight";
-            off = Mathf.Max(bestDeg, 0f);
-        }
-        return sightBest;
+        if (!built) return false;
+        if (InZone(p)) return true;
+        for (int i = 0; i < hands.Count; i++)
+            if (hands[i].Tracked && InZone(hands[i].Tip)) return true;
+        return false;
     }
 
-    /// <summary>The point of a slider's track (knob ends included) nearest the eye ray through p, on the panel's plane.</summary>
-    Vector3 NearestOnTrack(Slider s, Vector3 p, Vector3 eye)
+    bool InZone(Vector3 q)
     {
-        Vector3 q = OnPanel(p, eye);
-        Vector3 a = TrackStart(s);
-        float t = Mathf.Clamp(Vector3.Dot(q - a, panel.right), 0f, trackLengthM);
-        return a + panel.right * t;
+        if (cog.gameObject.activeSelf && (q - cog.position).sqrMagnitude <= (CogRadius + 0.04f) * (CogRadius + 0.04f)) return true;
+        if (!open) return false;
+        Vector3 l = panel.InverseTransformPoint(q);
+        return Mathf.Abs(l.x) <= 0.15f + Capture && Mathf.Abs(l.y) <= 0.16f + Capture && l.z >= HoverNear - 0.02f && l.z <= HoverFar;
     }
 
-    /// <summary>Where the eye ray through p meets the panel's plane (p itself when the ray runs along it).</summary>
-    Vector3 OnPanel(Vector3 p, Vector3 eye)
+    // ---------------------------------------------------------------- build
+
+    Material NewMat(Color c, int queue, Texture2D tex = null)
     {
-        Vector3 n = panel.forward;
-        Vector3 dir = p - eye;
-        float den = Vector3.Dot(dir, n);
-        if (Mathf.Abs(den) < 1e-5f) return p;
-        float t = Vector3.Dot(panel.position - eye, n) / den;
-        return t > 0f && t < 4f ? eye + dir * t : p;
+        var m = new Material(factory.UnlitMaterial) { renderQueue = queue };
+        if (tex != null)
+        {
+            m.SetTexture(BaseMapId, tex);
+            m.mainTexture = tex;
+        }
+        m.SetColor(BaseColorId, c);
+        return m;
     }
 
-    Vector3 TrackStart(Slider s) => s.Track.position - panel.right * (trackLengthM * 0.5f);
+    static void Plain(GameObject go)
+    {
+        Collider c = go.GetComponent<Collider>();
+        if (c != null) Destroy(c);
+        Renderer r = go.GetComponent<Renderer>();
+        if (r != null)
+        {
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+        }
+    }
 
     void Build()
     {
-        Material unlit = factory.UnlitMaterial;
-        cogMat = new Material(unlit) { renderQueue = 3100 };
-        cogMat.SetColor("_BaseColor", cogColor);
+        cogMat = NewMat(CogColor, 3100);
         var cg = new GameObject("Gear Cog");
         cg.AddComponent<MeshFilter>().sharedMesh = CogMesh();
         var mr = cg.AddComponent<MeshRenderer>();
         mr.sharedMaterial = cogMat;
-        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        mr.receiveShadows = false;
+        Plain(cg);
         cog = cg.transform;
-        cog.localScale = Vector3.one * cogRadiusM;
+        cog.localScale = Vector3.one * CogRadius;
         cg.SetActive(false);
 
         panel = new GameObject("Gear Panel").transform;
-        var trackMat = new Material(unlit) { renderQueue = 3100 };
-        trackMat.SetColor("_BaseColor", trackColor);
-        knobMat = new Material(unlit) { renderQueue = 3101 };
-        knobMat.SetColor("_BaseColor", knobColor);
-        size = MakeSlider("Size", 0f, trackMat, knobMat);
-        speed = MakeSlider("Speed", -rowGapM, trackMat, knobMat);
-        size.T = Mathf.InverseLerp(factory.MinHeightM, factory.MaxHeightM, factory.TargetHeightM);
-        speed.T = Mathf.Clamp01(factory.SpeedMul / maxSpeedMul);
-        // Brief 34: SCAN ROOM, a third row: one knob to pinch (the system Space Setup, then straight back to play)
-        GameObject sb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        Destroy(sb.GetComponent<Collider>());
-        sb.name = "Gear Scan Button";
-        sb.transform.SetParent(panel, false);
-        sb.transform.localPosition = new Vector3(-trackLengthM * 0.5f + knobRadiusM, -2f * rowGapM, 0f);
-        sb.transform.localScale = Vector3.one * (knobRadiusM * 2.4f);
-        Renderer sr = sb.GetComponent<Renderer>();
-        sr.sharedMaterial = knobMat;
-        sr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        scanBtn = sb.transform;
-        TextMeshPro sl = juice.MakeText("Gear Scan", panel, trackColor, TextAlignmentOptions.Left, new Vector2(0f, 0.5f));
-        sl.color = new Color(0.9f, 1f, 0.94f, 1f);
-        sl.transform.localPosition = new Vector3(-trackLengthM * 0.5f + knobRadiusM * 3f, -2f * rowGapM, 0f);
-        sl.text = "SCAN ROOM";
-        scanLabel = sl;
+        GameObject bd = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        Plain(bd);
+        bd.name = "Gear Board";
+        bd.transform.SetParent(panel, false);
+        bd.transform.localPosition = new Vector3(0f, 0f, CapDepth + 0.006f);
+        bd.transform.localScale = new Vector3(0.32f, 0.34f, 0.004f);
+        bd.GetComponent<Renderer>().sharedMaterial = NewMat(BoardColor, 3099);
+        board = bd.transform;
+
+        cScan = AddButton("Rescan play area", "RESCAN PLAY AREA", 0f, 0.130f, 0.14f, () => DoScan());
+        cSize = AddSlider("Ghost size", "GHOST SIZE {0:0} cm", 0.078f,
+            () => Mathf.InverseLerp(factory.MinHeightM, factory.MaxHeightM, factory.TargetHeightM),
+            t => factory.SetTargetHeight(Mathf.Lerp(factory.MinHeightM, factory.MaxHeightM, t)));
+        cSpeed = AddSlider("How fast", "HOW FAST {0:0.0}x", 0.026f,
+            () => Mathf.Clamp01(factory.SpeedMul / MaxSpeedMul),
+            t => factory.SpeedMul = t * MaxSpeedMul);
+        cTalk = AddSlider("How talkative", "HOW TALKATIVE {0:0.0}", -0.026f,
+            () => Mathf.Clamp01(GoliathSettings.Talkative / GoliathSettings.TalkativeMax),
+            t => GoliathSettings.Talkative = t * GoliathSettings.TalkativeMax);
+        cMR = AddButton("Mode MR", "MR", -0.07f, -0.078f, 0.066f, () => DoMode(false));
+        cWorld = AddButton("Mode WORLD", "WORLD", 0.07f, -0.078f, 0.066f, () => DoMode(true));
+        cMR.IsOn = () => !WorldMode.On;
+        cWorld.IsOn = () => WorldMode.On;
+        cReal = AddButton("Hand look REAL", "REAL", -0.095f, -0.130f, 0.043f, () => DoLook(HandLook.Real));
+        cGhost = AddButton("Hand look GHOST", "GHOST", 0f, -0.130f, 0.043f, () => DoLook(HandLook.Ghost));
+        cOff = AddButton("Hand look OFF", "OFF", 0.095f, -0.130f, 0.043f, () => DoLook(HandLook.Off));
+        cReal.IsOn = () => RealHands.Look == HandLook.Real;
+        cGhost.IsOn = () => RealHands.Look == HandLook.Ghost;
+        cOff.IsOn = () => RealHands.Look == HandLook.Off;
+
+        ringTex = RingTexture();
         panel.gameObject.SetActive(false);
         built = true;
     }
 
-    Slider MakeSlider(string name, float y, Material trackMat, Material knobMat)
+    Ctl AddButton(string name, string label, float x, float y, float hw, System.Action act)
     {
-        var s = new Slider();
-        GameObject tr = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        Destroy(tr.GetComponent<Collider>());
-        tr.name = name + " Track";
-        tr.transform.SetParent(panel, false);
-        tr.transform.localPosition = new Vector3(0f, y, 0f);
-        tr.transform.localScale = new Vector3(trackLengthM, 0.003f, 0.003f);
-        Renderer r = tr.GetComponent<Renderer>();
-        r.sharedMaterial = trackMat;
-        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        s.Track = tr.transform;
-        GameObject kn = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        Destroy(kn.GetComponent<Collider>());
-        kn.name = name + " Knob";
-        kn.transform.SetParent(panel, false);
-        kn.transform.localScale = Vector3.one * (knobRadiusM * 2f);
-        r = kn.GetComponent<Renderer>();
-        r.sharedMaterial = knobMat;
-        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        s.Knob = kn.transform;
-        s.Label = juice.MakeText("Gear " + name, panel, trackColor, TextAlignmentOptions.BottomLeft, new Vector2(0f, 0f));
-        s.Label.color = new Color(0.9f, 1f, 0.94f, 1f);
-        s.Label.transform.localPosition = new Vector3(-trackLengthM * 0.5f, y + 0.008f, 0f);
-        return s;
+        var c = new Ctl { Name = name, X = x, Y = y, Hw = hw, Hh = 0.02f, Act = act };
+        GameObject cap = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        Plain(cap);
+        cap.name = "Gear " + name;
+        cap.transform.SetParent(panel, false);
+        c.Mat = NewMat(CapIdle, 3100);
+        cap.GetComponent<Renderer>().sharedMaterial = c.Mat;
+        c.Cap = cap.transform;
+        c.Label = juice.MakeText("Gear " + name + " label", panel, InkColor, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
+        c.Label.text = label;
+        Geom(c, x, hw);
+        ctls.Add(c);
+        return c;
     }
 
-    /// <summary>Brief 44: the cog's world anchor for the head now: low, left, ahead of the flat gaze.</summary>
+    Ctl AddSlider(string name, string fmt, float y, System.Func<float> read, System.Action<float> apply)
+    {
+        var c = new Ctl { Name = name, Slider = true, X = 0f, Y = y, Hw = 0.14f, Hh = 0.024f, Read = read, Apply = apply, Fmt = fmt };
+        GameObject cap = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        Plain(cap);
+        cap.name = "Gear " + name + " row";
+        cap.transform.SetParent(panel, false);
+        c.Mat = NewMat(CapIdle, 3100);
+        cap.GetComponent<Renderer>().sharedMaterial = c.Mat;
+        c.Cap = cap.transform;
+        GameObject tr = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        Plain(tr);
+        tr.name = "Gear " + name + " track";
+        tr.transform.SetParent(panel, false);
+        tr.transform.localScale = new Vector3(TrackHalf * 2f, 0.004f, 0.004f);
+        tr.GetComponent<Renderer>().sharedMaterial = NewMat(TrackColor, 3101);
+        c.Track = tr.transform;
+        GameObject kn = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        Plain(kn);
+        kn.name = "Gear " + name + " knob";
+        kn.transform.SetParent(panel, false);
+        kn.transform.localScale = Vector3.one * 0.018f;
+        kn.GetComponent<Renderer>().sharedMaterial = NewMat(KnobColor, 3102);
+        c.Knob = kn.transform;
+        c.Label = juice.MakeText("Gear " + name + " label", panel, InkColor, TextAlignmentOptions.Left, new Vector2(0f, 0.5f));
+        Geom(c, 0f, c.Hw);
+        ctls.Add(c);
+        return c;
+    }
+
+    void Geom(Ctl c, float x, float hw)
+    {
+        c.X = x;
+        c.Hw = hw;
+        c.Cap.localScale = new Vector3(hw * 2f, c.Hh * 2f, CapDepth);
+    }
+
+    // ---------------------------------------------------------------- actions (each logs its change)
+
+    void DoScan()
+    {
+        Debug.Log($"[GOLIATH gear] t={Time.unscaledTime:F2}: RESCAN PLAY AREA pressed{(soaking ? " (soak: Space Setup NOT requested)" : "")}");
+        if (soaking) return;
+        if (offer == null) offer = GetComponent<ScanOffer>();
+        SetOpen(false, recognizer.Head);
+        if (offer != null) offer.Choose("the gear's RESCAN PLAY AREA");
+        else if (GetComponent<RoomScene>() is RoomScene rs) rs.RequestScan("the gear's RESCAN PLAY AREA");
+    }
+
+    void DoMode(bool world)
+    {
+        Debug.Log($"[GOLIATH gear] t={Time.unscaledTime:F2}: MODE -> {(world ? "WORLD" : "MR")} (was {(WorldMode.On ? "WORLD" : "MR")}){(WorldMode.Instance == null ? ", no WorldMode in the scene" : "")}");
+        if (WorldMode.Instance != null) WorldMode.Instance.SetOn(world, "the gear's mode switch");
+    }
+
+    void DoLook(HandLook look)
+    {
+        Debug.Log($"[GOLIATH gear] t={Time.unscaledTime:F2}: HAND LOOK -> {look.ToString().ToUpperInvariant()} (was {RealHands.Look}){(RealHands.Instance == null ? ", no RealHands in the scene" : "")}");
+        if (RealHands.Instance != null) RealHands.Instance.SetLook(look, "the gear's hand-look switch");
+    }
+
+    // ---------------------------------------------------------------- the cog
+
     Vector3 AnchorFor(Transform head)
     {
         Vector3 fwd = head.forward;
         fwd.y = 0f;
         fwd = fwd.sqrMagnitude > 1e-6f ? fwd.normalized : Vector3.forward;
         Vector3 right = Vector3.Cross(Vector3.up, fwd);
-        return head.position + fwd * cogAnchor.x - right * cogAnchor.y + Vector3.down * cogAnchor.z;
+        return head.position + fwd * CogAnchorOffset.x - right * CogAnchorOffset.y + Vector3.down * CogAnchorOffset.z;
     }
 
-    void PlaceCog(Transform head, float now)
+    void PlaceCog(Transform head)
     {
         if (!placed)
         {
             placed = true;
             cogAt = AnchorFor(head);
-            Debug.Log($"[GOLIATH gear] the cog is MOVED off the left wrist to a world-anchored spot in front of you (brief 44: 43's two-hand " +
-                      $"spells put both palms where the wrist cog sat, and the founder could not touch it): {cogAnchor.x * 100f:F0} cm ahead, " +
-                      $"{cogAnchor.y * 100f:F0} cm left, {cogAnchor.z * 100f:F0} cm under the eyes, at {cogAt.ToString("F2")}; either hand pinches it");
+            Debug.Log($"[GOLIATH gear] the cog is anchored in the world {CogAnchorOffset.x * 100f:F0} cm ahead, {CogAnchorOffset.y * 100f:F0} cm left, " +
+                      $"{CogAnchorOffset.z * 100f:F0} cm under the eyes, at {cogAt.ToString("F2")}; poke it with a fingertip, or pinch-hold its rim to move it");
+        }
+        if (mover != null)
+        {
+            glideT = -1f;
+            cog.position = cogAt;
+            return;
         }
         Vector3 to = cogAt - head.position;
         Vector3 flat = new Vector3(to.x, 0f, to.z);
         Vector3 gaze = new Vector3(head.forward.x, 0f, head.forward.z);
-        bool lost = to.magnitude > cogRecallM || (gaze.sqrMagnitude > 1e-6f && Vector3.Angle(gaze, flat) > cogRecallDeg);
+        bool lost = userMoved
+            ? to.magnitude > 2.5f
+            : to.magnitude > CogRecallM || (gaze.sqrMagnitude > 1e-6f && Vector3.Angle(gaze, flat) > CogRecallDeg);
         if (glideT < 0f && lost && !open)
         {
             glideT = 0f;
             cogTo = AnchorFor(head);
+            userMoved = false;
         }
         if (glideT >= 0f)
         {
@@ -303,6 +352,24 @@ public class GhostGear : MonoBehaviour
         else cog.position = cogAt;
     }
 
+    void ToggleFromCog(Vector3 at, string who)
+    {
+        presses++;
+        cogFlashAt = Time.unscaledTime;
+        Click(at);
+        Debug.Log($"[GOLIATH gear] t={Time.unscaledTime:F2}: {who} PRESSES the COG");
+        if (offer == null) offer = GetComponent<ScanOffer>();
+        if (offer != null && offer.Open && !soaking) offer.Choose("pinched the cog");
+        else SetOpen(!open, recognizer.Head);
+    }
+
+    void Click(Vector3 at)
+    {
+        if (factory.Voices != null) factory.Voices.Play(Sfx.Pop, at, 0.5f, 1.3f);
+    }
+
+    // ---------------------------------------------------------------- frame
+
     void Update()
     {
         if (!built)
@@ -310,12 +377,12 @@ public class GhostGear : MonoBehaviour
             if (factory.UnlitMaterial == null || recognizer == null || recognizer.Head == null) return;
             Build();
         }
-        if (Time.unscaledTime >= nextDiscovery)
+        float now = Time.unscaledTime;
+        if (now >= nextDiscovery)
         {
             Discover();
-            nextDiscovery = Time.unscaledTime + 1f;
+            nextDiscovery = now + 1f;
         }
-        float now = Time.unscaledTime;
         Transform head = recognizer.Head;
         bool anyTracked = false;
         for (int i = 0; i < hands.Count; i++)
@@ -324,154 +391,264 @@ public class GhostGear : MonoBehaviour
             if (hands[i].Tracked) anyTracked = true;
         }
 
-        // The cog: world-anchored in front of you (brief 44), facing the eye, turning and breathing.
         bool cogOn = anyTracked || placed;
         if (cog.gameObject.activeSelf != cogOn) cog.gameObject.SetActive(cogOn);
         if (cogOn)
         {
-            PlaceCog(head, now);
+            Vector3 prev = cogAt;
+            for (int i = 0; i < hands.Count; i++) PinchCog(hands[i], now);
+            if (mover != null) cogAt = mover.Mid + mover.MoveOffset;
+            PlaceCog(head);
+            if (open && cogAt != prev) panel.position += cogAt - prev;
             Vector3 at = cog.position;
-            spin += cogSpinDegPerS * Time.unscaledDeltaTime * (open ? 3f : 1f);
+            spin += CogSpinDegPerS * Time.unscaledDeltaTime * (open ? 3f : 1f);
             Vector3 look = at - head.position;
             if (look.sqrMagnitude > 1e-6f) cog.rotation = Quaternion.LookRotation(look, Vector3.up) * Quaternion.Euler(0f, 0f, spin);
             bool hover = false;
             for (int i = 0; i < hands.Count; i++)
-                if (hands[i].Tracked && Resolve(hands[i].Mid, head.position, out _, out _) == Control.Cog) hover = true;
+            {
+                HandState h = hands[i];
+                if (!h.Tracked) continue;
+                float d = Vector3.Distance(h.Tip, at);
+                if (d <= CogRadius + CogPokeSlack)
+                {
+                    hover = true;
+                    if (h.CogArmed && !h.Pinching)
+                    {
+                        h.CogArmed = false;
+                        ToggleFromCog(h.Tip, h.Who);
+                    }
+                }
+                else if (d > CogRadius + CogRearm) h.CogArmed = true;
+            }
+            float k = Mathf.Clamp01(1f - (now - cogFlashAt) / FlashS);
             float pulse = 0.65f + 0.35f * Mathf.Sin(now * (hover ? 9f : 3f));
-            Color c = cogColor;
-            c.a = open ? 1f : pulse;
-            cogMat.SetColor("_BaseColor", c);
-            cog.localScale = Vector3.one * (cogRadiusM * (hover ? 1.25f : 1f));
+            Color c = Color.Lerp(CogColor, Color.white, k);
+            c.a = open || k > 0f ? 1f : pulse;
+            cogMat.SetColor(BaseColorId, hover && k <= 0f ? Color.Lerp(c, new Color(0.45f, 0.4f, 0.3f, 1f), 0.5f) : c);
+            cog.localScale = Vector3.one * (CogRadius * ((hover ? 1.2f : 1f) + 0.5f * k));
         }
-
-        for (int i = 0; i < hands.Count; i++) Edges(hands[i], now);
-        Flash(now);
         if (!open) return;
-        Drag(size, true);
-        Drag(speed, false);
-        if (size.Dragger != null || speed.Dragger != null) lastTouch = now;
-        if (now - lastTouch > closeAfterS) SetOpen(false, head);
+
+        if (now >= nextRefresh)
+        {
+            nextRefresh = now + 0.25f;
+            LayoutMode();
+        }
+        for (int i = 0; i < ctls.Count; i++) ctls[i].Hover = false;
+        for (int i = 0; i < hands.Count; i++) PanelHand(hands[i], now);
+        for (int i = 0; i < ctls.Count; i++) Paint(ctls[i], now);
+        if (now - lastTouch > CloseAfterS) SetOpen(false, head);
     }
 
     void Read(HandState h)
     {
         if (h.Synthetic) return;
-        h.Tracked = h.Hand != null && h.Hand.IsTracked && h.Thumb != null && h.Index != null;
+        h.Tracked = h.Hand != null && h.Hand.IsTracked && h.Index != null;
         if (!h.Tracked)
         {
             h.Pinching = false;
             return;
         }
-        h.Mid = 0.5f * (h.Thumb.position + h.Index.position);
+        h.Tip = h.Index.position;
+        h.Mid = h.Thumb != null ? 0.5f * (h.Thumb.position + h.Index.position) : h.Tip;
     }
 
-    /// <summary>Pinch edges: a pinch starting on a control (by the lenient rule) presses it.</summary>
-    void Edges(HandState h, float now)
+    /// <summary>The pinch route to the cog: a quick pinch on it toggles the panel; hold its rim 0.5 s and the cog follows the hand.</summary>
+    void PinchCog(HandState h, float now)
     {
-        if (!h.Tracked || h.Synthetic) return;
+        if (!h.Tracked || h.Synthetic || h.Hand == null || h.Thumb == null) return;
         float strength = h.Hand.GetFingerPinchStrength(OVRHand.HandFinger.Index);
         float gap = Vector3.Distance(h.Thumb.position, h.Index.position);
         bool was = h.Pinching;
-        if (!was && (strength > grabStrength || gap < proximityPinchM)) h.Pinching = true;
-        else if (was && strength < releaseStrength && gap > proximityReleaseM) h.Pinching = false;
-        if (!was && h.Pinching) Press(h, h.Mid, now, h.Left ? "left pinch" : "right pinch");
-        if (was && !h.Pinching) Release(h);
+        if (!was && (strength > GrabStrength || gap < ProxPinchM)) h.Pinching = true;
+        else if (was && strength < ReleaseStrength && gap > ProxReleaseM) h.Pinching = false;
+        bool near = cog.gameObject.activeSelf && Vector3.Distance(h.Mid, cog.position) <= CogRadius + 0.03f;
+        if (!was && h.Pinching && near && mover == null) h.CogHold = now;
+        if (h.Pinching && h.CogHold >= 0f && !h.Moving && now - h.CogHold >= RimHoldS && mover == null)
+        {
+            h.Moving = true;
+            mover = h;
+            h.MoveOffset = cog.position - h.Mid;
+            cogFlashAt = now;
+            Debug.Log($"[GOLIATH gear] t={now:F2}: {h.Who} HOLDS the cog's rim {RimHoldS:F1} s: dragging the gear from {cog.position.ToString("F2")}");
+        }
+        if (was && !h.Pinching)
+        {
+            if (h.Moving)
+            {
+                h.Moving = false;
+                mover = null;
+                userMoved = true;
+                Debug.Log($"[GOLIATH gear] t={now:F2}: the gear is MOVED: new anchor {cogAt.ToString("F2")} " +
+                          $"({Vector3.Distance(cogAt, recognizer.Head.position):F2} m from the eye)");
+            }
+            else if (h.CogHold >= 0f && near) ToggleFromCog(h.Mid, h.Who + " (pinch)");
+            h.CogHold = -1f;
+        }
+        else if (!h.Tracked) { h.Moving = false; if (mover == h) mover = null; }
     }
 
-    /// <summary>One pinch onto the gear: the lenient resolve, the flash, the control's action. False: nothing there.
-    /// dryRun: resolve and flash only (the soak's SCAN ROOM: a real press would open the system Space Setup).</summary>
-    bool Press(HandState h, Vector3 p, float now, string who, bool dryRun = false)
+    // ---------------------------------------------------------------- the panel: hover, push, drag
+
+    /// <summary>The control nearest the fingertip's local (x, y) by its drawn bounds plus Capture; null when none.</summary>
+    Ctl Pick(Vector3 local)
     {
-        Transform head = recognizer.Head;
-        Control c = Resolve(p, head.position, out string how, out float off);
-        if (c == Control.None) return false;
+        Ctl best = null;
+        float bestOver = float.MaxValue, bestCentre = float.MaxValue;
+        for (int i = 0; i < ctls.Count; i++)
+        {
+            Ctl c = ctls[i];
+            if (!c.Active) continue;
+            float dx = Mathf.Max(Mathf.Abs(local.x - c.X) - c.Hw, 0f), dy = Mathf.Max(Mathf.Abs(local.y - c.Y) - c.Hh, 0f);
+            float over = Mathf.Sqrt(dx * dx + dy * dy);
+            if (over > Capture) continue;
+            float centre = Mathf.Abs(local.x - c.X) + Mathf.Abs(local.y - c.Y);
+            if (over < bestOver - 1e-5f || (Mathf.Abs(over - bestOver) <= 1e-5f && centre < bestCentre))
+            {
+                best = c;
+                bestOver = over;
+                bestCentre = centre;
+            }
+        }
+        return best;
+    }
+
+    void PanelHand(HandState h, float now)
+    {
+        if (h.Ring == null) MakeRing(h);
+        bool ringOn = false;
+        // continue / end this hand's holds
+        for (int i = 0; i < ctls.Count; i++)
+        {
+            Ctl c = ctls[i];
+            if (c.Downer == h && (!h.Tracked || panel.InverseTransformPoint(h.Tip).z < ReleaseZ)) c.Downer = null;
+            if (c.Dragger == h)
+            {
+                Vector3 l = panel.InverseTransformPoint(h.Tip);
+                if (!h.Tracked || l.z < DragEndZ) EndDrag(c);
+                else
+                {
+                    c.T = Mathf.Clamp01((l.x - (c.X - TrackHalf)) / (2f * TrackHalf));
+                    c.Apply(c.T);
+                    lastTouch = now;
+                }
+            }
+        }
+        if (h.Tracked)
+        {
+            Vector3 local = panel.InverseTransformPoint(h.Tip);
+            Ctl c = local.z >= HoverNear && local.z <= HoverFar ? Pick(local) : null;
+            if (h.Latched && (c == null || local.z < ReleaseZ)) h.Latched = false;
+            bool dragging = false;
+            for (int i = 0; i < ctls.Count; i++) if (ctls[i].Dragger == h) dragging = true;
+            if (c != null || dragging)
+            {
+                float near = Mathf.Clamp01(1f - Mathf.Max(-local.z, 0f) / -HoverNear);
+                ringOn = true;
+                h.Ring.localPosition = new Vector3(local.x, local.y, -0.003f);
+                float s = Mathf.Lerp(0.07f, 0.03f, near);
+                h.Ring.localScale = new Vector3(s, s, 1f);
+                h.RingMat.SetColor(BaseColorId, new Color(1f, 1f, 1f, Mathf.Lerp(0.35f, 1f, near)));
+            }
+            if (c != null)
+            {
+                c.Hover = true;
+                lastTouch = now;
+                if (!h.Latched && local.z >= PressZ && !dragging) Push(c, h, now, local);
+            }
+        }
+        if (h.Ring.gameObject.activeSelf != ringOn) h.Ring.gameObject.SetActive(ringOn);
+    }
+
+    void Push(Ctl c, HandState h, float now, Vector3 local)
+    {
+        if (c.Slider ? c.Dragger != null : c.Downer != null) return;
+        h.Latched = true;
         presses++;
-        Debug.Log($"[GOLIATH gear] t={now:F2}: {who} PRESSES {c.ToString().ToUpperInvariant()} by {how} ({off:F1} {(how == "reach" ? "cm" : "deg")} off its drawn edge)" +
-                  $"{(dryRun ? " (dry run)" : "")}");
-        StartFlash(c == Control.Cog ? cog : c == Control.Size ? size.Knob : c == Control.Speed ? speed.Knob : scanBtn);
-        if (factory.Voices != null) factory.Voices.Play(Sfx.Pop, p, 0.35f, 1.6f);
-        if (dryRun && c == Control.Scan) return true;
-        switch (c)
+        c.Acts++;
+        c.FlashAt = now;
+        Vector3 world = panel.TransformPoint(local);
+        Click(world);
+        float off = Mathf.Max(Mathf.Max(Mathf.Abs(local.x - c.X) - c.Hw, Mathf.Abs(local.y - c.Y) - c.Hh), 0f) * 100f;
+        Debug.Log($"[GOLIATH gear] t={now:F2}: {h.Who} PUSHES {c.Name.ToUpperInvariant()} ({off:F1} cm outside its drawn edge, {local.z * 100f:F1} cm deep)");
+        if (c.Slider)
         {
-            case Control.Cog:
-                if (offer == null) offer = GetComponent<ScanOffer>();
-                if (offer != null && offer.Open && !dryRun) offer.Choose("pinched the cog");
-                else SetOpen(!open, head);
-                break;
-            case Control.Scan:
-                if (offer == null) offer = GetComponent<ScanOffer>();
-                SetOpen(false, head);
-                if (offer != null) offer.Choose("the gear's SCAN ROOM");
-                else if (GetComponent<RoomScene>() is RoomScene rs) rs.RequestScan("the gear's SCAN ROOM");
-                break;
-            case Control.Size:
-                if (size.Dragger == null) Begin(size, h, now);
-                break;
-            case Control.Speed:
-                if (speed.Dragger == null) Begin(speed, h, now);
-                break;
+            c.Dragger = h;
+            c.T = Mathf.Clamp01((local.x - (c.X - TrackHalf)) / (2f * TrackHalf));
+            c.Apply(c.T);
         }
-        return true;
-    }
-
-    void Release(HandState h)
-    {
-        if (size.Dragger == h) End(size, "size", $"{factory.TargetHeightM * 100f:F1} cm");
-        if (speed.Dragger == h) End(speed, "speed", $"{factory.SpeedMul:F2}x");
-    }
-
-    void StartFlash(Transform t)
-    {
-        if (flashT != null && flashAt > Time.unscaledTime - pressFlashS) flashT.localScale = flashScale;
-        flashT = t;
-        flashScale = t.localScale;
-        flashAt = Time.unscaledTime;
-    }
-
-    /// <summary>The press flash: the pressed control swells 1.5x and burns white, then settles back.</summary>
-    void Flash(float now)
-    {
-        if (flashT == null) return;
-        float k = 1f - Mathf.Clamp01((now - flashAt) / pressFlashS);
-        Material m = flashT == cog ? cogMat : knobMat;
-        if (k <= 0f)
+        else
         {
-            if (flashT != cog) flashT.localScale = flashScale;
-            m.SetColor("_BaseColor", flashT == cog ? cogColor : knobColor);
-            flashT = null;
-            return;
+            c.Downer = h;
+            c.Act();
         }
-        if (flashT != cog) flashT.localScale = flashScale * (1f + 0.5f * k);
-        else flashT.localScale = Vector3.one * (cogRadiusM * (1f + 0.5f * k));
-        m.SetColor("_BaseColor", Color.Lerp(flashT == cog ? cogColor : knobColor, Color.white, k));
     }
 
-    void Begin(Slider s, HandState h, float now)
+    void EndDrag(Ctl c)
     {
-        s.Dragger = h;
-        lastTouch = now;
+        c.Dragger = null;
+        Debug.Log($"[GOLIATH gear] t={Time.unscaledTime:F2}: {c.Name.ToUpperInvariant()} set to {string.Format("{0:0.0}", Shown(c))}");
     }
 
-    void End(Slider s, string what, string value)
-    {
-        s.Dragger = null;
-        Debug.Log($"[GOLIATH gear] t={Time.unscaledTime:F2}: {what} set to {value}");
-    }
+    float Shown(Ctl c) => c == cSize ? Mathf.Lerp(factory.MinHeightM, factory.MaxHeightM, c.T) * 100f
+        : c == cSpeed ? c.T * MaxSpeedMul : c.T * GoliathSettings.TalkativeMax;
 
-    void Drag(Slider s, bool isSize)
+    /// <summary>Colour, travel, label and knob of one control, every frame the panel is open.</summary>
+    void Paint(Ctl c, float now)
     {
-        if (s.Dragger != null && s.Dragger.Tracked)
+        if (!c.Active) return;
+        float dt = Time.unscaledDeltaTime;
+        float flash = Mathf.Clamp01(1f - (now - c.FlashAt) / FlashS);
+        Color baseC = c.Gold ? Color.Lerp(CapGold, new Color(1f, 0.95f, 0.6f, 1f), 0.5f + 0.5f * Mathf.Sin(now * 5f))
+            : c.IsOn != null && c.IsOn() ? CapOn : CapIdle;
+        Color col = c.Hover ? new Color(baseC.r * 0.55f, baseC.g * 0.55f, baseC.b * 0.55f, baseC.a) : baseC;
+        c.Mat.SetColor(BaseColorId, Color.Lerp(col, Color.white, flash));
+        float target = 0f;
+        if (!c.Slider)
         {
-            // brief 44: the knob goes where the pinch LOOKS on the track (the eye ray onto the panel), not the raw depth
-            Vector3 q = OnPanel(s.Dragger.Mid, recognizer.Head.position);
-            s.T = Mathf.Clamp01(Vector3.Dot(q - TrackStart(s), panel.right) / trackLengthM);
-            if (isSize) factory.SetTargetHeight(Mathf.Lerp(factory.MinHeightM, factory.MaxHeightM, s.T));
-            else factory.SpeedMul = s.T * maxSpeedMul;
+            if (c.Downer != null) target = MaxTravel * 0.85f;
+            if (c.Hover)
+                for (int i = 0; i < hands.Count; i++)
+                {
+                    if (!hands[i].Tracked) continue;
+                    float z = panel.InverseTransformPoint(hands[i].Tip).z;
+                    target = Mathf.Max(target, Mathf.Clamp(z + 0.004f, 0f, MaxTravel));
+                }
         }
-        else if (s.Dragger != null) s.Dragger = null; // tracking lost mid-drag
-        s.Knob.localPosition = s.Track.localPosition + Vector3.right * (trackLengthM * (s.T - 0.5f));
-        if (isSize) s.Label.SetText("SIZE {0:0} cm", factory.TargetHeightM * 100f);
-        else s.Label.SetText("SPEED {0:1}x", factory.SpeedMul);
+        c.Travel = Mathf.Lerp(c.Travel, target, Mathf.Clamp01(dt * 40f));
+        float z0 = CapDepth * 0.5f + c.Travel;
+        c.Cap.localPosition = new Vector3(c.X, c.Y, z0);
+        if (c.Slider)
+        {
+            if (c.Dragger == null) c.T = c.Read();
+            c.Track.localPosition = new Vector3(c.X, c.Y - 0.009f, -0.002f);
+            c.Knob.localPosition = new Vector3(c.X + TrackHalf * (2f * c.T - 1f), c.Y - 0.009f, -0.006f);
+            c.Knob.localScale = Vector3.one * (0.018f * (c.Dragger != null ? 1.4f : c.Hover ? 1.2f : 1f) * (1f + 0.5f * flash));
+            c.Label.transform.localPosition = new Vector3(c.X - c.Hw + 0.01f, c.Y + 0.009f, -0.004f);
+            if (Mathf.Abs(c.ShownT - c.T) > 1e-4f)
+            {
+                c.ShownT = c.T;
+                c.Label.SetText(c.Fmt, Shown(c));
+            }
+        }
+        else c.Label.transform.localPosition = new Vector3(c.X, c.Y, -0.004f + c.Travel);
+    }
+
+    /// <summary>With no room read the WORLD button is the whole mode row, in gold: the ghost world, offered prominently.</summary>
+    void LayoutMode()
+    {
+        RoomScene room = factory.Room;
+        bool noRoom = room != null && !room.RoomRead;
+        if (noRoom == lastNoRoom) return;
+        lastNoRoom = noRoom;
+        cMR.Active = !noRoom;
+        cMR.Cap.gameObject.SetActive(!noRoom);
+        cMR.Label.gameObject.SetActive(!noRoom);
+        cWorld.Gold = noRoom;
+        Geom(cWorld, noRoom ? 0f : 0.07f, noRoom ? 0.14f : 0.066f);
+        cWorld.Label.text = noRoom ? "NO ROOM READ: ENTER THE GHOST WORLD" : "WORLD";
+        if (noRoom) Debug.Log($"[GOLIATH gear] t={Time.unscaledTime:F2}: the room read is zero: the panel offers the GHOST WORLD as the gold button");
     }
 
     void SetOpen(bool on, Transform head)
@@ -480,107 +657,66 @@ public class GhostGear : MonoBehaviour
         lastTouch = Time.unscaledTime;
         if (on)
         {
-            // World-locked beside the cog, facing the eye; brief 44: to its right (toward the middle of the view)
             Vector3 right = head.right;
             right.y = 0f;
             right = right.sqrMagnitude > 1e-6f ? right.normalized : Vector3.right;
-            Vector3 at = cog.position + right * (trackLengthM * 0.5f + 0.04f) + Vector3.up * 0.03f;
+            Vector3 at = cog.position + right * (0.15f + 0.07f) + Vector3.up * 0.06f;
             panel.SetPositionAndRotation(at, Quaternion.LookRotation(at - head.position, Vector3.up));
             float depth = Mathf.Max(Vector3.Distance(head.position, at), 0.1f);
-            size.Label.fontSize = juice.FontSizeFor(labelPx, depth);
-            speed.Label.fontSize = juice.FontSizeFor(labelPx, depth);
-            scanLabel.fontSize = juice.FontSizeFor(labelPx, depth);
-            size.T = Mathf.InverseLerp(factory.MinHeightM, factory.MaxHeightM, factory.TargetHeightM);
-            speed.T = Mathf.Clamp01(factory.SpeedMul / maxSpeedMul);
-            Drag(size, true);
-            Drag(speed, false);
+            for (int i = 0; i < ctls.Count; i++)
+            {
+                ctls[i].Label.fontSize = juice.FontSizeFor(LabelPx, depth);
+                ctls[i].ShownT = -1f;
+                ctls[i].Downer = null;
+                ctls[i].Dragger = null;
+                ctls[i].Travel = 0f;
+            }
+            lastNoRoom = !lastNoRoom; // force LayoutMode to run
+            LayoutMode();
+            nextRefresh = Time.unscaledTime + 0.25f;
+            for (int i = 0; i < hands.Count; i++) hands[i].Latched = true; // a finger already in the panel must pull back first
         }
         else
-        {
-            size.Dragger = null;
-            speed.Dragger = null;
-        }
+            for (int i = 0; i < ctls.Count; i++)
+            {
+                ctls[i].Downer = null;
+                ctls[i].Dragger = null;
+            }
         panel.gameObject.SetActive(on);
         Debug.Log($"[GOLIATH gear] t={Time.unscaledTime:F2}: {(on ? "open" : "closed")}, size {factory.TargetHeightM * 100f:F1} cm, " +
-                  $"speed {factory.SpeedMul:F2}x");
+                  $"speed {factory.SpeedMul:F2}x, talkative {GoliathSettings.Talkative:F1}");
     }
 
-    // ---------------------------------------------------------------- brief 44: the soak
-
-    /// <summary>
-    /// Brief 44, every menu control, pinched synthetically 2 cm off what is drawn (beside it, in the panel's plane)
-    /// through the same Press the hands use: the cog opens the panel, the SIZE and SPEED knobs take the drag (the knob
-    /// moves to the pinch), SCAN ROOM resolves (a dry run: a real press opens the system Space Setup). Then the cog,
-    /// pinched 2 cm off again, closes the panel. Logged as "[GOLIATH b44] SOAK menu".
-    /// </summary>
-    public IEnumerator Soak44()
+    void MakeRing(HandState h)
     {
-        float t0 = Time.unscaledTime;
-        while ((!built || !placed) && Time.unscaledTime - t0 < 10f)
-        {
-            if (built && !placed && recognizer.Head != null)
+        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        Plain(go);
+        go.name = "Gear Fingertip Shadow";
+        go.transform.SetParent(panel, false);
+        h.RingMat = NewMat(Color.white, 3105, ringTex);
+        go.GetComponent<Renderer>().sharedMaterial = h.RingMat;
+        h.Ring = go.transform;
+        go.SetActive(false);
+    }
+
+    /// <summary>The fingertip shadow: a soft dark disc with a darker ring at its edge.</summary>
+    static Texture2D RingTexture()
+    {
+        const int N = 64;
+        var tex = new Texture2D(N, N, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+        var px = new Color[N * N];
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++)
             {
-                cog.gameObject.SetActive(true);
-                PlaceCog(recognizer.Head, Time.unscaledTime);
+                float u = (x + 0.5f) / N * 2f - 1f, w = (y + 0.5f) / N * 2f - 1f;
+                float r = Mathf.Sqrt(u * u + w * w);
+                float disc = r >= 1f ? 0f : 0.4f * (1f - r) * (1f - r) + 0.12f;
+                float rim = Mathf.Exp(-((r - 0.82f) * (r - 0.82f)) / 0.004f) * 0.75f;
+                px[y * N + x] = new Color(0f, 0f, 0.02f, r >= 1f ? 0f : Mathf.Clamp01(disc + rim));
             }
-            yield return null;
-        }
-        if (!built) { Debug.Log("[GOLIATH b44] SOAK menu FAILED: the gear was never built"); yield break; }
-        Transform head = recognizer.Head;
-        var h = new HandState { Synthetic = true, Tracked = true };
-        int pass = 0, total = 0;
-        // 2 cm beyond the cog's drawn edge, beside it, square to the eye ray
-        Vector3 Side(Vector3 at) => at + Vector3.Cross(at - head.position, Vector3.up).normalized * (cogRadiusM + 0.02f);
-        // 1: the cog opens the panel
-        total++;
-        Vector3 pc = Side(cog.position);
-        bool ok = Press(h, pc, Time.unscaledTime, "the soak's synthetic pinch 2 cm off the COG") && open;
-        Debug.Log($"[GOLIATH b44] SOAK menu SHOT panel now: the gear open at {panel.position.ToString("F2")}, the cog at {cog.position.ToString("F2")}");
-        if (ok) pass++;
-        Debug.Log($"[GOLIATH b44] SOAK menu cog: pinch {(Vector3.Distance(pc, cog.position) - cogRadiusM) * 100f:F1} cm off its drawn edge -> {(ok ? "PASSED (the panel opened)" : "FAILED")}");
-        yield return new WaitForSecondsRealtime(0.8f);
-        // 2, 3: each slider: pinch 2 cm off the knob (above it, in the panel plane), drag 4 cm along, let go
-        foreach (Slider s in new[] { size, speed })
-        {
-            total++;
-            string nm = s == size ? "SIZE" : "SPEED";
-            float before = s.T;
-            // 2 cm short of the knob's drawn surface toward the eye (the near-field depth misjudge) and 1 cm high
-            Vector3 pk = s.Knob.position - panel.forward * (knobRadiusM + 0.02f) + panel.up * 0.01f;
-            h.Mid = pk;
-            bool took = Press(h, pk, Time.unscaledTime, $"the soak's synthetic pinch 2 cm off the {nm} knob") && s.Dragger == h;
-            float u0 = Time.unscaledTime;
-            while (took && Time.unscaledTime - u0 < 0.5f)
-            {
-                h.Mid = pk + panel.right * (0.04f * (Time.unscaledTime - u0) / 0.5f) * (s.T > 0.7f ? -1f : 1f);
-                yield return null;
-            }
-            if (took) Release(h);
-            bool moved = Mathf.Abs(s.T - before) > 0.1f;
-            if (took && moved) pass++;
-            Debug.Log($"[GOLIATH b44] SOAK menu {nm}: pinch {(Vector3.Distance(pk, s.Knob.position) - knobRadiusM) * 100f:F1} cm off the knob's surface -> " +
-                      $"{(took ? "took the drag" : "MISSED")}, knob {before:F2} -> {s.T:F2} ({(took && moved ? "PASSED" : "FAILED")})");
-            // put it back where it was
-            s.T = before;
-            if (s == size) factory.SetTargetHeight(Mathf.Lerp(factory.MinHeightM, factory.MaxHeightM, before));
-            else factory.SpeedMul = before * maxSpeedMul;
-            yield return new WaitForSecondsRealtime(0.5f);
-        }
-        // 4: SCAN ROOM (a dry run)
-        total++;
-        Vector3 ps = scanBtn.position - panel.right * (knobRadiusM * 1.2f + 0.02f); // 2 cm beyond its left edge
-        ok = Press(h, ps, Time.unscaledTime, "the soak's synthetic pinch 2 cm off SCAN ROOM", true);
-        if (ok) pass++;
-        Debug.Log($"[GOLIATH b44] SOAK menu scan: pinch 2 cm off the SCAN ROOM button -> {(ok ? "PASSED (resolved and flashed; not pressed: it would open Space Setup)" : "FAILED")}");
-        yield return new WaitForSecondsRealtime(0.5f);
-        // 5: the cog again closes it
-        total++;
-        pc = Side(cog.position);
-        ok = Press(h, pc, Time.unscaledTime, "the soak's synthetic pinch 2 cm off the COG (close)") && !open;
-        if (ok) pass++;
-        Debug.Log($"[GOLIATH b44] SOAK menu cog close: {(ok ? "PASSED" : "FAILED")}");
-        Debug.Log($"[GOLIATH b44] SOAK menu {(pass == total ? "PASSED" : "FAILED")}: {pass}/{total} controls activated by a pinch 2 cm off them " +
-                  $"(the lenient capture: {captureM * 100f:F0} cm reach, {captureConeDeg:F0} deg sight cone); the RESTART button is gone with game over (brief 44)");
+        tex.SetPixels(px);
+        tex.Apply(true);
+        return tex;
     }
 
     void Discover()
@@ -606,6 +742,142 @@ public class GhostGear : MonoBehaviour
             if (h.Index == null) h.Index = HandBones.IndexTip(skel);
             if (h.Wrist == null) h.Wrist = HandBones.Wrist(skel);
         }
+    }
+
+    // ---------------------------------------------------------------- the soak
+
+    /// <summary>FrameStats' old entry point (brief 44's soak): now the full menu soak.</summary>
+    public IEnumerator Soak44() { yield return SoakMenu(); }
+
+    /// <summary>
+    /// Brief 48: a SYNTHETIC fingertip (a HandState with no bones, the same Update path the tracked fingertips take)
+    /// opens the panel by poking the cog and presses EVERY control 20 times (sliders: dragged to 3 values in turn;
+    /// buttons and sliders alternate a dead-centre poke with one 1.8 cm outside the drawn edge). RESCAN does not open
+    /// the system Space Setup (the soak flag logs instead). All settings are restored afterwards.
+    /// </summary>
+    public IEnumerator SoakMenu()
+    {
+        float t0 = Time.unscaledTime;
+        while ((!built || recognizer == null || recognizer.Head == null) && Time.unscaledTime - t0 < 10f) yield return null;
+        if (!built) { Debug.Log("[GOLIATH gear] SOAK menu FAILED 0/10: the gear was never built"); yield break; }
+        if (!placed)
+        {
+            cog.gameObject.SetActive(true);
+            PlaceCog(recognizer.Head);
+        }
+        soaking = true;
+        float size0 = factory.TargetHeightM, speed0 = factory.SpeedMul, talk0 = GoliathSettings.Talkative;
+        bool world0 = WorldMode.On;
+        HandLook look0 = RealHands.Look;
+        var h = new HandState { Synthetic = true, Tracked = true };
+        hands.Add(h);
+        if (open) SetOpen(false, recognizer.Head);
+        yield return null;
+        int controlsPassed = 0, controlsTotal = 0;
+        Transform head = recognizer.Head;
+
+        // 1: the cog, 20 times in, 20 times out
+        controlsTotal++;
+        int okCog = 0;
+        for (int i = 0; i < 20; i++)
+        {
+            bool a = false, b = false;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                Vector3 toEye = (head.position - cog.position).normalized;
+                Vector3 side = Vector3.Cross(toEye, Vector3.up).normalized;
+                bool was = open;
+                h.Tip = cog.position + toEye * 0.12f;
+                yield return null; yield return null;
+                h.Tip = cog.position + toEye * (CogRadius * 0.5f) + side * (CogRadius + (i % 2 == 0 ? 0f : 0.015f) - CogRadius * 0.5f);
+                yield return null; yield return null; yield return null;
+                if (pass == 0) a = open != was; else b = open != was;
+                h.Tip = cog.position + toEye * 0.12f;
+                yield return null; yield return null;
+            }
+            if (a && b) okCog++;
+        }
+        Debug.Log($"[GOLIATH gear] SOAK cog {okCog}/20 (each: a poke opens the panel, a second closes it)");
+        if (okCog == 20) controlsPassed++;
+        if (!open) { SetOpen(true, head); yield return null; yield return null; }
+
+        // 2: the screenshot, hovering the size slider
+        Vector3 Lp(float x, float y, float z) => panel.TransformPoint(new Vector3(x, y, z));
+        h.Tip = Lp(cSize.X + TrackHalf * (2f * cSize.T - 1f), cSize.Y, -0.02f);
+        for (int i = 0; i < 12; i++) yield return null;
+        string shot = System.IO.Path.Combine(Application.persistentDataPath, "b48-menu.png");
+        ScreenCapture.CaptureScreenshot(shot);
+        yield return new WaitForSecondsRealtime(1f);
+        Debug.Log($"[GOLIATH gear] SOAK SHOT menu now: {shot} (panel at {panel.position.ToString("F2")}, a fingertip hovering GHOST SIZE)");
+        h.Tip = Lp(0f, 0.3f, -0.2f);
+        yield return null; yield return null;
+
+        // 3: the buttons and segments, then the sliders
+        Ctl[] buttons = { cScan, cMR, cWorld, cReal, cGhost, cOff };
+        for (int b = 0; b < buttons.Length; b++)
+        {
+            Ctl c = buttons[b];
+            controlsTotal++;
+            int ok = 0;
+            for (int i = 0; i < 20; i++)
+            {
+                // the WORLD button is the whole row when there is no room read: refresh the layout first
+                LayoutMode();
+                if (!c.Active) { ok++; continue; } // MR is folded away in the gold-world layout
+                float off = (c == cScan && i % 2 == 1) ? c.Hw + 0.018f : 0f;
+                int before = c.Acts;
+                float[] zs = { -0.06f, -0.015f, 0.006f, 0.006f, -0.05f };
+                for (int z = 0; z < zs.Length; z++)
+                {
+                    h.Tip = Lp(c.X + (c == cScan ? off : 0f), c.Y, zs[z]);
+                    yield return null; yield return null;
+                }
+                if (c.Acts == before + 1) ok++;
+            }
+            Debug.Log($"[GOLIATH gear] SOAK {c.Name} {ok}/20");
+            if (ok == 20) controlsPassed++;
+        }
+        float[] targets = { 0.15f, 0.5f, 0.85f };
+        Ctl[] sliders = { cSize, cSpeed, cTalk };
+        for (int s = 0; s < sliders.Length; s++)
+        {
+            Ctl c = sliders[s];
+            controlsTotal++;
+            int ok = 0;
+            for (int i = 0; i < 20; i++)
+            {
+                float tt = targets[i % 3];
+                float x0 = c.X + TrackHalf * (2f * c.T - 1f);
+                float xOut = i % 2 == 1 ? c.X + c.Hw + 0.018f : x0; // an odd poke starts 1.8 cm past the row's end
+                h.Tip = Lp(xOut, c.Y, -0.05f); yield return null; yield return null;
+                h.Tip = Lp(xOut, c.Y, 0.006f); yield return null; yield return null;
+                float xt = c.X + TrackHalf * (2f * tt - 1f);
+                for (int f = 1; f <= 6; f++)
+                {
+                    h.Tip = Lp(Mathf.Lerp(xOut, xt, f / 6f), c.Y, 0.006f);
+                    yield return null;
+                }
+                yield return null; yield return null;
+                float reached = c.T;
+                h.Tip = Lp(xt, c.Y, -0.05f); yield return null; yield return null;
+                if (Mathf.Abs(reached - tt) < 0.06f && c.Dragger == null) ok++;
+            }
+            Debug.Log($"[GOLIATH gear] SOAK {c.Name} {ok}/20 (dragged to 0.15, 0.50, 0.85 in turn)");
+            if (ok == 20) controlsPassed++;
+        }
+        Debug.Log($"[GOLIATH gear] SOAK menu {(controlsPassed == controlsTotal ? "PASSED" : "FAILED")} {controlsPassed}/{controlsTotal} controls took 20/20 pushes");
+
+        // restore the defaults (size 11 cm, speed 1x, talkative 1, MR, the hand look as found)
+        hands.Remove(h);
+        if (h.Ring != null) Destroy(h.Ring.gameObject);
+        factory.SetTargetHeight(0.11f);
+        factory.SpeedMul = 1f;
+        GoliathSettings.Talkative = 1f;
+        if (WorldMode.Instance != null && WorldMode.On) WorldMode.Instance.SetOn(false, "the gear's soak restores MR");
+        if (RealHands.Instance != null && RealHands.Look != look0) RealHands.Instance.SetLook(look0, "the gear's soak restores the hand look");
+        soaking = false;
+        SetOpen(false, head);
+        Debug.Log($"[GOLIATH gear] SOAK restored: size {size0 * 100f:F0}->11 cm, speed {speed0:F1}->1x, talkative {talk0:F1}->1, mode {(world0 ? "WORLD" : "MR")}->MR, hand look {look0}");
     }
 
     /// <summary>A flat ten-toothed cog, radius 1, 0.25 thick, facing -Z/+Z: 160 triangles.</summary>

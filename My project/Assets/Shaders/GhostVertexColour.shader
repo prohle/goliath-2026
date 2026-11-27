@@ -116,7 +116,8 @@ Shader "GOLIATH/Ghost Vertex Colour"
                 half3 amb = max(SampleSH(n), half3(0.16h, 0.16h, 0.17h));
                 half ndv = saturate(dot(n, view));
                 half edge = 1.0h - ndv;
-                half rimDark = 1.0h - _Skin.w * edge * edge;
+                half rimK = smoothstep(0.35h, 1.0h, edge); // brief 41: crisp, only the last third toward the silhouette darkens
+                half rimDark = 1.0h - _Skin.w * rimK;
                 half3 c = albedo * (amb + light.color * diff) * rimDark;
                 half3 h = normalize(light.direction + view);
                 half spec = _Skin.x * pow(saturate(dot(n, h)), max(_Skin.y, 1.0h)) * saturate(ndl * 4.0h);

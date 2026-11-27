@@ -1,5 +1,8 @@
 # Product steering — GOLIATH
 
+> **Read `.kiro/steering/goal.md` FIRST — it is the founder's binding goal for every turn:
+> ship by 2 Dec 2026, passing the founder's checklist, in batches with proof.**
+
 > Kiroween 2026, category **Frankenstein**. Chosen over Costume Contest on 2026-11-22: the entry's
 > true story is a chimera - haiku wrote the ghosts' souls, Opus their bodies, Blender sculpted them,
 > WebAudio their moans, the browser's speech their arguing, the Quest 3 the player's finger - and
