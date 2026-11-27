@@ -398,7 +398,40 @@ public class CombatDirector : MonoBehaviour
                   $"{(float.IsInfinity(sceneMaxS) ? "until the duel is won" : $"at most {sceneMaxS:F0} s")}, phase {ph}");
         Enter(ph, "scene " + s);
         if (ph == Phase.Breather) breatherLenS = breatherSceneS;
-        nextSpawnAt = Time.time + 0.3f;
+        // Brief 57: the scene is telegraphed, then its cast arrives TelegraphS later (the player gets a beat to plan)
+        string line = TelegraphLine(s);
+        if (game != null && line != null) game.Telegraph(line, TelegraphS + 0.8f);
+        nextSpawnAt = Time.time + TelegraphS;
+        if (s == Scene.Troop) troopReadyAt = Mathf.Max(troopReadyAt, Time.time + TelegraphS);
+        if (s == Scene.Troop) troopsMarched++;
+        Debug.Log($"[GOLIATH director] t={Time.unscaledTime:F2}: SCENE {sceneNo} telegraphed \"{line}\": the cast arrives in {TelegraphS:F1} s " +
+                  $"(troops so far this session: {troopsMarched})");
+    }
+
+    /// <summary>Brief 57: seconds between a scene's announcement and its first ghost.</summary>
+    public const float TelegraphS = 2.5f;
+    int troopsMarched;
+    float troopYaw;
+    /// <summary>Brief 57: troops that marched this session (the founder's session had none).</summary>
+    public int TroopsMarched => troopsMarched;
+
+    /// <summary>Brief 57: threat, direction and scale in one line.</summary>
+    string TelegraphLine(Scene s)
+    {
+        bool hall = WorldMode.On;
+        switch (s)
+        {
+            case Scene.Troop:
+                string from = Mathf.Abs(troopYaw) < 20f ? (hall ? "down the nave" : "straight ahead") : troopYaw < 0f ? "from your left" : "from your right";
+                return $"A troop of {sceneQuota} marches {from}";
+            case Scene.Swarm: return "They swarm \u2014 six at once, fast";
+            case Scene.Volley: return hall ? "Archers in the aisles \u2014 keep moving" : "Archers take aim \u2014 keep moving";
+            case Scene.SmugDuel: return "A smug one steps out \u2014 roast it first";
+            case Scene.Ambush: return hall ? "Ambush from the side arches!" : "Ambush \u2014 from the sides!";
+            case Scene.Baron: return "The Baron stirs.";
+            case Scene.Breather: return "A lull. Two stalk you.";
+            default: return null;
+        }
     }
 
     bool SceneOver()
@@ -463,14 +496,26 @@ public class CombatDirector : MonoBehaviour
             }
             L = Mathf.Min(L - 0.4f, spawnMaxM);
             float score = L - Mathf.Abs(yaw) * 0.02f; // dead ahead wins a near tie: the money shot is straight down the line
-            if (L >= need && score > bestL - Mathf.Abs(bestYaw) * 0.02f) { bestL = L; bestYaw = yaw; }
+            if (score > bestL - Mathf.Abs(bestYaw) * 0.02f) { bestL = L; bestYaw = yaw; }
         }
-        if (bestL < need) return false;
+        // Brief 57 (the founder: "the llm does not bring about any troup"): a small room used to refuse the column and run
+        // the swarm instead, every time. Now the troop always comes: the longest straight line in the front arc, even a
+        // short one; under the full need the column halts closer (never under 0.8 m) and its tear opens on the wall itself.
+        float halt = troopHaltM;
+        if (bestL < need)
+        {
+            float was = bestL;
+            bestL = Mathf.Max(bestL, 1.6f);
+            halt = Mathf.Clamp(bestL - 1.0f, 0.8f, troopHaltM);
+            Debug.Log($"[GOLIATH troop] t={Time.unscaledTime:F2}: the longest clear line is {Mathf.Max(was, 0f):F1} m (a full march needs {need:F1} m): " +
+                      $"the column comes anyway, {bestL:F1} m out of a tear on the room's edge, halting {halt:F1} m from the giant");
+        }
+        troopYaw = bestYaw;
         Vector3 d = Quaternion.Euler(0f, bestYaw, 0f) * fwd;
         Vector3 origin = new Vector3(head.x + d.x * bestL, floor, head.z + d.z * bestL);
         Bestiary.Record lead = waves.PickTrooper(null);
         string theme = lead != null ? lead.theme : "";
-        troop = new Troop(origin, -d, n, h, bestL, troopSpeedMps, troopHaltM, floor, theme);
+        troop = new Troop(origin, -d, n, h, bestL, troopSpeedMps, halt, floor, theme);
         troop.Lead = lead;
         troopReadyAt = Time.time + tearS;
         troopTear = TearFor();
@@ -480,7 +525,7 @@ public class CombatDirector : MonoBehaviour
         if (factory.Voices != null) factory.Voices.Play(Sfx.Tear, at, 1f, 0.8f);
         Debug.Log($"[GOLIATH troop] t={Time.unscaledTime:F2}: THE TROOP: {n} of {(string.IsNullOrEmpty(theme) ? "the dead" : theme)} in {ranks} ranks of {Troop.Files}, " +
                   $"out of one tear {bestL:F1} m away ({bestYaw:+0;-0;0} deg off the gaze, {tearH * 100f:F0} cm tall), marching at {troopSpeedMps:F2} m/s " +
-                  $"to a halt {troopHaltM:F1} m from the giant ({(bestL - troopHaltM) / troopSpeedMps:F0} s of drums); rank gap {rankGap * 100f:F0} cm");
+                  $"to a halt {halt:F1} m from the giant ({(bestL - halt) / troopSpeedMps:F0} s of drums); rank gap {rankGap * 100f:F0} cm");
         return true;
     }
 
@@ -596,6 +641,18 @@ public class CombatDirector : MonoBehaviour
                   $"{(hs.Length > 0 ? " held by " + hs : "")}{(CoolingDown ? $", cooling {cooldownUntil - Time.time:F1} s" : "")}, queue {waiting.Count}; " +
                   $"alive {alive}/{populationCap} (+{pending} tearing in, max ever {maxAliveSeen}), stalking {stalkers}{(stalkers > 0 ? ": " + sb : "")}; " +
                   $"grants {grants}, returns {returns}, timeouts {timeouts}; air violations {AirViolations}");
+    }
+
+    /// <summary>Brief 57: the dead left to eradicate right now: alive, tearing in, and the current scene's cast still to come.</summary>
+    public int Remaining()
+    {
+        int n = AliveCount() + pending;
+        if (Now == Phase.Crossfire || Now == Phase.Climax)
+        {
+            if (Show == Scene.Troop && troop != null && !troop.Broken) n += Mathf.Max(0, troop.Count - troop.Attempted);
+            else if (Show != Scene.Troop) n += Mathf.Max(0, sceneQuota - sceneSpawned);
+        }
+        return n;
     }
 
     public int AliveCount()

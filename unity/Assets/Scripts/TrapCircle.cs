@@ -51,6 +51,8 @@ public class TrapCircle : MonoBehaviour
         public float FadeAt = -1f;
         public float FadeS = 0.3f;
         public float NearMissLogAt;
+        public float StartedAt;
+        public bool Committed; // brief 57: a deliberate slow curve in progress: the grab is suppressed for this hand
     }
 
     class Seal
@@ -190,23 +192,83 @@ public class TrapCircle : MonoBehaviour
     bool Busy(HandPose.Hand h) => h.Ovr != null && grab != null && grab.Carrying(h.Ovr);
     float busyLogAt;
 
+    // ---------------------------------------------------------------- brief 57: the stroke outranks the grasp
+
+    // The founder: "sometime bubble drawing does not work". The lenient grasp (the magnet: any ghost within arm's reach
+    // on a fair pinch) took a ghost mid-circle whenever the drawing hand's thumb came near its index, and the carry ended
+    // the stroke. Now a stroke that is clearly a deliberate circle (drawn for 0.2 s, 6 cm long, turned 45 deg, slow) is
+    // COMMITTED: GhostGrab takes nothing with that hand until the loop closes or the stroke ends. A stroke never starts on
+    // a pinching hand (thumb and index within 3.5 cm), so a fast pinch never becomes a draw.
+    const float CommitS = 0.2f, CommitLenM = 0.06f, CommitTurnDeg = 45f, CommitMaxMps = 1.4f, PinchGapM = 0.035f;
+    /// <summary>Brief 57: grabs refused because a circle was being drawn (the soak's and the log's evidence).</summary>
+    public static int GrabsSuppressed;
+    /// <summary>Brief 57: loops closed (cast) and loops that sealed ghosts in a bubble, since launch.</summary>
+    public static int Casts, Seals;
+
+    /// <summary>GhostGrab: true while this hand draws a committed circle (no grab may start on it).</summary>
+    public bool Committed(OVRHand hand)
+    {
+        if (hand == null) return false;
+        for (int i = 0; i < strokes.Count; i++)
+            if (strokes[i].Hand.Ovr == hand) return strokes[i].Drawing && strokes[i].Committed;
+        return false;
+    }
+
+    /// <summary>The soak's synthetic hand: the same question by HandPose hand.</summary>
+    public bool Committed(HandPose.Hand h)
+    {
+        for (int i = 0; i < strokes.Count; i++)
+            if (strokes[i].Hand == h) return strokes[i].Drawing && strokes[i].Committed;
+        return false;
+    }
+
+    static bool PinchShaped(HandPose.Hand h) =>
+        h.Thumb != null && h.Index != null && Vector3.Distance(h.Thumb.position, h.Index.position) < PinchGapM;
+
+    void Commit(Stroke s, float now)
+    {
+        if (s.Committed) return;
+        int n = s.P.Count;
+        if (n < 6 || now - s.StartedAt < CommitS) return;
+        float len = 0f, turn = 0f;
+        Vector3 prevD = Vector3.zero;
+        for (int i = 1; i < n; i++)
+        {
+            Vector3 d = s.P[i] - s.P[i - 1];
+            float m = d.magnitude;
+            len += m;
+            if (m < 0.002f) continue;
+            if (prevD != Vector3.zero) turn += Vector3.Angle(prevD, d);
+            prevD = d;
+        }
+        float dur = Mathf.Max(s.T[n - 1] - s.T[0], 1e-3f);
+        float speed = len / dur;
+        if (len < CommitLenM || turn < CommitTurnDeg || speed > CommitMaxMps) return;
+        s.Committed = true;
+        Debug.Log($"[GOLIATH trap] t={now:F2}: {s.Hand.Side} stroke COMMITTED ({len * 100f:F0} cm, turned {turn:F0} deg, {speed:F2} m/s): " +
+                  "the grab is suppressed on this hand until the loop closes or the stroke ends");
+    }
+
     void Draw(Stroke s, float now, float dt)
     {
         HandPose.Hand h = s.Hand;
         bool isolated = GoliathSettings.SoakIsolate && !h.Synthetic; // brief 48: the soak's hand draws alone
-        bool pointing = h.Tracked && h.Pointing && !Busy(h) && !isolated;
+        bool pointing = h.Tracked && h.Pointing && !Busy(h) && !isolated && (s.Drawing || !PinchShaped(h)); // brief 57: a pinch never starts a draw
         if (h.Tracked && h.Pointing && !pointing && !isolated && now >= busyLogAt)
         {
             busyLogAt = now + 2f;
             Debug.Log($"[GOLIATH trap] t={now:F2}: {h.Side} points but carries something: no drawing");
         }
         if (pointing) s.LastPointing = now;
-        bool live = h.Tracked && s.LastPointing >= 0f && now - s.LastPointing <= endGraceS && !Busy(h) && !isolated;
+        float grace = s.Committed ? endGraceS * 2f : endGraceS; // brief 57: a committed circle survives a longer pose flicker
+        bool live = h.Tracked && s.LastPointing >= 0f && now - s.LastPointing <= grace && !Busy(h) && !isolated;
         if (live)
         {
             if (!s.Drawing)
             {
                 s.Drawing = true;
+                s.Committed = false;
+                s.StartedAt = now;
                 s.FadeAt = -1f;
                 s.P.Clear();
                 s.T.Clear();
@@ -224,12 +286,15 @@ public class TrapCircle : MonoBehaviour
             TipGlow(s, h.Tip, now, true);
             Render(s, now, 1f);
             Sparkle(s, dt);
+            Commit(s, now);
             if (Closed(s, now, out int from)) Cast(s, from, now);
             return;
         }
         TipGlow(s, h.Tip, now, false);
         if (s.Drawing)
         {
+            if (s.Committed) Debug.Log($"[GOLIATH trap] t={now:F2}: {h.Side} committed stroke ENDED without closing: the grab is free again");
+            s.Committed = false;
             s.Drawing = false;
             NearMiss(s, now);
             s.FadeAt = now;
@@ -417,6 +482,8 @@ public class TrapCircle : MonoBehaviour
 
     void Cast(Stroke s, int from, float now)
     {
+        Casts++;
+        s.Committed = false;
         int n = s.P.Count;
         Vector3 eye = factory.HeadWorld;
         Vector3 c = Vector3.zero;
@@ -459,6 +526,7 @@ public class TrapCircle : MonoBehaviour
             playing = game.IsPlaying;
         }
         bool fizzle = inside.Count == 0 || !playing;
+        if (!fizzle) Seals++;
         var names = new System.Text.StringBuilder();
         for (int i = 0; i < inside.Count; i++) names.Append(i == 0 ? "" : ", ").Append(inside[i].name);
         Debug.Log($"[GOLIATH trap] t={now:F2}: {s.Hand.Side} LOOP CLOSED: {rmax * 200f:F0} cm across, {n - from} samples over " +
@@ -782,6 +850,90 @@ public class TrapCircle : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Brief 57, the bubble always draws: n synthetic circles (1.1 s each, 6 cm radius, 40 cm from the eye, following their
+    /// ghost) round the nearest free ghost in view. Each must COMMIT mid-circle (the grab suppressed on its hand) and SEAL.
+    /// Then n fast straight jabs of a pointing finger (0.12 s, 2 m/s): none may commit or cast (a fast pinch is never a draw).
+    /// </summary>
+    public IEnumerator SoakCircles(int n)
+    {
+        int sealedOk = 0, committedOk = 0, tried = 0;
+        float t0 = Time.unscaledTime;
+        HandPose.Hand h = pose.AddSynthetic("SoakCircle");
+        while (tried < n && Time.unscaledTime - t0 < 240f)
+        {
+            Ghost g = SoakPick();
+            if (g == null) { yield return new WaitForSecondsRealtime(0.5f); continue; }
+            tried++;
+            int seals0 = Seals, casts0 = Casts;
+            bool committedMid = false;
+            Vector3 eye = factory.HeadWorld;
+            float s0 = Time.unscaledTime;
+            const float drawS = 1.1f;
+            while (Time.unscaledTime - s0 < drawS + 0.3f && Casts == casts0)
+            {
+                float k = (Time.unscaledTime - s0) / drawS;
+                float a = k * (Mathf.PI * 2f + 0.35f);
+                if (g != null && g.Alive) eye = factory.HeadWorld;
+                Vector3 fwd = g != null && g.Alive ? (g.Centre - eye).normalized : (recognizer != null ? recognizer.Head.forward : Vector3.forward);
+                Basis(eye, eye + fwd, out _, out Vector3 right, out Vector3 up);
+                Vector3 c = eye + fwd * 0.4f;
+                h.Tracked = true;
+                h.Pointing = true;
+                Vector3 tip = c + (right * Mathf.Cos(a) + up * Mathf.Sin(a)) * 0.06f;
+                h.TipVel = (tip - h.Tip) / Mathf.Max(Time.deltaTime, 1e-3f);
+                h.Tip = tip;
+                h.Palm = tip - fwd * 0.12f;
+                h.PalmVel = Vector3.zero;
+                if (k > 0.5f && k < 0.9f && Committed(h)) committedMid = true;
+                yield return null;
+            }
+            h.Pointing = false;
+            yield return new WaitForSecondsRealtime(0.25f);
+            bool sealedNow = Seals > seals0;
+            if (sealedNow) sealedOk++;
+            if (committedMid) committedOk++;
+            Debug.Log($"[GOLIATH trap] SOAK circle {tried}/{n} round {(g != null ? g.name : "a ghost")}: {(committedMid ? "committed mid-circle (grab suppressed)" : "NOT committed")}, " +
+                      $"{(sealedNow ? "SEALED" : Casts > casts0 ? "closed but FIZZLED" : "did NOT close")}");
+            h.Tracked = false;
+            yield return new WaitForSecondsRealtime(0.6f);
+        }
+        // the converse: fast straight jabs never become a draw
+        int jabCasts = 0, jabCommits = 0;
+        for (int j = 0; j < n; j++)
+        {
+            int casts0 = Casts;
+            bool committed = false;
+            Vector3 eye = factory.HeadWorld;
+            Vector3 fwd = recognizer != null ? recognizer.Head.forward : Vector3.forward;
+            Basis(eye, eye + fwd, out _, out Vector3 right, out Vector3 up);
+            float s0 = Time.unscaledTime;
+            while (Time.unscaledTime - s0 < 0.12f)
+            {
+                float k = (Time.unscaledTime - s0) / 0.12f;
+                h.Tracked = true;
+                h.Pointing = true;
+                Vector3 tip = eye + fwd * Mathf.Lerp(0.25f, 0.49f, k) + right * 0.05f * (j % 2 == 0 ? 1f : -1f);
+                h.TipVel = (tip - h.Tip) / Mathf.Max(Time.deltaTime, 1e-3f);
+                h.Tip = tip;
+                h.Palm = tip - fwd * 0.12f;
+                if (Committed(h)) committed = true;
+                yield return null;
+            }
+            h.Pointing = false;
+            yield return null; yield return null;
+            h.Tracked = false;
+            if (Casts > casts0) jabCasts++;
+            if (committed) jabCommits++;
+            yield return new WaitForSecondsRealtime(0.35f);
+        }
+        pose.Remove(h);
+        bool pass = sealedOk == n && committedOk == n && jabCasts == 0 && jabCommits == 0;
+        Debug.Log($"[GOLIATH trap] SOAK bubble {(pass ? "PASSED" : "FAILED")}: {sealedOk}/{n} circles SEALED, {committedOk}/{n} committed mid-circle " +
+                  $"(the grab suppressed); fast jabs: {jabCommits}/{n} committed, {jabCasts}/{n} cast (both must be 0); " +
+                  $"{GrabsSuppressed} real grabs suppressed by a drawing hand since launch");
+    }
+
     Ghost SoakPick()
     {
         Transform head = recognizer != null ? recognizer.Head : null;
@@ -796,7 +948,7 @@ public class TrapCircle : MonoBehaviour
             if (!g.Alive || g.Held || g.Trapped || g.Entombed || g.Burrowing) continue;
             Vector3 d = g.Centre - eye;
             float m = d.magnitude;
-            if (m < 0.5f || m > 7f) continue; // brief 48: the Director's ghosts stalk at ~4 m and enter 3-6 m out
+            if (m < 0.5f || m > 10f) continue; // brief 57: 10 m (brief 48: the Director's ghosts stalk at ~4 m and enter 3-6 m out
             float dot = Vector3.Dot(d / m, fwd);
             if (dot > bestDot)
             {

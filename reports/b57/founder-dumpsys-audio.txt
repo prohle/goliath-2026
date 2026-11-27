@@ -1,0 +1,32 @@
+  AudioPlaybackConfiguration piid:583 deviceId:1 type:AAudio u/pid:10496/15707 state:stopped attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN source=DEFAULT flags=0x0 tags= bundle=null sessionId:793 mutedState:appOps  FormatInfo{isSpatialized=false, channelMask=0x3, sampleRate=24000}
+  AudioPlaybackConfiguration piid:599 deviceId:0 type:android.media.SoundPool u/pid:10496/15707 state:idle attr:AudioAttributes: usage=USAGE_ASSISTANCE_SONIFICATION content=CONTENT_TYPE_SONIFICATION flags=0x801 tags= bundle=null sessionId:0 mutedState:none  FormatInfo{isSpatialized=false, channelMask=0x0, sampleRate=0}
+11-27 16:50:51:370 new player piid:479 uid/pid:10496/13857 type:AAudio attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN source=DEFAULT flags=0x0 tags= bundle=null session:689
+11-27 16:50:51:863 new player piid:487 uid/pid:10496/13857 type:android.media.SoundPool attr:AudioAttributes: usage=USAGE_ASSISTANCE_SONIFICATION content=CONTENT_TYPE_SONIFICATION flags=0x801 tags= bundle=null session:0
+11-27 16:52:00:425 new player piid:527 uid/pid:10496/14251 type:AAudio attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN source=DEFAULT flags=0x0 tags= bundle=null session:737
+11-27 16:52:00:903 new player piid:535 uid/pid:10496/14251 type:android.media.SoundPool attr:AudioAttributes: usage=USAGE_ASSISTANCE_SONIFICATION content=CONTENT_TYPE_SONIFICATION flags=0x801 tags= bundle=null session:0
+11-27 16:54:51:205 player piid:567 event:muted updated source:appOps 
+11-27 17:13:50:585 new player piid:583 uid/pid:10496/15707 type:AAudio attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN source=DEFAULT flags=0x0 tags= bundle=null session:793
+11-27 17:13:50:586 port updated portId:349 mapped to player piid:583
+11-27 17:13:50:587 player piid:583 event:started
+11-27 17:13:51:069 player piid:583 event:stopped
+11-27 17:53:31:870 new player piid:591 uid/pid:1000/1525 type:android.media.MediaPlayer attr:AudioAttributes: usage=USAGE_UNKNOWN content=CONTENT_TYPE_UNKNOWN flags=0x800 tags= bundle=null session:801
+11-27 17:53:31:870 player piid:591 new AudioAttributes:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0x840 tags= bundle=null
+11-27 17:53:31:881 player piid:591 event:started
+11-27 17:53:31:953 port updated portId:357 mapped to player piid:591
+11-27 17:53:31:961 player piid:591 event:device updated deviceId:1
+11-27 17:53:32:011 new player piid:599 uid/pid:10496/15707 type:android.media.SoundPool attr:AudioAttributes: usage=USAGE_ASSISTANCE_SONIFICATION content=CONTENT_TYPE_SONIFICATION flags=0x801 tags= bundle=null session:0
+11-27 17:53:32:203 player piid:591 event:stopped
+11-27 17:53:32:203 releasing player piid:591
+11-27 17:53:32:233 player piid:583 event:started
+11-27 17:53:32:684 player piid:583 format update:FormatInfo{isSpatialized=false, channelMask=0x3, sampleRate=24000}
+11-27 17:53:32:685 player piid:583 event:muted updated source:appOps 
+11-27 17:53:32:691 new player piid:607 uid/pid:10020/3133 type:AAudio attr:AudioAttributes: usage=USAGE_GAME content=CONTENT_TYPE_UNKNOWN source=DEFAULT flags=0x0 tags= bundle=null session:-1
+11-27 17:53:32:691 port updated portId:365 mapped to player piid:607
+11-27 17:53:32:702 releasing player piid:607
+11-27 18:02:02:381 player piid:583 event:stopped
+Uid mode: RECORD_AUDIO: foreground
+USE_SCENE_DATA: allow
+RECORD_AUDIO: allow; time=+15m21s50ms ago; rejectTime=+7m5s474ms ago; duration=+5m23s952ms
+PLAY_AUDIO: ignore
+ACCESS_MR_SENSORS: ignore
+USE_SCENE_DATA: ignore; time=+15m22s324ms ago; duration=+24s450ms

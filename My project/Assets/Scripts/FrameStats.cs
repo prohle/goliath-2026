@@ -142,6 +142,10 @@ public class FrameStats : MonoBehaviour
                 // brief 55 sweep (both backgrounds, the drift, the galaxy ten ways, the wards thrown)
                 string b56 = intent.Call<string>("getStringExtra", "goliath_b56");
                 if (!string.IsNullOrEmpty(b56)) StartCoroutine(B56());
+                // Brief 57: -e goliath_b57 1: the music bed in both modes, the flick 10/10, the bubble 20/20, the menu with its
+                // VOLUME sliders 20/20, the Director's troop and telegraphs (the boot sting rings at launch: add -e goliath_rec 60)
+                string b57 = intent.Call<string>("getStringExtra", "goliath_b57");
+                if (!string.IsNullOrEmpty(b57)) StartCoroutine(B57());
                 string b48 = intent.Call<string>("getStringExtra", "goliath_b48");
                 if (!string.IsNullOrEmpty(b48)) StartCoroutine(B48());
                 string b48w = intent.Call<string>("getStringExtra", "goliath_b48world");
@@ -539,6 +543,69 @@ public class FrameStats : MonoBehaviour
         }
         if (factory.Voices != null) Debug.Log($"[GOLIATH sfx] audit: {factory.Voices.AuditLine()}");
         Debug.Log("[GOLIATH b56] SOAK done; play goes on");
+    }
+
+    /// <summary>Brief 57, the freeze pass, off-head.</summary>
+    System.Collections.IEnumerator B57()
+    {
+        GameManager game = GetComponent<GameManager>();
+        WorldMode world = GetComponent<WorldMode>();
+        CombatDirector dir = factory.Director;
+        yield return null;
+        float t0 = Time.realtimeSinceStartup;
+        while (StoryMode.Opening && Time.realtimeSinceStartup - t0 < 150f) yield return null;
+        RoomScene room = GetComponent<RoomScene>();
+        while (room != null && !room.Settled && Time.realtimeSinceStartup - t0 < 25f) yield return null;
+        yield return new WaitForSecondsRealtime(3f);
+        Debug.Log($"[GOLIATH b57] SOAK start t={Time.unscaledTime:F2}: mode {(WorldMode.On ? "WORLD" : "MR")} (setting {(GoliathSettings.ModeWorld ? "WORLD" : "MR")}), " +
+                  $"volumes {GoliathAudio.Master:F2}/{GoliathAudio.Music:F2}/{GoliathAudio.Voices:F2}");
+        if (game != null && !game.IsPlaying) game.Soak(1);
+        // 1: the music bed in both modes (the soak switches explicitly; it restores the mode it found)
+        bool world0 = WorldMode.On;
+        Debug.Log($"[GOLIATH b57] SOAK SHOT music-{(world0 ? "cathedral" : "room")} now: the bed in {(world0 ? "the ghost world" : "the room")}");
+        yield return new WaitForSecondsRealtime(8f);
+        if (world != null)
+        {
+            if (world0) world.SetOn(false, "soak b57: the room's music bed");
+            else world.Select(0, "soak b57: the cathedral's music bed");
+            yield return new WaitForSecondsRealtime(8f);
+            Debug.Log($"[GOLIATH b57] SOAK SHOT music-{(!world0 ? "cathedral" : "room")} now: the bed after the switch");
+            yield return new WaitForSecondsRealtime(4f);
+            if (world0) world.Select(0, "soak b57: back to the ghost world");
+            else world.SetOn(false, "soak b57: back to the room");
+            yield return new WaitForSecondsRealtime(3f);
+        }
+        // 2: the flick, 10 times
+        HandTouch touch = GetComponent<HandTouch>();
+        if (touch != null) yield return touch.SoakFlick(10);
+        yield return new WaitForSecondsRealtime(2f);
+        // 3: the bubble, 20 circles (and 20 fast jabs that must not draw)
+        TrapCircle tc = GetComponent<TrapCircle>();
+        if (tc != null) yield return tc.SoakCircles(20);
+        yield return new WaitForSecondsRealtime(2f);
+        // 4: the menu: every control 20/20, the three VOLUME sliders included (the SHOT is b48-menu.png)
+        GhostGear gear = GetComponent<GhostGear>();
+        if (gear != null) yield return gear.SoakMenu();
+        yield return new WaitForSecondsRealtime(2f);
+        // 5: the Director: a troop must march (the founder's session had none); the telegraph precedes it
+        if (dir != null)
+        {
+            int before = dir.TroopsMarched;
+            float w0 = Time.realtimeSinceStartup;
+            while (dir.TroopsMarched == before && Time.realtimeSinceStartup - w0 < 60f) yield return null;
+            if (dir.TroopsMarched == before)
+            {
+                Debug.Log("[GOLIATH b57] no troop in 60 s of the Director's own picks: forcing one to prove the column fits this room");
+                dir.StartScene(CombatDirector.Scene.Troop, "soak b57: the troop must fit");
+            }
+            yield return new WaitForSecondsRealtime(CombatDirector.TelegraphS + 6f);
+            int marching = dir.Column != null ? dir.Column.Alive : 0;
+            Debug.Log($"[GOLIATH b57] SOAK SHOT troop now: {marching} troopers alive in the column, objective \"{game?.Objective}\"");
+            Debug.Log($"[GOLIATH b57] troop {(dir.TroopsMarched > before && marching > 0 ? "PASSED" : "FAILED")}: {dir.TroopsMarched} troop scene(s) this session, " +
+                      $"{marching} marching now; remaining {game?.Remaining()}");
+        }
+        if (factory.Voices != null) Debug.Log($"[GOLIATH sfx] audit: {factory.Voices.AuditLine()}");
+        Debug.Log($"[GOLIATH b57] SOAK done t={Time.unscaledTime:F2}; play goes on");
     }
 
     static int Alive(GhostFactory f)

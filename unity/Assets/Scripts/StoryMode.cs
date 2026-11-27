@@ -47,7 +47,11 @@ public class StoryMode : MonoBehaviour
         "goliath_smash", "goliath_soak", "goliath_spells", "goliath_sweep",
     };
     string bootWhy = "";
+    bool soakBoot; // brief 57: an old soak's extras: the saved mode is not applied (the soak picks its own)
     const int BaronId = 92;
+
+    /// <summary>Brief 57: the narrator is speaking (GoliathAudio ducks the music bed under it).</summary>
+    public bool Narrating => narrator != null && narrator.isPlaying;
 
     enum Beat { Off, Intro, Household, Baron, Clear }
     Beat beat = Beat.Off;
@@ -90,7 +94,7 @@ public class StoryMode : MonoBehaviour
                 if (i == "0") { boot = false; bootWhy = "-e goliath_intro 0"; }
                 else if (i != "1" && i != "reset")
                     foreach (string k in SoakKeys)
-                        if (!string.IsNullOrEmpty(intent.Call<string>("getStringExtra", k))) { boot = false; bootWhy = $"-e {k} (the soak starts from the room)"; break; }
+                        if (!string.IsNullOrEmpty(intent.Call<string>("getStringExtra", k))) { boot = false; soakBoot = true; bootWhy = $"-e {k} (the soak starts from the room)"; break; }
                 if (intent.Call<string>("getStringExtra", "goliath_story") == "1" || intent.Call<string>("getStringExtra", "goliath_b53") == "1") boot = false; // Start plays the story
             }
         }
@@ -144,7 +148,21 @@ public class StoryMode : MonoBehaviour
             StartCoroutine(BeginLater(soak ? "the b53 soak" : "goliath_story", true));
         }
         else if (BootIntro) StartCoroutine(BeginLater(bootWhy, false));
-        else if (game != null) game.ArmPrompt(0f, "no intro this launch (" + bootWhy + ")");
+        else
+        {
+            if (game != null) game.ArmPrompt(0f, "no intro this launch (" + bootWhy + ")");
+            if (!soakBoot) StartCoroutine(ApplySavedMode());
+        }
+    }
+
+    /// <summary>Brief 57: a launch without the opening starts in the saved mode (the ghost world unless the player chose MR).</summary>
+    IEnumerator ApplySavedMode()
+    {
+        while ((factory == null || factory.HeadTransform == null || Time.timeSinceLevelLoad < 2.5f) && Time.timeSinceLevelLoad < 20f) yield return null;
+        WorldMode w = WorldMode.Instance;
+        bool world = GoliathSettings.ModeWorld;
+        Debug.Log($"[GOLIATH mode] t={Time.unscaledTime:F2}: the launch applies the saved mode {(world ? "WORLD" : "MR")} (no intro this launch)");
+        if (w != null && world && !WorldMode.On) w.Select(0, "the saved mode: WORLD");
     }
 
     IEnumerator BeginLater(string why, bool story)
@@ -244,6 +262,7 @@ public class StoryMode : MonoBehaviour
 
     void Update()
     {
+        if (narrator != null) narrator.volume = Mathf.Clamp01(GoliathAudio.Voices / 0.7f); // brief 57: the VOICES slider (0.7 = full)
         if (caption != null)
         {
             float a = Time.unscaledTime - captionAt;
@@ -290,6 +309,7 @@ public class StoryMode : MonoBehaviour
         beat = Beat.Intro;
         skip = false;
         introAt = Time.unscaledTime;
+        if (GoliathAudio.Instance != null) GoliathAudio.Instance.Sting(storyAfter ? "story mode begins" : "the intro begins"); // brief 57
         CombatDirector.Hold = true;
         WorldMode w = WorldMode.Instance;
         if (w != null) w.Select(0, "story: the cathedral");
@@ -361,8 +381,12 @@ public class StoryMode : MonoBehaviour
         if (!storyAfter)
         {
             // Brief 56, the boot: the opening fades into the player's own room; the Director's lure comes in; "Grab one."
-            Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: the opening ends after {Time.unscaledTime - introAt:F1} s{(skipped ? " (skipped)" : " (played in full)")}: fading into the player's room");
-            if (w != null && WorldMode.On) yield return w.FadeToRoom(2.4f, "the opening is over: the player's room");
+            // Brief 57, mode pinning: the opening leaves the ghost world only when the mode setting says MR
+            bool toRoom = !GoliathSettings.ModeWorld;
+            Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: the opening ends after {Time.unscaledTime - introAt:F1} s{(skipped ? " (skipped)" : " (played in full)")}: " +
+                      (toRoom ? "the mode setting is MR: fading into the player's room" : "the mode setting is WORLD: the game stays in the ghost world (no fade)"));
+            Debug.Log($"[GOLIATH mode] t={Time.unscaledTime:F2}: after the opening: {(toRoom ? "MR (the setting): fade to the room" : "WORLD pinned (the setting): no automatic transition")}");
+            if (toRoom && w != null && WorldMode.On) yield return w.FadeToRoom(2.4f, "the opening is over: the mode setting is MR");
             if (caption != null) caption.text = "";
             if (title != null) title.text = "";
             GameManager.StoryObjective = null;

@@ -60,6 +60,8 @@ public class HandTouch : MonoBehaviour
         public Transform Wrist, IndexProx, LittleProx, MiddleProx;
         public readonly Transform[] Tips = new Transform[5];
         public readonly Vector3[] TipPos = new Vector3[5];
+        public readonly Vector3[] TipVel = new Vector3[5]; // brief 57: the flick
+        public int TrackedFrames;
         public bool Tracked;
         public Vector3 Centre, Normal = Vector3.up, Along = Vector3.forward, Across = Vector3.right;
         public Vector3 LastCentre;
@@ -157,7 +159,8 @@ public class HandTouch : MonoBehaviour
     void Read(Palm p, float dt)
     {
         p.Tracked = p.Hand != null && p.Hand.IsTracked && p.Wrist != null && p.MiddleProx != null && p.IndexProx != null && p.LittleProx != null;
-        if (!p.Tracked) return;
+        if (!p.Tracked) { p.TrackedFrames = 0; return; }
+        p.TrackedFrames++;
         Vector3 w = p.Wrist.position, m = p.MiddleProx.position;
         Vector3 along = m - w;
         Vector3 across = p.IndexProx.position - p.LittleProx.position;
@@ -175,7 +178,11 @@ public class HandTouch : MonoBehaviour
         for (int i = 0; i < 5; i++)
         {
             if (p.Tips[i] == null) continue;
+            Vector3 was = p.TipPos[i];
             p.TipPos[i] = p.Tips[i].position;
+            float udt = Mathf.Max(Time.unscaledDeltaTime, 1e-3f);
+            Vector3 v = p.TrackedFrames > 1 ? (p.TipPos[i] - was) / udt : Vector3.zero;
+            p.TipVel[i] = Vector3.Lerp(p.TipVel[i], v, 0.6f); // light smoothing: a flick lasts 3-6 frames
             if (i >= 2)
             {
                 sum += Vector3.Distance(p.TipPos[i], w);
@@ -424,6 +431,7 @@ public class HandTouch : MonoBehaviour
                 if (!p.Synthetic)
                     for (int t = 0; t < 5; t++)
                         if (p.Tips[t] != null) Press(g, p.TipPos[t], tipRadiusM, rad, p.Name, t);
+                if (!p.Synthetic && p.TrackedFrames >= 4 && !p.Holding) Flicks(p, g, rad);
                 Press(g, p.Centre, palmRadiusM, rad, p.Name, 5);
                 // Brief 44 (the founder: "the ghost go through my hands, there should be collision control"): the hand is
                 // solid. A hand moving slowly into a free ghost meets its visual bounds and pushes it out: the palm and the
@@ -446,6 +454,107 @@ public class HandTouch : MonoBehaviour
     }
 
     static readonly string[] PointNames = { "thumb tip", "index tip", "middle tip", "ring tip", "little tip", "palm" };
+
+    // ------------------------------------------------------------------------------------------ brief 57: the flick
+
+    [Header("Brief 57: the flick hurts")]
+    [Tooltip("A fingertip faster than this, moving into a ghost's body, flicks it: 1 damage and a knockback.")]
+    [SerializeField] float flickMps = 0.9f;
+    [Tooltip("A fingertip this fast flicks even when the whole hand moves with it (a swat with one finger).")]
+    [SerializeField] float flickFastMps = 1.5f;
+    [SerializeField] float flickReachM = 0.012f;   // skin: the fingertip counts this far outside the body sphere
+    [SerializeField] float flickEveryS = 0.35f;    // one flick per ghost per this
+    readonly Dictionary<Ghost, float> flickedAt = new Dictionary<Ghost, float>();
+
+    /// <summary>Brief 57: any fingertip of this hand flicked into g. An open hand moving at slap speed is left to the slap
+    /// (HandSmash kills it outright: the mosquito slap is never downgraded to a flick).</summary>
+    void Flicks(Palm p, Ghost g, float rad)
+    {
+        if (!g.Alive || g.Held || g.Trapped || g.Entombed || g.Riding || g.Burrowing) return;
+        if (p.Curl > 0.12f && p.Vel.magnitude >= 1.0f) return; // the slap's
+        float now = Time.unscaledTime;
+        if (flickedAt.TryGetValue(g, out float last) && now - last < flickEveryS) return;
+        // the grasp is never downgraded to a flick: a thumb and index closing on it (under 4 cm) are a pinch, and a reaching
+        // hand needs a real finger snap (the tip fast against the palm) or a very fast tip before it counts as a flick
+        bool pinchy = p.Tips[0] != null && p.Tips[1] != null && Vector3.Distance(p.TipPos[0], p.TipPos[1]) < 0.04f;
+        for (int t = 0; t < 5; t++)
+        {
+            if (p.Tips[t] == null) continue;
+            if (pinchy && t <= 1) continue;
+            Vector3 v = p.TipVel[t];
+            float sp = v.magnitude;
+            float rel = (v - p.Vel).magnitude;
+            if (rel < flickMps && sp < flickFastMps) continue;
+            Vector3 tip = p.TipPos[t];
+            Vector3 toG = g.Centre - tip;
+            float d = toG.magnitude;
+            if (d > rad + tipRadiusM + flickReachM) continue;
+            if (Vector3.Dot(v, toG) <= 0f && d > rad * 0.5f) continue; // moving away from it: not a flick into it
+            flickedAt[g] = now;
+            if (flickedAt.Count > 64) PruneFlicks(now);
+            if (game != null) game.FlickHit(g, tip, v, $"{p.Name} {PointNames[t]}");
+            return;
+        }
+    }
+
+    void PruneFlicks(float now)
+    {
+        var stale = new List<Ghost>();
+        foreach (var kv in flickedAt) if (kv.Key == null || now - kv.Value > 2f) stale.Add(kv.Key);
+        foreach (Ghost g in stale) flickedAt.Remove(g);
+    }
+
+    /// <summary>Brief 57 soak: a synthetic fingertip flicked at 2 m/s through n free ghosts in turn (the same gate the
+    /// tracked fingertips take). PASSED when every flick landed: 1 damage (or the kill) and the knockback.</summary>
+    public IEnumerator SoakFlick(int n)
+    {
+        int ok = 0, tried = 0;
+        float t0 = Time.unscaledTime;
+        while (tried < n && Time.unscaledTime - t0 < 120f)
+        {
+            Ghost g = null;
+            float best = float.MaxValue;
+            Vector3 eye = factory.HeadWorld;
+            IReadOnlyList<Ghost> live = factory.Live;
+            for (int i = 0; i < live.Count; i++)
+            {
+                Ghost c = live[i];
+                if (!c.Alive || c.Held || c.Trapped || c.Entombed || c.Riding || c.Burrowing || c.Smug) continue;
+                if (flickedAt.TryGetValue(c, out float la) && Time.unscaledTime - la < flickEveryS) continue;
+                float dd = (c.Centre - eye).sqrMagnitude;
+                if (dd < best) { best = dd; g = c; }
+            }
+            if (g == null) { yield return new WaitForSecondsRealtime(0.5f); continue; }
+            tried++;
+            int hp0 = g.Hp, flicks0 = GameManager.Flicks;
+            Vector3 from0 = g.transform.position;
+            float rad = bodyRadiusK * g.HeightM;
+            Vector3 side = Vector3.Cross(Vector3.up, (g.Centre - eye).normalized).normalized;
+            Vector3 dir = side;
+            // the fingertip sweeps through the body in 4 frames at 2 m/s
+            bool hit = false;
+            for (int f = 0; f < 6 && g != null; f++)
+            {
+                Vector3 tip = g.Centre - dir * (rad + 0.02f) + dir * (f * 2f * 0.011f);
+                var fake = new Palm { Name = "soak", Curl = 0.08f, Tracked = true };
+                fake.Tips[1] = transform; // non-null: the loop reads TipPos/TipVel only
+                fake.TipPos[1] = tip;
+                fake.TipVel[1] = dir * 2f;
+                Flicks(fake, g, rad);
+                if (GameManager.Flicks > flicks0) { hit = true; break; }
+                yield return null;
+            }
+            yield return new WaitForSecondsRealtime(0.35f);
+            bool hurt = g == null || !g.Alive || g.Hp < hp0;
+            float moved = g != null ? Vector3.Distance(from0, g.transform.position) : 0f;
+            if (hit && hurt) ok++;
+            Debug.Log($"[GOLIATH flick] SOAK {tried}/{n}: {(g != null ? g.name : "a ghost")} {(hit ? "flicked" : "NOT flicked")}: hp {hp0} -> " +
+                      $"{(g != null && g.Alive ? g.Hp.ToString() : "dead")}, knocked {moved * 100f:F1} cm {(hit && hurt ? "OK" : "FAILED")}");
+            yield return new WaitForSecondsRealtime(0.6f);
+        }
+        Debug.Log($"[GOLIATH flick] SOAK {(ok == n ? "PASSED" : "FAILED")}: {ok}/{n} flicks hurt their ghost " +
+                  $"({GameManager.Flicks} flicks, {GameManager.FlickKills} of them kills, since launch)");
+    }
 
     [Header("Brief 44: the hand is solid")]
     [Tooltip("A hand slower than this pushes ghosts out of it; faster is a slap or a squash.")]

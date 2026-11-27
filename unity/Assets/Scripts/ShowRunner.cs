@@ -55,6 +55,9 @@ public class ShowRunner : MonoBehaviour
     float headDegAcc, headT;
     readonly List<(float t, int attacks)> attackMarks = new List<(float, int)>();
 
+    const int TroopEvery = 2;
+    int sinceTroop;
+
     public int Decisions => decisions;
     public int LlmDecisions => llmDecisions;
 
@@ -76,6 +79,7 @@ public class ShowRunner : MonoBehaviour
         if (StoryMode.Active && StoryMode.Instance != null) return StoryMode.Instance.NextScene(out why);
         why = "the troop opens the show";
         last = Scene.Troop;
+        sinceTroop = 0;
         return Scene.Troop;
     }
 
@@ -99,6 +103,16 @@ public class ShowRunner : MonoBehaviour
             Debug.Log($"[GOLIATH director] state {st} -> chose {Word(s)}: {r} (rules: {(havePick ? "the LLM repeated the last scene" : "no fresh LLM pick")})");
             havePick = false;
         }
+        // Brief 57 (the founder: "the llm does not bring about any troup"): the troop is the showpiece. It opens the show,
+        // and whatever the LLM or the rules pick, it comes back after at most two other scenes (never against a pressured
+        // player: the breather keeps its place).
+        if (s != Scene.Troop && s != Scene.Breather && sinceTroop >= TroopEvery)
+        {
+            Debug.Log($"[GOLIATH director] t={Time.unscaledTime:F2}: the TROOP is due ({sinceTroop} scenes without one): it replaces {Word(s)} ({why})");
+            why = $"the troop is due ({sinceTroop} scenes without the showpiece; was: {why})";
+            s = Scene.Troop;
+        }
+        sinceTroop = s == Scene.Troop ? 0 : sinceTroop + 1;
         last = s;
         return s;
     }
@@ -167,7 +181,8 @@ public class ShowRunner : MonoBehaviour
         "smugduel - one smug ghost that must be roasted first (a duel of wits)\n" +
         "breather - a quiet beat, two stalkers (recovery)\n" +
         "ambush - ghosts from the side arches (surprise)\n" +
-        "Rules: a bored or idle player gets spectacle (troop or ambush). A pressured player (hits taken, many alive) gets a breather. " +
+        "Rules: the troop is the showpiece: choose troop whenever the last scene was not troop, unless the player is pressured. " +
+        "A bored or idle player gets spectacle (troop or ambush). A pressured player (hits taken, many alive) gets a breather. " +
         "A victorious streak gets a smugduel. Never repeat the last scene. " +
         "Answer with exactly one line: <scene> - <why, under 12 words>.<|im_end|>\n" +
         "<|im_start|>user\n[since_kill=41s head=6deg/s (idle) alive=1 verbs=none hits_taken_30s=0 kills_20s=0 last=volley]<|im_end|>\n" +

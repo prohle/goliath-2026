@@ -111,6 +111,8 @@ public class GhostGear : MonoBehaviour
     Material cogMat;
     Texture2D ringTex;
     Ctl cSize, cSpeed, cTalk, cScan, cMR, cWorld, cReal, cGhost, cOff, cStory;
+    Ctl cMaster, cMusic, cVoices; // brief 57: the VOLUME section
+    const float VolX = 0.335f;    // the VOLUME board's centre, to the right of the main board
     bool open, built, placed, userMoved, soaking;
     float lastTouch, nextDiscovery, spin, cogFlashAt = -1e9f, nextRefresh;
     Vector3 cogAt;
@@ -144,7 +146,7 @@ public class GhostGear : MonoBehaviour
         if (cog.gameObject.activeSelf && (q - cog.position).sqrMagnitude <= (CogRadius + 0.04f) * (CogRadius + 0.04f)) return true;
         if (!open) return false;
         Vector3 l = panel.InverseTransformPoint(q);
-        return Mathf.Abs(l.x) <= 0.15f + Capture && Mathf.Abs(l.y) <= 0.16f + Capture && l.z >= HoverNear - 0.02f && l.z <= HoverFar;
+        return l.x >= -0.15f - Capture && l.x <= VolX + 0.16f + Capture && Mathf.Abs(l.y) <= 0.16f + Capture && l.z >= HoverNear - 0.02f && l.z <= HoverFar;
     }
 
     // ---------------------------------------------------------------- build
@@ -223,6 +225,29 @@ public class GhostGear : MonoBehaviour
         cGhost.IsOn = () => RealHands.Look == HandLook.Ghost;
         cOff.IsOn = () => RealHands.Look == HandLook.Off;
 
+        // Brief 57 (the founder: "no background music configuration (loudness)"): the VOLUME board, right of the main one:
+        // MASTER (the game's own master, under the Quest's system volume), MUSIC (the bed), VOICES (ghosts and narrator)
+        GameObject vb = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        Plain(vb);
+        vb.name = "Gear Volume Board";
+        vb.transform.SetParent(panel, false);
+        vb.transform.localPosition = new Vector3(VolX, 0f, CapDepth + 0.006f);
+        vb.transform.localScale = new Vector3(0.32f, 0.34f, 0.004f);
+        vb.GetComponent<Renderer>().sharedMaterial = NewMat(BoardColor, 3099);
+        volTitle = juice.MakeText("Gear Volume Title", panel, HelpInk, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
+        OnTop(volTitle);
+        volTitle.transform.localPosition = new Vector3(VolX, 0.13f, -0.004f);
+        volTitle.text = "VOLUME";
+        cMaster = AddSlider("Master volume", "MASTER {0:0}%", 0.078f, () => GoliathAudio.Master, t => GoliathAudio.SetMaster(t, "the gear's MASTER slider"), VolX);
+        cMusic = AddSlider("Music volume", "MUSIC {0:0}%", 0.026f, () => GoliathAudio.Music, t => GoliathAudio.SetMusic(t, "the gear's MUSIC slider"), VolX);
+        cVoices = AddSlider("Voices volume", "VOICES {0:0}%", -0.026f, () => GoliathAudio.Voices, t => GoliathAudio.SetVoices(t, "the gear's VOICES slider"), VolX);
+        volNote = juice.MakeText("Gear Volume Note", panel, HelpInk, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
+        OnTop(volNote);
+        volNote.transform.localPosition = new Vector3(VolX, -0.1f, -0.004f);
+        volNote.rectTransform.sizeDelta = new Vector2(0.3f, 0.08f);
+        volNote.textWrappingMode = TextWrappingModes.Normal;
+        volNote.text = "silent? raise the headset's own volume";
+
         // Brief 51: the help card over the panel: the kill menu, always there when the gear is open
         GameObject hb = GameObject.CreatePrimitive(PrimitiveType.Cube);
         Plain(hb);
@@ -249,7 +274,7 @@ public class GhostGear : MonoBehaviour
                                    "black hole \u00b7 tornado \u00b7 galaxy \u00b7 garlic \u00b7 cross\n" +
                                    "circle on a surface = a black hole (10 s)";
     static readonly Color HelpInk = new Color(0.9f, 0.95f, 0.88f, 1f);
-    TextMeshPro helpText;
+    TextMeshPro helpText, volTitle, volNote;
 
     /// <summary>Brief 51, "the panel's labels do not render" (brief 48's photos): TMP draws at queue 3000, the caps and the
     /// board (transparent, no depth write) at 3099-3100 painted over every word. The labels now draw after them.</summary>
@@ -276,9 +301,9 @@ public class GhostGear : MonoBehaviour
         return c;
     }
 
-    Ctl AddSlider(string name, string fmt, float y, System.Func<float> read, System.Action<float> apply)
+    Ctl AddSlider(string name, string fmt, float y, System.Func<float> read, System.Action<float> apply, float x = 0f)
     {
-        var c = new Ctl { Name = name, Slider = true, X = 0f, Y = y, Hw = 0.14f, Hh = 0.024f, Read = read, Apply = apply, Fmt = fmt };
+        var c = new Ctl { Name = name, Slider = true, X = x, Y = y, Hw = 0.14f, Hh = 0.024f, Read = read, Apply = apply, Fmt = fmt };
         GameObject cap = GameObject.CreatePrimitive(PrimitiveType.Cube);
         Plain(cap);
         cap.name = "Gear " + name + " row";
@@ -302,7 +327,7 @@ public class GhostGear : MonoBehaviour
         c.Knob = kn.transform;
         c.Label = juice.MakeText("Gear " + name + " label", panel, InkColor, TextAlignmentOptions.Left, new Vector2(0f, 0.5f));
         OnTop(c.Label);
-        Geom(c, 0f, c.Hw);
+        Geom(c, x, c.Hw);
         ctls.Add(c);
         return c;
     }
@@ -329,6 +354,7 @@ public class GhostGear : MonoBehaviour
     void DoMode(bool world)
     {
         Debug.Log($"[GOLIATH gear] t={Time.unscaledTime:F2}: MODE -> {(world ? "WORLD" : "MR")} (was {(WorldMode.On ? "WORLD" : "MR")}){(WorldMode.Instance == null ? ", no WorldMode in the scene" : "")}");
+        if (!soaking) GoliathSettings.SetMode(world, "the player pressed the gear's MODE row"); // brief 57: the mode is a setting
         if (WorldMode.Instance != null) WorldMode.Instance.SetOn(world, "the gear's mode switch");
     }
 
@@ -620,11 +646,12 @@ public class GhostGear : MonoBehaviour
     void EndDrag(Ctl c)
     {
         c.Dragger = null;
+        if (c == cMaster || c == cMusic || c == cVoices) GoliathAudio.Save();
         Debug.Log($"[GOLIATH gear] t={Time.unscaledTime:F2}: {c.Name.ToUpperInvariant()} set to {string.Format("{0:0.0}", Shown(c))}");
     }
 
     float Shown(Ctl c) => c == cSize ? Mathf.Lerp(factory.MinHeightM, factory.MaxHeightM, c.T) * 100f
-        : c == cSpeed ? c.T * MaxSpeedMul : c.T * GoliathSettings.TalkativeMax;
+        : c == cSpeed ? c.T * MaxSpeedMul : c == cMaster || c == cMusic || c == cVoices ? c.T * 100f : c.T * GoliathSettings.TalkativeMax;
 
     /// <summary>Colour, travel, label and knob of one control, every frame the panel is open.</summary>
     void Paint(Ctl c, float now)
@@ -698,6 +725,8 @@ public class GhostGear : MonoBehaviour
             for (int i = 0; i < ctls.Count; i++)
             {
                 ctls[i].Label.fontSize = juice.FontSizeFor(LabelPx, depth);
+                if (volTitle != null) volTitle.fontSize = juice.FontSizeFor(LabelPx * 1.1f, depth);
+                if (volNote != null) volNote.fontSize = juice.FontSizeFor(LabelPx * 0.8f, depth);
                 if (helpText != null)
                 {
                     helpText.fontSizeMax = juice.FontSizeFor(LabelPx, depth);
@@ -804,6 +833,7 @@ public class GhostGear : MonoBehaviour
         }
         soaking = true;
         float size0 = factory.TargetHeightM, speed0 = factory.SpeedMul, talk0 = GoliathSettings.Talkative;
+        float master0 = GoliathAudio.Master, music0 = GoliathAudio.Music, voices0 = GoliathAudio.Voices;
         bool world0 = WorldMode.On;
         HandLook look0 = RealHands.Look;
         var h = new HandState { Synthetic = true, Tracked = true };
@@ -875,7 +905,7 @@ public class GhostGear : MonoBehaviour
             if (ok == 20) controlsPassed++;
         }
         float[] targets = { 0.15f, 0.5f, 0.85f };
-        Ctl[] sliders = { cSize, cSpeed, cTalk };
+        Ctl[] sliders = { cSize, cSpeed, cTalk, cMaster, cMusic, cVoices };
         for (int s = 0; s < sliders.Length; s++)
         {
             Ctl c = sliders[s];
@@ -910,11 +940,21 @@ public class GhostGear : MonoBehaviour
         factory.SetTargetHeight(0.11f);
         factory.SpeedMul = 1f;
         GoliathSettings.Talkative = 1f;
-        if (WorldMode.Instance != null && WorldMode.On) WorldMode.Instance.SetOn(false, "the gear's soak restores MR");
+        GoliathAudio.SetMaster(master0, "the gear's soak restores it");
+        GoliathAudio.SetMusic(music0, "the gear's soak restores it");
+        GoliathAudio.SetVoices(voices0, "the gear's soak restores it");
+        GoliathAudio.Save();
+        // brief 57: the soak puts the mode back as it found it (never an automatic trip to the real room)
+        if (WorldMode.Instance != null && WorldMode.On != world0)
+        {
+            if (world0) WorldMode.Instance.Select(0, "the gear's soak restores WORLD");
+            else WorldMode.Instance.SetOn(false, "the gear's soak restores MR");
+        }
         if (RealHands.Instance != null && RealHands.Look != look0) RealHands.Instance.SetLook(look0, "the gear's soak restores the hand look");
         soaking = false;
         SetOpen(false, head);
-        Debug.Log($"[GOLIATH gear] SOAK restored: size {size0 * 100f:F0}->11 cm, speed {speed0:F1}->1x, talkative {talk0:F1}->1, mode {(world0 ? "WORLD" : "MR")}->MR, hand look {look0}");
+        Debug.Log($"[GOLIATH gear] SOAK restored: size {size0 * 100f:F0}->11 cm, speed {speed0:F1}->1x, talkative {talk0:F1}->1, mode {(world0 ? "WORLD" : "MR")} as found, " +
+                  $"hand look {look0}, volumes {GoliathAudio.Master:F2}/{GoliathAudio.Music:F2}/{GoliathAudio.Voices:F2}");
     }
 
     /// <summary>A flat ten-toothed cog, radius 1, 0.25 thick, facing -Z/+Z: 160 triangles.</summary>

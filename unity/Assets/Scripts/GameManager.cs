@@ -215,7 +215,13 @@ public class GameManager : MonoBehaviour
     void ObjectiveTick()
     {
         // brief 56: the Ready line no longer repeats "grab one" (the founder: "the wording grab one constantly show")
-        string o = StoryObjective ?? (state == State.Playing ? $"SURVIVE \u2014 wave {waves.Wave}, {kills} kills" : "SURVIVE \u2014 the dead are coming");
+        // brief 57: the live count, always ("ERADICATE THE DEAD - 7 remain"), updating on every kill and every spawn
+        int left = Remaining();
+        string o;
+        if (StoryObjective != null)
+            o = StoryObjective.StartsWith("ERADICATE THE DEAD") && left >= 0 ? $"{StoryObjective}: {left} remain" : StoryObjective;
+        else if (state == State.Playing) o = $"ERADICATE THE DEAD \u2014 {Mathf.Max(left, 0)} remain\n<size=70%>wave {waves.Wave} \u00b7 {kills} kills</size>";
+        else o = $"THE DEAD ARE COMING \u2014 {Mathf.Max(left, 0)} in sight";
         if (o == Objective) return;
         Objective = o;
         waveText.text = o;
@@ -304,11 +310,13 @@ public class GameManager : MonoBehaviour
 
     void AudioWatch(float now)
     {
-        if (!Paused && (AudioListener.pause || AudioListener.volume < 0.999f))
+        float want = GoliathAudio.ListenerVolume; // brief 57: the MASTER slider (no longer forced to 1)
+        if (!Paused && (AudioListener.pause || Mathf.Abs(AudioListener.volume - want) > 0.001f))
         {
-            Debug.Log($"[GOLIATH audio] t={now:F2}: MUTE OUTSIDE A PAUSE found (pause {AudioListener.pause}, volume {AudioListener.volume:F2}): forced back on");
+            if (AudioListener.pause || AudioListener.volume < want - 0.001f)
+                Debug.Log($"[GOLIATH audio] t={now:F2}: MUTE OUTSIDE A PAUSE found (pause {AudioListener.pause}, volume {AudioListener.volume:F2}): forced back to MASTER {want:F2}");
             AudioListener.pause = false;
-            AudioListener.volume = 1f;
+            AudioListener.volume = want;
         }
         // allocation-free per frame: the line is built only when the state changes (and every 30 s)
         GhostVoices v = factory != null ? factory.Voices : null;
@@ -361,13 +369,117 @@ public class GameManager : MonoBehaviour
             Paused = false;
             Time.timeScale = timeScaleWas;
             AudioListener.pause = false;
-            AudioListener.volume = 1f;
+            AudioListener.volume = GoliathAudio.ListenerVolume;
             Debug.Log($"[GOLIATH pause] t={Time.unscaledTime:F2}: RESUME on wear after {Time.unscaledTime - pausedAt:F1} s: " +
                       $"{factory.Live.Count} ghosts carry on exactly where they stood, audio back");
         }
     }
 
     public int Score => score;
+
+    // ---------------------------------------------------------------- brief 57: the count, the telegraph, the flick
+
+    static readonly Color ObjectiveColor = new Color(1f, 0.93f, 0.78f, 1f);
+    static readonly Color TelegraphColor = new Color(1f, 0.55f, 0.35f, 1f);
+    TextMeshPro teleText;
+    float teleUntil = -1f, nextRemainCheck;
+    int shownRemain = int.MinValue;
+
+    /// <summary>Brief 57: the dead left to eradicate: alive now plus the current scene's cast still to come (-1: unknown).</summary>
+    public int Remaining()
+    {
+        CombatDirector d = factory != null ? factory.Director : null;
+        if (d != null) return d.Remaining();
+        int n = 0;
+        IReadOnlyList<Ghost> live = factory.Live;
+        for (int i = 0; i < live.Count; i++) if (live[i].Alive) n++;
+        return n;
+    }
+
+    /// <summary>Brief 57: the Director's next scene, announced 2-3 s before it arrives (threat, direction, scale).</summary>
+    public void Telegraph(string line, float seconds)
+    {
+        if (teleText == null) return;
+        teleText.text = line;
+        teleUntil = Time.unscaledTime + seconds;
+        Debug.Log($"[GOLIATH telegraph] t={Time.unscaledTime:F2}: \"{line}\" for {seconds:F1} s");
+    }
+
+    void TelegraphTick(float now)
+    {
+        if (teleText == null || teleUntil < 0f) return;
+        float left = teleUntil - now;
+        if (left <= 0f)
+        {
+            teleText.text = "";
+            teleUntil = -1f;
+            return;
+        }
+        float a = Mathf.Clamp01(left / 0.5f) * (0.75f + 0.25f * Mathf.Sin(now * 9f));
+        if (Mathf.Abs(teleText.alpha - a) > 0.02f) teleText.alpha = a;
+    }
+
+    float nextFlickLog;
+    /// <summary>Brief 57: flicks that landed since launch, and how many of them killed (the soak's evidence).</summary>
+    public static int Flicks, FlickKills;
+
+    /// <summary>
+    /// Brief 57, the flick hurts (the founder: "when i flick them with any finger, they dont get hurt or disappear"): a
+    /// fingertip flicked into a ghost is 1 damage and a knockback stagger: it reels away from the finger (the ward's
+    /// repel, 0.3 s), flashes (the hit pulse), shrieks and gets a thump. Never a no-op: a smug ghost still bounces it
+    /// (the boing), a 1-hp ghost dies to it (scored and juiced like any kill), and during the opening it only reels.
+    /// The first flick on the Ready board starts play, as a grab does.
+    /// </summary>
+    public bool FlickHit(Ghost g, Vector3 at, Vector3 vel, string who)
+    {
+        if (g == null || !g.Alive) return false;
+        float now = Time.unscaledTime;
+        Flicks++;
+        int hp0 = g.Hp;
+        if (factory.Voices != null) factory.Voices.Play(Sfx.Thump, at, 0.75f, 1.6f);
+        if (StoryMode.Opening)
+        {
+            g.Repel(at - vel.normalized * 0.05f);
+            Debug.Log($"[GOLIATH flick] t={now:F2}: {who} FLICKS {g.name} at {vel.magnitude:F2} m/s during the opening: it reels (no damage in the opening)");
+            return false;
+        }
+        if (state == State.Ready)
+        {
+            PromptDone($"the first flick ({g.name})");
+            Debug.Log($"[GOLIATH game] t={now:F2}: first flick ({g.name}): start, {factory.Live.Count} on the board adopted");
+            StartGame(factory.Live.Count);
+        }
+        if (Intangible(g, "a flick"))
+        {
+            Debug.Log($"[GOLIATH flick] t={now:F2}: {who} FLICKS {g.name} at {vel.magnitude:F2} m/s: smug, it BOUNCES (roast it first)");
+            return false;
+        }
+        bool died = g.Hit();
+        if (died)
+        {
+            FlickKills++;
+            killed.Clear();
+            killed.Add(g);
+            waves.Killed(Counted(killed));
+            Tell(killed, "flick");
+            kills++;
+            score += juice.PointsPerKill;
+            popAt = now * 1000f;
+            juice.Kill(killed);
+        }
+        else
+        {
+            g.Repel(at - vel.normalized * 0.05f); // knocked back along the flick, it reels, shrieks
+            if (factory.Voices != null) factory.Voices.Say(g, VoiceKind.Shriek);
+        }
+        if (now >= nextFlickLog || died)
+        {
+            nextFlickLog = now + 0.25f;
+            Debug.Log($"[GOLIATH flick] t={now:F2}: {who} FLICKS {g.name} at {vel.magnitude:F2} m/s: hp {hp0} -> {g.Hp}, " +
+                      (died ? "it DIES (the flick finished it: scored)" : "knocked back, flashing, shrieking") + $" ({Flicks} flicks, {FlickKills} flick kills)");
+        }
+        return died;
+    }
     /// <summary>Brief 44: attacks that landed since the start (no lives: the count is all they cost).</summary>
     public int Attacks => attacks;
     /// <summary>Brief 53: seconds of play so far (the show-runner's state).</summary>
@@ -383,6 +495,7 @@ public class GameManager : MonoBehaviour
         wards = GetComponent<Wards>();
         grave = GetComponent<Grave>();
         spells = GetComponent<Spells>();
+        if (GetComponent<GoliathAudio>() == null) gameObject.AddComponent<GoliathAudio>(); // brief 57: volumes, music bed, sting, heal
         QuestDisplaySetup();
     }
 
@@ -694,6 +807,13 @@ public class GameManager : MonoBehaviour
             shownScore = score;
             scoreText.SetText("{0}", score);
         }
+        if (Time.unscaledTime >= nextRemainCheck)
+        {
+            nextRemainCheck = Time.unscaledTime + 0.25f;
+            int r = Remaining();
+            if (r != shownRemain) { shownRemain = r; shownWave = -2; } // forces the line below
+        }
+        TelegraphTick(Time.unscaledTime);
         if (waves.Wave != shownWave || kills != shownKills || StoryObjective != shownStory || state != objState)
         {
             shownWave = waves.Wave;
@@ -775,9 +895,25 @@ public class GameManager : MonoBehaviour
         scoreText.transform.localPosition = new Vector3((halfW - hudRightPx) * m, (halfH - hudTopPx) * m, d);
 
         // brief 51: the objective line, top-left ("SURVIVE - wave N, X kills"; story mode: "ERADICATE THE DEAD - N remain")
-        waveText = juice.MakeText("HUD Objective", head, hudColor, TextAlignmentOptions.TopLeft, new Vector2(0f, 1f));
-        waveText.fontSize = juice.FontSizeFor(hudFontPx, d);
-        waveText.transform.localPosition = new Vector3(-(halfW - hudRightPx) * m, (halfH - hudTopPx) * m, d);
+        // brief 57 (the founder did not know how many were left): the objective is top-centre, inside the sharp part of
+        // the lens (the corner sat in the Quest's blurry edge), larger, with a dark outline so it reads over any scene
+        waveText = juice.MakeText("HUD Objective", head, ObjectiveColor, TextAlignmentOptions.Top, new Vector2(0.5f, 1f));
+        waveText.fontSize = juice.FontSizeFor(hudFontPx * 1.45f, d);
+        waveText.transform.localPosition = new Vector3(0f, (halfH - hudTopPx) * m * 0.62f, d);
+        waveText.rectTransform.sizeDelta = new Vector2(1.2f * d, 0.2f * d);
+        waveText.outlineWidth = 0.22f;
+        waveText.outlineColor = new Color32(0, 0, 0, 230);
+        if (waveText.fontMaterial != null) waveText.fontMaterial.renderQueue = 3110;
+        // brief 57: what comes next, 2-3 s before it arrives ("A troop marches from the nave"), under the objective
+        teleText = juice.MakeText("HUD Telegraph", head, TelegraphColor, TextAlignmentOptions.Top, new Vector2(0.5f, 1f));
+        teleText.fontSize = juice.FontSizeFor(hudFontPx * 1.3f, d);
+        teleText.transform.localPosition = new Vector3(0f, (halfH - hudTopPx) * m * 0.62f - hudFontPx * 3.4f * m, d);
+        teleText.rectTransform.sizeDelta = new Vector2(1.2f * d, 0.15f * d);
+        teleText.outlineWidth = 0.22f;
+        teleText.outlineColor = new Color32(0, 0, 0, 230);
+        teleText.fontStyle = TMPro.FontStyles.Bold | TMPro.FontStyles.Italic;
+        if (teleText.fontMaterial != null) teleText.fontMaterial.renderQueue = 3110;
+        teleText.text = "";
 
         messageText = juice.MakeText("HUD Message", head, messageColor, TextAlignmentOptions.Bottom, new Vector2(0.5f, 0f));
         messageText.fontSize = juice.FontSizeFor(messageFontPx, d);
@@ -789,7 +925,7 @@ public class GameManager : MonoBehaviour
 
         roomText = juice.MakeText("HUD Room", head, hudColor, TextAlignmentOptions.Top, new Vector2(0.5f, 1f));
         roomText.fontSize = juice.FontSizeFor(hudFontPx, d);
-        roomText.transform.localPosition = new Vector3(0f, (halfH - hudTopPx) * m, d);
+        roomText.transform.localPosition = new Vector3(0f, (halfH - hudTopPx) * m * 0.62f - hudFontPx * 5.4f * m, d); // brief 57: under the objective
 
         guideText = juice.MakeText("HUD Guide", head, hudColor, TextAlignmentOptions.Bottom, new Vector2(0.5f, 0f));
         guideText.fontSize = juice.FontSizeFor(hudFontPx, d);

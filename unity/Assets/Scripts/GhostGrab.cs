@@ -189,6 +189,7 @@ public class GhostGrab : MonoBehaviour
         public Vector3 Axis = Vector3.up;
         public Arrows.Arrow ArrowHeld;
         public Ghost Whiffed;
+        public bool DrawWait; // brief 57: this pinch attempt was refused while the hand drew a circle
         public float NextTipLog;
         public bool BonesLogged;
         public float NextMissingLog;
@@ -230,6 +231,7 @@ public class GhostGrab : MonoBehaviour
     FlickRecognizer recognizer;
     GameManager game;
     GhostGear gear;
+    TrapCircle trap; // brief 57: a committed circle on a hand suppresses its grab
     Wards wards;
     GhostArgue argue; // brief 28: while the local AI argues, it owns the held ghost's bubble
     float nextDiscovery;
@@ -245,6 +247,7 @@ public class GhostGrab : MonoBehaviour
         recognizer = GetComponent<FlickRecognizer>();
         game = GetComponent<GameManager>();
         gear = GetComponent<GhostGear>();
+        trap = GetComponent<TrapCircle>();
         wards = GetComponent<Wards>();
         argue = GetComponent<GhostArgue>();
     }
@@ -433,6 +436,24 @@ public class GhostGrab : MonoBehaviour
 
         float strength = h.Hand.GetFingerPinchStrength(OVRHand.HandFinger.Index);
         if (logPinches) LogTips(h, thumb, index, gap, now);
+        // Brief 57: the bubble always draws. While this hand draws a committed circle (curved, slow, closing) the grasp takes
+        // nothing with it: no pinch opens, no magnet fires, until the loop closes or the stroke ends.
+        if (h.Held == null && h.Prop == null && h.ArrowHeld == null && trap != null && trap.Committed(h.Hand))
+        {
+            bool wouldPinch = strength > grabStrength || gap < proximityPinchM;
+            if (wouldPinch && !h.DrawWait)
+            {
+                h.DrawWait = true;
+                TrapCircle.GrabsSuppressed++;
+                Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: a pinch ({strength:F2} strength, {gap * 100f:F1} cm gap) while this hand draws a circle: " +
+                          $"NO GRAB (the stroke outranks the grasp; {TrapCircle.GrabsSuppressed} suppressed so far)");
+            }
+            h.Pinching = false;
+            h.MissAt = 0f;
+            return;
+        }
+        if (h.DrawWait && !(strength > grabStrength || gap < proximityPinchM)) h.DrawWait = false;
+        if (h.DrawWait) { h.Pinching = false; return; } // the refused pinch must open before it can grab (no grab on the loop's last frame)
         // Brief 44: no game over, no RESTART button. The gear's controls own a pinch on them (the lenient capture).
         bool gearHot = gear != null && h.Held == null && gear.Hot(mid, factory.HeadWorld);
         float gd = float.PositiveInfinity, runnerUp = float.PositiveInfinity;

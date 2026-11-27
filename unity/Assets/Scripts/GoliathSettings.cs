@@ -11,4 +11,24 @@ public static class GoliathSettings
     /// spells and the grab (on the first batch soak a person's hands in front of the parked headset closed the gear's
     /// panel mid-soak, moved the gear and stole a magnet target).</summary>
     public static bool SoakIsolate;
+
+    // Brief 57, mode pinning (the founder: "do not transition to real world unless it is set so"): the mode is a setting.
+    // The game stays in the ghost world or the real room until the player changes it on the gear's MODE row. Saved; every
+    // change logged "[GOLIATH mode]". The default is the ghost world (the opening plays in it, and nothing leaves it unasked).
+    const string ModeKey = "goliath_mode_b57";
+
+    /// <summary>True: the ghost world (WORLD); false: the real room (MR).</summary>
+    public static bool ModeWorld
+    {
+        get => UnityEngine.PlayerPrefs.GetInt(ModeKey, 1) == 1;
+    }
+
+    public static void SetMode(bool world, string why)
+    {
+        bool was = ModeWorld;
+        UnityEngine.PlayerPrefs.SetInt(ModeKey, world ? 1 : 0);
+        UnityEngine.PlayerPrefs.Save();
+        UnityEngine.Debug.Log($"[GOLIATH mode] t={UnityEngine.Time.unscaledTime:F2}: the mode setting {(was ? "WORLD" : "MR")} -> {(world ? "WORLD" : "MR")} ({why})" +
+                              (was == world ? " (unchanged)" : ""));
+    }
 }
