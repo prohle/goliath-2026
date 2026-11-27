@@ -193,14 +193,15 @@ public class TrapCircle : MonoBehaviour
     void Draw(Stroke s, float now, float dt)
     {
         HandPose.Hand h = s.Hand;
-        bool pointing = h.Tracked && h.Pointing && !Busy(h);
-        if (h.Tracked && h.Pointing && !pointing && now >= busyLogAt)
+        bool isolated = GoliathSettings.SoakIsolate && !h.Synthetic; // brief 48: the soak's hand draws alone
+        bool pointing = h.Tracked && h.Pointing && !Busy(h) && !isolated;
+        if (h.Tracked && h.Pointing && !pointing && !isolated && now >= busyLogAt)
         {
             busyLogAt = now + 2f;
             Debug.Log($"[GOLIATH trap] t={now:F2}: {h.Side} points but carries something: no drawing");
         }
         if (pointing) s.LastPointing = now;
-        bool live = h.Tracked && s.LastPointing >= 0f && now - s.LastPointing <= endGraceS && !Busy(h);
+        bool live = h.Tracked && s.LastPointing >= 0f && now - s.LastPointing <= endGraceS && !Busy(h) && !isolated;
         if (live)
         {
             if (!s.Drawing)
@@ -665,6 +666,13 @@ public class TrapCircle : MonoBehaviour
             {
                 float k = (Time.unscaledTime - t0) / drawS;
                 float a = k * (Mathf.PI * 2f + 0.35f);
+                if (g != null && g.Alive)
+                {
+                    // brief 48: the circle follows its target (a crawler walked out of a fixed ring on the first batch soak)
+                    fwd = (g.Centre - eye).normalized;
+                    Basis(eye, eye + fwd, out _, out right, out up);
+                    c = eye + fwd * 0.4f;
+                }
                 h.Tracked = true;
                 h.Pointing = true;
                 Vector3 tip = c + (right * Mathf.Cos(a) + up * Mathf.Sin(a)) * 0.06f;

@@ -273,6 +273,7 @@ public class Spells : MonoBehaviour
             p = h.Fake;
             return p.Valid;
         }
+        if (GoliathSettings.SoakIsolate) return false; // brief 48: the soak's hands run alone
         if (h.Hand == null || !h.Hand.IsTracked || h.Wrist == null || h.Knuckle == null) return false;
         for (int i = 0; i < 4; i++) if (h.Tips[i] == null) return false;
         Vector3 w = h.Wrist.position;
@@ -935,6 +936,12 @@ public class Spells : MonoBehaviour
             Ghost g = live[i];
             if (g == null || !g.Alive || g.Held || g.Trapped || g.Entombed || g.Burrowing || g.Smug) continue;
             float d = Vector3.Distance(g.transform.position, eye);
+            // brief 48: a ghost the throw can reach (no room surface between the hand and it): on the first batch soak the
+            // nearest ghosts stood behind the depth mesh's desk and every galaxy bloomed on the desk, 0 kills
+            Vector3 to = g.Centre - eye;
+            bool clear = !Physics.Raycast(eye, to.normalized, out RaycastHit rh, Mathf.Max(to.magnitude - g.VisualHalfWidth - 0.05f, 0.01f),
+                                          RoomScene.Mask, QueryTriggerInteraction.Ignore);
+            if (!clear) d += 100f;
             if (d < bestD) { bestD = d; best = g; }
         }
         return best;

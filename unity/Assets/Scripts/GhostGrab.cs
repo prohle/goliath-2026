@@ -394,7 +394,7 @@ public class GhostGrab : MonoBehaviour
 
     void Track(HandState h)
     {
-        bool ok = h.Thumb != null && h.Index != null && h.Hand != null && h.Hand.IsTracked;
+        bool ok = h.Thumb != null && h.Index != null && h.Hand != null && h.Hand.IsTracked && !GoliathSettings.SoakIsolate;
         if (h.Held != null && !h.Held.Alive) Detach(h);
         if (!ok)
         {

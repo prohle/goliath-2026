@@ -1185,15 +1185,12 @@ public class WaveManager : MonoBehaviour
         bool flies = witch || (rec != null && rec.flies && !crawl);
         bool hop = rec != null && rec.locomotion == "hop";
         bool front = crawl || (rec != null && rec.archetype == "crawler");
-        string[] order = flies ? new[] { "air" } : hop ? new[] { "top", "floor" }
-            : FloorAllowed ? new[] { "floor" } : StrataOrder(front, rec, r());
-        // brief 44, floor beats void: a room with no wall and no ceiling (the depth fallback found only tops) keeps the
-        // floor as the last layer when no top is in the sector
-        if (!flies && !FloorAllowed && roomUp && room.WallCount == 0 && !room.HasCeiling && Array.IndexOf(order, "floor") < 0)
-        {
-            Array.Resize(ref order, order.Length + 1);
-            order[order.Length - 1] = "floor";
-        }
+        // Brief 48, the floor rule enforced: the batch soak's installed build still floor-spawned 5 of 50 Director spawns
+        // through brief 44's "floor beats void" fallback (a depth room with tops but no wall or ceiling) and the hoppers'
+        // { top, floor } order. Both are gone: no layer list ever contains the floor; a sector with no top/wall/air point
+        // simply has no spawn point and the Director tries the next lane.
+        string[] order = flies ? new[] { "air" } : hop ? new[] { "top" } : StrataOrder(front, rec, r());
+        if (Array.IndexOf(order, "floor") >= 0) order = Array.FindAll(order, k => k != "floor");
         float floor = factory.FloorY;
         float chest = Mathf.Max(head.y - 0.3f, floor + 1.0f);
         for (int attempt = 0; attempt < 10; attempt++)

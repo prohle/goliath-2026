@@ -161,7 +161,7 @@ public class HandSmash : MonoBehaviour
 
     void Track(HandState h)
     {
-        bool ok = (h.Synthetic || h.Hand != null && h.Hand.IsTracked) && h.Wrist != null && h.Knuckle != null;
+        bool ok = (h.Synthetic || h.Hand != null && h.Hand.IsTracked && !GoliathSettings.SoakIsolate) && h.Wrist != null && h.Knuckle != null;
         h.Tracked = ok;
         if (!ok)
         {

@@ -301,6 +301,7 @@ public class FrameStats : MonoBehaviour
             while (Time.unscaledTime - t0 < 30f && Alive(factory) < 3) yield return new WaitForSecondsRealtime(0.5f);
         }
         Debug.Log("[GOLIATH b48] SOAK SHOT tears now: the front-arc entries");
+        GoliathSettings.SoakIsolate = true; // the synthetic hands run alone (tracked hands in view stole the first run)
         GhostGrab grab = GetComponent<GhostGrab>();
         if (grab != null) yield return grab.Soak48Magnet();
         yield return new WaitForSecondsRealtime(1f);
@@ -325,6 +326,7 @@ public class FrameStats : MonoBehaviour
         if (grave != null) yield return grave.Soak();
         yield return new WaitForSecondsRealtime(1f);
         if (world != null) yield return world.SoakWorld();
+        GoliathSettings.SoakIsolate = false;
         Debug.Log($"[GOLIATH b48] SOAK batch done: unfilled fair pinches {GhostGrab.Misses}, magnet takes {GhostGrab.MagnetTakes}, " +
                   $"mosquito slaps {HandSmash.SlapKills}, world {WorldMode.On}, hands {RealHands.Look}; the Director plays on");
     }

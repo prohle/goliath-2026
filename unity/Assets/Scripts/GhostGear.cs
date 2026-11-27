@@ -444,7 +444,7 @@ public class GhostGear : MonoBehaviour
     void Read(HandState h)
     {
         if (h.Synthetic) return;
-        h.Tracked = h.Hand != null && h.Hand.IsTracked && h.Index != null;
+        h.Tracked = !GoliathSettings.SoakIsolate && h.Hand != null && h.Hand.IsTracked && h.Index != null;
         if (!h.Tracked)
         {
             h.Pinching = false;

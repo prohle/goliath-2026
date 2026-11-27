@@ -57,6 +57,25 @@ ships. The goal file already binds the two-mode structure; this brief builds it.
   never-ending small monsters, always available from the menu.
 - All verbs, spells, holds, the Director, the menus and the AI work identically in both.
 
+## 5. The interest layer (the runner's design answer to "how to make this interesting")
+
+- **The SPARE choice:** some ghosts surrender mid-fight — they stop attacking, cower, plead in
+  their own voice. Spare one (release it gently, do not kill) and it flees through a tear; a
+  rare few return later and fight FOR the player once. Crush a surrendered one and the next
+  wave whispers about you (the grumbles carry it). The choice is the content.
+- **Interrogation:** holding a featured ghost, especially upside down, loosens its tongue —
+  its AI persona takes questions about its history, its lie, the setting's secrets. The
+  conversation becomes a mechanic.
+- **The Last Giant finale inversion:** the story mode's final boss is the bestiary's
+  "The Last Giant" — the ONE ghost rendered larger than the player (call it 2-3× player
+  height). The whole game you were the giant; the finale is the moment something makes you
+  feel small. Beatable with everything you have — the spells, the bubble, the black hole —
+  but the power fantasy inverts for the last fight. The memorable ending; the clip that
+  spreads.
+- **Verb puzzles per arena:** each setting's spawn mix and geometry favors different powers
+  (shipwreck = swarm → bubbles; theatre = leapers → claps; fjord = ice → thrown-ghost bank
+  shots). Ten arenas, ten answers to "which of my powers is right here?"
+
 ## Verify
 
 Hard rules: the founder keeps the headset quiet (force-stop + prox restore; never force-stop
