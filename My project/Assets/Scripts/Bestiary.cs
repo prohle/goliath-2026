@@ -63,6 +63,14 @@ public static class Bestiary
         public bool archer;
         // Brief 32: "broom" (the witch) or "hop" (the jack-o'-lantern); empty = walks on its body.
         public string locomotion;
+        // Brief 49, story mode: the featured ghosts (two per setting; 0 = not featured) carry a history
+        // (told in the setting's beat, their taunts and their persona), the truth they confess upside down,
+        // and their own taunts.
+        public int featured;
+        public string[] backstory;
+        public string confession;
+        public string[] taunts;
+        public bool Featured => featured > 0 && backstory != null && backstory.Length > 0;
         /// <summary>Brief 29: the five mini-bosses are always smug.</summary>
         public bool MiniBoss => id >= 91 && id <= 95;
     }

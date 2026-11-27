@@ -36,6 +36,9 @@ this file is generated from it by `scripts/build-bestiary-md.mjs` and checked by
 **Colour:** Navy gone black-green, ribs bleached white, froth pink.
 **Movement:** An upright march, hands clasped behind his back; every fourth step he gasps and the gills flare.
 **Death:** He topples stiff as a falling mast.
+**Featured in story setting 1.** **Backstory:** Captain Abel Gillward ran the Hesper onto the Teeth to save a day's sail. He locked the hatches so his crew could not crowd the one boat, and took the boat alone. The sea took the boat a mile out. The crew are still below, knocking.
+**Confession (held upside down):** I locked them in. Forty men. I heard them knocking on the hatch as I rowed away, and then the sea came for me too.
+**Taunts:** "A captain goes down with his ship. I went down a little later." / "My crew? Below decks. Still knocking." / "Abandon ship, I said. I meant abandon THEM."
 
 ### 006 — Sodden Tobias
 **Appearance:** A diver in a cracked brass helmet full of murky water, his face pressed to the glass, eyes white. The canvas suit is torn at the knee over grey bone, and seawater pours from the tear.
@@ -92,6 +95,9 @@ this file is generated from it by `scripts/build-bestiary-md.mjs` and checked by
 **Colour:** Hood soot-black, apron oxblood, the groove a wet crimson.
 **Movement:** A measured, heavy stride; now and then he loops the noose over his own head to test it.
 **Death:** He hangs from nothing in midair, kicks twice, and goes still.
+**Featured in story setting 2.** **Backstory:** Horace hanged four hundred and twelve men on Gallows Field and kept every rope. Number four hundred and thirteen was innocent, the town knew it, and Horace hanged him anyway for the fee. The town hanged Horace with all four hundred and twelve ropes at once.
+**Confession (held upside down):** He was innocent. I knew it. They paid double for a quick drop and I needed new boots.
+**Taunts:** "I've measured your neck already, giant. Long drop." / "Four hundred and twelve ropes. Not one of them was mine." / "Stand still. This won't hurt me at all."
 
 ### 015 — Tarred Tam
 **Appearance:** A pirate tarred head to foot to keep him on show longer. The tar has cracked at every joint, showing pink meat underneath, and drips off him in long strands. His eyelids are sealed shut with it. Chains hang from both wrists.
@@ -136,6 +142,9 @@ this file is generated from it by `scripts/build-bestiary-md.mjs` and checked by
 **Colour:** Waxed coat dark brown, the face green-grey, buboes pus-yellow.
 **Movement:** A long cane-tap stride; every few steps he raises the beak and sniffs.
 **Death:** The mask falls away and he crumbles into dried herbs and maggots.
+**Featured in story setting 3.** **Backstory:** Doctor Corvin Beak sold vinegar sponges and bird masks to Lantern Lane at a guinea each, swearing they kept the pox out. He nailed the street's doors shut to contain the vapours, and kept the money. His mask cracked on the day the pox came for him.
+**Confession (held upside down):** The sponges did nothing. The vinegar did nothing. I nailed them in so they couldn't come and ask for their money back.
+**Taunts:** "Take a deep breath, giant. Doctor's orders." / "One guinea for the mask. Your soul for the cure." / "Doctors don't catch it. Doctors spread it."
 
 ### 022 — Bubo Bettie
 **Appearance:** A tavern wife with buboes the size of apples in both armpits, so she can't lower her arms. One has burst and oozes down her side. Her fingertips have gone black.
@@ -210,6 +219,9 @@ this file is generated from it by `scripts/build-bestiary-md.mjs` and checked by
 **Colour:** Steel grey cuirass, stump bright arterial red, plume pale gold.
 **Movement:** A parade march; he lifts the head high to look around, then tucks it back.
 **Death:** He drops the head; the body walks three more steps and falls.
+**Featured in story setting 4.** **Backstory:** Cuirassier Hendrick charged the guns at Breda because the general promised a medal to the first man to touch a cannon. He touched it. It was loaded. He carries his head to the surgeon's tent every night, waiting for the medal and a needle.
+**Confession (held upside down):** There was no medal. The general laughed. My head heard him laugh while it was still rolling.
+**Taunts:** "Hold my head, giant. I need both hands to kill you." / "I lost my head once. I won't lose this fight." / "First man to the cannon. Where is my medal?"
 
 ### 034 — Stitched Sammy
 **Appearance:** A man sewn from at least five others. No two limbs match in colour, one arm reaches past his knee, and his eyes are different colours. Coarse black stitches run everywhere and leak green. His scalp is patched in two hair colours.
@@ -246,6 +258,9 @@ this file is generated from it by `scripts/build-bestiary-md.mjs` and checked by
 **Colour:** Bruised tan, rope pale, the X wet red, placard yellowed.
 **Movement:** A floppy flail where no limb agrees with another; one arm swings all the way round.
 **Death:** All four limbs fly off in four directions.
+**Featured in story setting 4.** **Backstory:** Quentin sold the fort's gate key to the enemy for thirty silver. They drew and quartered him in the square, a horse at each limb. The surgeon sewed him back together badly so he could hang in chains as a warning, and he is still looking for his left leg.
+**Confession (held upside down):** Thirty silver. I spent it on a horse. They used that horse.
+**Taunts:** "Pull me apart, giant. Professionals already did." / "Four horses couldn't stop me. Two hands won't." / "Treason pays. Thirty silver. Ask my legs."
 
 ### 040 — Peg-Dot
 **Appearance:** An old woman with three limbs replaced by wooden pegs, two for legs and one for an arm, nailed straight through her skin into the wood. Maggots squirm where flesh meets peg. Her one real arm keeps swatting them.
@@ -266,6 +281,9 @@ this file is generated from it by `scripts/build-bestiary-md.mjs` and checked by
 **Colour:** Pine brown, brass nameplate, his face candle-grey.
 **Movement:** He rocks side to side to walk, and knocks on the lid from inside.
 **Death:** The lid slams shut and the coffin falls flat.
+**Featured in story setting 5.** **Backstory:** Carl the undertaker sold the same coffin forty times, digging up each customer to sell it again. On the forty-first sale he fell asleep in it, drunk. His apprentice buried him. The apprentice had learned the trade very well.
+**Confession (held upside down):** I dug up my own mother for the brass handles. I put her back after. Mostly.
+**Taunts:** "Comfiest bed I ever sold. Forty times." / "Lie down in this, giant. Try it for size." / "Second-hand coffin. One careful owner. Several, actually."
 
 ### 043 — Gravedirt Gideon
 **Appearance:** A farmer who breathed earth for a week. His mouth is packed with soil, worms hang from his nostrils, and his eye sockets are filled with earth. Clay cakes him to the waist.
@@ -328,6 +346,9 @@ this file is generated from it by `scripts/build-bestiary-md.mjs` and checked by
 **Colour:** Blistered orange-pink, flame orange, bone blackened.
 **Movement:** A stagger that drags the stake; she pats her burning hair, which does nothing.
 **Death:** The stake tips over and she flares up whole.
+**Featured in story setting 6.** **Backstory:** Agathe was the herb-wife of Cinderwick, and she cured the miller's son. When the boy died anyway, the village chained her to a stake on the green. As they lit it she promised that every house would burn with her. Every house did.
+**Confession (held upside down):** I didn't curse them. I kicked the torch into the hay. I wanted them to feel it too.
+**Taunts:** "Warm in here, giant? It will be." / "Light me again. I dare you." / "I cured the boy. Then I cured the village of the village."
 
 ### 053 — Madame Tussock
 **Appearance:** A waxwork from the fire at the museum, with a real corpse inside. Her face is melting downward and her blue glass eyes have slid to her cheeks. A wick sticks out of her skull. Her real teeth show through the wax. Drips pool at her feet.
@@ -352,6 +373,9 @@ this file is generated from it by `scripts/build-bestiary-md.mjs` and checked by
 **Colour:** Burnt sienna skin, iron grey, slag glowing orange.
 **Movement:** A stride swinging the hammer-arm; he strikes the floor and sparks fly.
 **Death:** The hammer's weight drags him down flat.
+**Featured in story setting 6.** **Backstory:** Fred the smith was at his forge the night the fire climbed the green. He barred the smithy door to save his tools and listened to the village knock. The forge took his arm first, and then the rest of him.
+**Confession (held upside down):** They knocked on my door. Forty of them. I had a new anvil. I'd paid good money for that anvil.
+**Taunts:** "I'm hot from the forge, that's all. Touch me." / "My hammer and I are one now. Want to see?" / "Knock knock, giant. Nobody is answering."
 
 ### 057 — Ashmother Orla
 **Appearance:** A mother from a house fire, half her face burned to the blackened skull, the other half untouched and kind. Her nightdress has burned away over her ribs. She cradles a rag doll that still smoulders.
@@ -390,6 +414,9 @@ this file is generated from it by `scripts/build-bestiary-md.mjs` and checked by
 **Colour:** Workhouse grey, porridge-crusted apron, gums red.
 **Movement:** A shuffle with the bowl thrust forward; she jangles the keys at you.
 **Death:** The bowl spins on the floor while she sinks.
+**Featured in story setting 7.** **Backstory:** Matron Gruel ran the famine workhouse under Hollow Hall and served porridge so thin you could read the bowl through it. The rest went up the stairs to the Lord's banquet. When the banquet ran out, the Lord ate the matron's share, and then the matron.
+**Confession (held upside down):** I counted every oat. I hid the full sacks under my own bed. They found the sacks after they found me.
+**Taunts:** "Gruel for everyone! Plenty to go round!" / "You look well fed, giant. Too well fed." / "Bowls out. Not you. Never you."
 
 ### 063 — Siege Bastian
 **Appearance:** A defender from the long siege. He ate his boots and then the rats; a tail still hangs from his mouth. His cheeks have hollowed down to the teeth, and his breastplate hangs off him three sizes too big.
@@ -464,6 +491,9 @@ this file is generated from it by `scripts/build-bestiary-md.mjs` and checked by
 **Colour:** Ivory scalp, brain grey-pink, blood dried brown.
 **Movement:** An absent-minded wander; he pokes a bulge back in with one finger.
 **Death:** His brain slides out of the top of his skull.
+**Featured in story setting 8.** **Backstory:** Professor Trepan lectured in the Theatre of Knives to crowds who paid a crown to watch him open the hanged. When the gallows ran short he bought fresh subjects from the resurrection men and did not ask how fresh. At the end he drilled into his own skull to look for his conscience.
+**Confession (held upside down):** Some of them weren't dead when they reached my table. I noted it in the margin. I kept cutting.
+**Taunts:** "Hold still, giant. This is educational." / "Five holes in my head. Room for one more in yours." / "The lecture is at noon. You are the specimen."
 
 ### 075 — Snatcher Sly
 **Appearance:** A resurrection man caught in the act, with his own cadaver hook rammed into his back between the shoulder blades. He carries a sack with a foot poking out and a shovel. His coat pockets rattle with pulled teeth.
@@ -544,6 +574,9 @@ this file is generated from it by `scripts/build-bestiary-md.mjs` and checked by
 **Colour:** Steel blue-grey skin, frost white, wounds dark wine.
 **Movement:** A heavy braced stomp; he beats the axe against his chest.
 **Death:** He kneels, turns into an ice statue, and crumbles.
+**Featured in story setting 9.** **Backstory:** Harald the raider sailed into the fjord in midwinter for the temple's gold. He ordered his men to march through the blizzard, and froze standing, axe raised, still shouting forward. His men froze behind him in a line, still obeying.
+**Confession (held upside down):** I knew the ice wouldn't hold. I wanted the gold more than the men. I said forward, and they went forward.
+**Taunts:** "A soldier doesn't feel the cold. Or his men." / "Forward! Always forward! Into your face!" / "My axe is frozen to my hand. Handy."
 
 ### 088 — Avalanche Ada
 **Appearance:** A milkmaid caught by the avalanche. Her whole right side was crushed flat and is packed with snow; the arm on that side is folded like paper and its eye has popped. She still wears half a snapped yoke.
@@ -570,36 +603,54 @@ this file is generated from it by `scripts/build-bestiary-md.mjs` and checked by
 **Colour:** Wet grave-earth brown, granite grey stone, worms pink.
 **Movement:** A heaving earthquake walk; he slams his spade-hands down and soil rains.
 **Death:** He caves into an open grave and the headstone falls on top.
+**Featured in story setting 10.** **Backstory:** Gus dug every grave in the crypts under the Bone Throne, first for the kings of the dead, then for anybody. When he ran out of anybody, he dug one for himself and lay down in it to rest. The churchyard grew over him, and when he got up, it came with him.
+**Confession (held upside down):** I didn't run out of anybody. I made more anybody. A gravedigger has to eat.
+**Taunts:** "I'm the gravedigger, not the grave. Well. Both." / "There's a plot with your name on it, giant." / "Dig, dig, dig. You're next on the list."
 
 ### 092 — Bone Baron
 **Appearance:** A baron who peeled off his own flesh and wears it as an opera cape, the face hanging at the collar. Beneath it he is bare bone: top hat, gold teeth, a monocle in one empty socket, a ruff of extra ribs. His cane is a femur.
 **Colour:** Polished ivory, the cape wet red, gold accents.
 **Movement:** A strutting promenade; he tips his hat and the skull comes with it.
 **Death:** He bows and falls apart bone by bone, the hat last.
+**Featured in story setting 5.** **Backstory:** Baron Ossory buried his three wives alive in the family catacomb to inherit their dowries. His fourth wife read his diary and buried him alive beside them. He spent nine days in the dark with the first three, and by the end he was not alone in there.
+**Confession (held upside down):** I heard them, the first three. Scratching back. Nine days of scratching back.
+**Taunts:** "A baron never dies. He retires to the cellar." / "My wives send their regards. All three of them." / "Your coffin is ready, giant. I measured you myself."
 
 ### 093 — Banshee Bill
 **Appearance:** A huge keening ghost whose jaw has come unhinged and hangs down to his chest. His throat has split from screaming. Blood tears stream from his eyes, his grey hair blows upward, and his shroud floats in tatters. He has no legs below the knees.
 **Colour:** Mist grey-white, blood tears bright red, shroud slate.
 **Movement:** He surges forward on each wail; before each one, the jaw drops further.
 **Death:** He screams himself inside out and disperses as mist.
+**Featured in story setting 1.** **Backstory:** Bill was the Hesper's singer, paid in rum to keep the crew cheerful. When the hatches locked he sang so loud the whole coast heard him for three nights. Nobody came. His jaw came off on the third night and he has not stopped singing since.
+**Confession (held upside down):** I wasn't singing. I was screaming for help. I am still screaming, every note of it.
+**Taunts:** "Request a song, giant. Something with drowning in it." / "Three nights I sang. Three nights nobody came. Then you." / "My jaw fell off on the second chorus. I carried on."
 
 ### 094 — Mummy Moose
 **Appearance:** A temple-keeper mummified with a moose's head sewn on, antlers and all. The antlers are bandaged, the bandages are rotting with brown seepage, and dried flesh shows through the gaps. Canopic jars hang from his belt. Scarabs crawl over him.
 **Colour:** Linen dun, seepage brown, scarabs turquoise, antlers bone.
 **Movement:** A trudge with the antlers swaying; they snag on things and bandages unspool.
 **Death:** He unspools in a whirl of bandage and his jars smash.
+**Featured in story setting 9.** **Backstory:** The temple-keeper of the fjord cave guarded a frozen god for forty winters. When the ice thawed and the god turned out to be a moose, he sewed its head onto his own so nobody would know. The pilgrims froze in the queue outside.
+**Confession (held upside down):** There was no god. Just a moose. I sold tickets. The queue froze. I kept the tickets.
+**Taunts:** "Kneel before the moose god. It is a real god." / "Forty winters I kept the faith. And the ticket money." / "These antlers are holy. Sharp too."
 
 ### 095 — Gravy Sheryl
 **Appearance:** The school dinner lady, now made of her own congealed gravy. A thick skin wrinkles on her surface when she moves. Chicken bones and gristle float inside her. Her hairnet holds her head together. Gravy drips off her in thick ropes, and she carries a giant ladle.
 **Colour:** Gravy brown, skin darker, bones yellowed, hairnet white.
 **Movement:** A sloshing slump-glide; she ladles gravy out of her own belly.
 **Death:** She slumps into a lake of gravy, the ladle left standing upright.
+**Featured in story setting 7.** **Backstory:** Sheryl ladled Hollow Hall's famine soup to the Lord's tenants: one spoon of gravy each, and a full pot for the Lord's dogs. Every night she drank the dogs' share herself in the pantry. She drowned in the last pot when the rafters fell in.
+**Confession (held upside down):** There was enough. There was always enough. I just liked being the one holding the ladle.
+**Taunts:** "Hungry, giant? The gravy is delicious. Have some." / "One spoon each. No seconds. Never seconds." / "Open wide. Hot gravy, straight in the eye."
 
 ### 096 — The Organ Grinder
 **Appearance:** A street organ-grinder grown into his instrument. Pipes made of bone sprout from his back, a crank goes through his ribs, and his chest is a bellows of lung that pumps. A monkey skeleton rides on his shoulder. His cranking fingers are worn to bone.
 **Colour:** Walnut brown, pipes ivory, lung bellows dark pink.
 **Movement:** A waddle, cranking; the bone pipes wheeze a broken tune.
 **Death:** The pipes blow one long chord and burst.
+**Featured in story setting 8.** **Backstory:** The Organ Grinder played in the theatre gallery during dissections, to drown out the subjects. The Professor paid him in parts, and over the years he built his organ out of his wages. Now the organ plays itself, and he cannot stop turning the handle.
+**Confession (held upside down):** I heard them under the music. Every one of them. I just played louder.
+**Taunts:** "The music's lovely, isn't it? Bone pipes. Very fresh." / "Request a tune, giant. I'll need your femurs." / "Turn, turn, turn. I can't stop. Neither can you."
 
 ### 097 — Mother of Moths
 **Appearance:** A dowager eaten by moths like an old coat: holes go right through her skin, and moths pour out of the holes in her face. Cocoons hang from her arms like tassels. Her lace shawl has rotted into wings. She sheds a dusty powder everywhere.
@@ -612,15 +663,24 @@ this file is generated from it by `scripts/build-bestiary-md.mjs` and checked by
 **Colour:** Papal white stained yellow, gold trim, smoke green, flies black.
 **Movement:** A slow swaying procession; he blesses you with the rotted hand.
 **Death:** The mitre topples, the robes collapse, and the flies rise.
+**Featured in story setting 3.** **Backstory:** In the plague year the Pope of Lantern Lane was carried down the street on a litter, blessing the sick at a shilling a blessing. He held a mass for the whole city to pray the pox away and packed them in shoulder to shoulder. The flies on his mitre came from that mass.
+**Confession (held upside down):** I knew crowds carried it. I packed the church anyway. The collection plate was never fuller.
+**Taunts:** "Kneel, giant. Closer. Breathe in." / "Bless you. That will be a shilling." / "God watches over me. The flies watch over you."
 
 ### 099 — The Gallows Tree
 **Appearance:** The old hanging oak, uprooted and walking on its roots. Three hanged corpses still swing from its branches, and empty nooses hang from every other bough. Crows perch on its crown. Sap seeps from its bark the colour of old blood.
 **Colour:** Dead bark brown-black, corpses grey, sap dark red, crows black.
 **Movement:** A creeping stride on roots; the corpses swing and kick.
 **Death:** It splits down the trunk and the corpses drop.
+**Featured in story setting 2.** **Backstory:** The hanging oak of Gallows Field drank from every body left in its branches for three hundred years. When the town cut it down, it got up and walked on its roots. Three of its hanged still swing from it, because it will not let them go.
+**Confession (held upside down):** I don't hold them. They hold me. If they let go, I'm just firewood.
+**Taunts:** "I've held better men than you. I'm still holding them." / "Every branch a gallows. Every leaf a last breath." / "Climb me, giant. Everyone climbs me once."
 
 ### 100 — The Last Giant
 **Appearance:** The giant before you, killed by ghost armies like these. Hundreds of tiny arrows bristle in his back, tiny swords jut from his shins, and siege ladders still lean on his legs. His dented crown sits askew. His index finger is missing at the stump.
 **Colour:** Weathered flesh tan, the stumps red, crown tarnished gold.
 **Movement:** An exhausted stagger; he tries to flick with the missing finger and nothing happens.
 **Death:** He falls like a tower and the whole room shakes.
+**Featured in story setting 10.** **Backstory:** Before you, there was another giant. It held this throne room for a thousand years and killed the ghost armies with its hands, the way you do. They never stopped coming. They brought it down with a hundred thousand tiny arrows. They sat its body on the bone throne, and now it is one of them.
+**Confession (held upside down):** I was you. I grabbed them and squished them and laughed. They kept coming. They will keep coming for you.
+**Taunts:** "Hello, little giant." / "I grabbed them too. Look at me now." / "My hands were bigger than yours. It didn't matter."

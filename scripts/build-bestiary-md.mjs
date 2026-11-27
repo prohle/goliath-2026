@@ -30,8 +30,16 @@ for (const c of creatures) {
     `**Colour:** ${c.text.colour}`,
     `**Movement:** ${c.text.movement}`,
     `**Death:** ${c.text.death}`,
-    '',
   );
+  // Brief 49: the featured ghosts of story mode carry a history, a confession and their taunts
+  if (c.backstory) {
+    out.push(
+      `**Featured in story setting ${c.featured}.** **Backstory:** ${c.backstory.join(' ')}`,
+      `**Confession (held upside down):** ${c.confession}`,
+      `**Taunts:** ${c.taunts.map((t) => `"${t}"`).join(' / ')}`,
+    );
+  }
+  out.push('');
 }
 mkdirSync(join(root, 'design'), { recursive: true });
 writeFileSync(join(root, 'design/bestiary.md'), out.join('\n'));

@@ -26,7 +26,7 @@ using UnityEngine.Rendering;
 /// hands go REAL (RealHands). OFF: passthrough returns, the hall hides, the scanned (or depth) room is rebuilt.
 /// Add to the Goliath root next to RoomScene and GhostFactory.
 /// </summary>
-public class WorldMode : MonoBehaviour
+public partial class WorldMode : MonoBehaviour
 {
     public static WorldMode Instance;
     /// <summary>True while the ghost world is the room.</summary>
@@ -39,8 +39,39 @@ public class WorldMode : MonoBehaviour
 
     // The hall in local metres: x across, z down the nave (the player stands at the origin, the altar is far
     // ahead, the entrance behind), y up.
-    const float HalfW = 5f, ZBack = -5f, ZFar = 21f, Hgt = 4.2f;
-    static readonly Color Fog = new Color(0.13f, 0.15f, 0.2f, 1f);
+    // Brief 49: per setting (WorldSettings.cs); these are the cathedral's (setting 0). WallH: the perimeter the ghosts
+    // climb (an outdoor arena's fence or bulwark is lower than its sky); Ceiling false: open sky.
+    float HalfW = 5f, ZBack = -5f, ZFar = 21f, Hgt = 4.2f, WallH = 4.2f;
+    bool Ceiling = true;
+    Color Fog = new Color(0.13f, 0.15f, 0.2f, 1f);
+    Vector4 fogP = new Vector4(0.085f, 0.6f, 0f, 0.93f);
+    Color ambC = new Color(0.07f, 0.08f, 0.115f), moonC = new Color(0.08f, 0.1f, 0.17f);
+    Vector3 moonDir = new Vector3(0.25f, 0.7f, 0.65f).normalized;
+    Vector4 drift = new Vector4(0f, 4f, 0.011f, 0f); // the motes: x fall m/s, y wrap height, z size, w base y
+    Color moteC = new Color(150f / 255f, 140f / 255f, 110f / 255f);
+    int moteN = 150;
+
+    /// <summary>Brief 49: one built arena (0 the cathedral, 1-10 the story settings), cached once built.</summary>
+    sealed class Arena
+    {
+        public int Index;
+        public string Name;
+        public Transform Root;
+        public Material Stone, Flame, Shaft, Mote, Water, Sky;
+        public List<LocalBox> Boxes;
+        public float HalfW, ZBack, ZFar, Hgt, WallH;
+        public bool Ceiling;
+        public Color Fog;
+        public Vector4 FogP;
+        public int Verts, Tris, Draws, Flames, Lamps;
+        public float Ms;
+    }
+    readonly Dictionary<int, Arena> arenas = new Dictionary<int, Arena>();
+    Arena arena;
+    /// <summary>Brief 49: the arena shown when the world is ON (0 the cathedral, 1-10 the story settings).</summary>
+    public int Current { get; private set; }
+    /// <summary>Brief 49: the arena's display name.</summary>
+    public string CurrentName => arena != null ? arena.Name : "the cathedral";
 
     struct Lamp
     {
@@ -107,7 +138,7 @@ public class WorldMode : MonoBehaviour
     bool eyeSaved;
 
     readonly List<Lamp> lamps = new List<Lamp>();
-    readonly List<LocalBox> boxes = new List<LocalBox>();
+    List<LocalBox> boxes = new List<LocalBox>();
     readonly List<Vector4> flames = new List<Vector4>();   // xyz base, w scale
     readonly List<Vector4> waxes = new List<Vector4>();    // xyz base, w height
     readonly List<Niche> niches = new List<Niche>();
@@ -146,7 +177,17 @@ public class WorldMode : MonoBehaviour
         if (Mathf.PerlinNoise(t * 0.7f, 9.1f) > 0.82f) f -= 0.12f; // a gust: every candle ducks together
         stoneMat.SetFloat("_Flicker", f);
         flameMat.SetFloat("_Flicker", f);
+        if (stageFog != lastStageFog)
+        {
+            lastStageFog = stageFog;
+            Vector4 fp = fogBase;
+            fp.x *= stageFog;
+            fp.w = stageFog > 1f ? Mathf.Lerp(fogBase.w, 1f, Mathf.Clamp01((stageFog - 1f) / 4f)) : fogBase.w;
+            foreach (Material m in new[] { stoneMat, flameMat, arena != null ? arena.Water : null })
+                if (m != null) m.SetVector("_FogParams", fp);
+        }
     }
+    float lastStageFog = 1f;
 
     // ------------------------------------------------------------------------------------------------
     // the switch
@@ -171,11 +212,12 @@ public class WorldMode : MonoBehaviour
                 return;
             }
             if (!built) Build();
+            Use(Current);
             PlaceRoot();
             int alive = DismissGhosts();
             On = true;
             LocalToWorld(out List<RoomScene.DepthWall> walls, out List<RoomScene.WorldBox> wb, out float floorY);
-            bool ok = room.ApplyWorld(floorY, walls, true, floorY + Hgt, wb, $"cathedral {HalfW * 2f:F0} x {ZFar - ZBack:F0} m, {boxes.Count} furniture boxes");
+            bool ok = room.ApplyWorld(floorY, walls, Ceiling, floorY + Hgt, wb, $"{CurrentName} {HalfW * 2f:F0} x {ZFar - ZBack:F0} m, {boxes.Count} furniture boxes");
             if (!ok)
             {
                 On = false;
@@ -186,7 +228,7 @@ public class WorldMode : MonoBehaviour
             SetPassthrough(false);
             RealHands rh = RealHands.Instance;
             if (rh != null) rh.OnWorldChanged(true);
-            Debug.Log($"[GOLIATH world] ON ({why}): hall at {root.position:F2} yaw {root.eulerAngles.y:F0}, passthrough hidden, " +
+            Debug.Log($"[GOLIATH world] ON ({why}): {CurrentName} (arena {Current}) at {root.position:F2} yaw {root.eulerAngles.y:F0}, passthrough hidden, " +
                       $"{alive} live ghosts dismissed, room rebuilt as world ({room.WallCount} walls, {room.ObstacleCount} furniture, {room.EdgeCount} spawn edges), " +
                       $"hands {RealHands.Look}, switched in {(Time.realtimeSinceStartup - t0) * 1000f:F0} ms");
             Changed?.Invoke(true);
@@ -225,7 +267,8 @@ public class WorldMode : MonoBehaviour
         {
             if (passthrough != null)
             {
-                passthroughWasHidden = passthrough.hidden;
+                if (!passthroughSaved) passthroughWasHidden = passthrough.hidden; // brief 49: a second arena must not save "hidden"
+                passthroughSaved = true;
                 passthrough.hidden = true;
             }
             if (eye != null)
@@ -243,6 +286,7 @@ public class WorldMode : MonoBehaviour
         else
         {
             if (passthrough != null) passthrough.hidden = passthroughWasHidden;
+            passthroughSaved = false;
             if (eye != null && eyeSaved)
             {
                 eye.clearFlags = eyeClear;
@@ -272,12 +316,19 @@ public class WorldMode : MonoBehaviour
         if (f.sqrMagnitude < 1e-4f) f = Vector3.forward;
         float fy = TrackingFloor();
         root.SetPositionAndRotation(new Vector3(p.x, fy, p.z), Quaternion.LookRotation(f.normalized, Vector3.up));
-        Vector4 fp = new Vector4(0.085f, 0.6f, fy, 0.93f);
+        rootAt = root.position;
+        stageFog = 1f;
+        lastStageFog = -1f;
         foreach (Material m in new[] { stoneMat, flameMat })
+            if (m != null) m.SetVector("_Ignite", new Vector4(0f, 0f, 0f, -1f));
+        Vector4 fp = new Vector4(fogP.x, fogP.y, fy, fogP.w);
+        foreach (Material m in new[] { stoneMat, flameMat, arena != null ? arena.Water : null })
         {
+            if (m == null) continue;
             m.SetVector("_FogParams", fp);
             m.SetColor("_FogColor", Fog);
         }
+        fogBase = fp;
     }
 
     void LocalToWorld(out List<RoomScene.DepthWall> walls, out List<RoomScene.WorldBox> wb, out float floorY)
@@ -292,7 +343,7 @@ public class WorldMode : MonoBehaviour
             (new Vector3(-HalfW, 0f, ZFar), new Vector3(HalfW, 0f, ZFar), Vector3.back),
         };
         foreach (var s in w)
-            walls.Add(new RoomScene.DepthWall { A = root.TransformPoint(s.a), B = root.TransformPoint(s.b), Normal = root.TransformDirection(s.n), Height = Hgt });
+            walls.Add(new RoomScene.DepthWall { A = root.TransformPoint(s.a), B = root.TransformPoint(s.b), Normal = root.TransformDirection(s.n), Height = WallH });
         Vector3 right = root.right;
         float yaw = Mathf.Atan2(right.z, right.x);
         wb = new List<RoomScene.WorldBox>(boxes.Count);
@@ -359,31 +410,40 @@ public class WorldMode : MonoBehaviour
     void Build()
     {
         if (built) return;
+        BuildArena(0);
+        built = true;
+        Use(Current);
+    }
+
+    /// <summary>Brief 49: build arena s once (0 the cathedral, 1-10 the story settings) and cache it, hidden.</summary>
+    Arena BuildArena(int s)
+    {
+        if (arenas.TryGetValue(s, out Arena have)) return have;
         float t0 = Time.realtimeSinceStartup;
-        rnd = new System.Random(4800);
+        rnd = new System.Random(4800 + 97 * s);
         lamps.Clear();
-        boxes.Clear();
+        boxes = new List<LocalBox>();
         flames.Clear();
         waxes.Clear();
         niches.Clear();
+        shafts.Clear();
+        Defaults();
+        if (s > 0) Configure(s);
 
-        var go = new GameObject("Ghost World (brief 48)");
+        var go = new GameObject(s == 0 ? "Ghost World (brief 48)" : "Ghost World: " + SettingName(s) + " (brief 49)");
         go.transform.SetParent(transform, false);
         root = go.transform;
-
-        LayoutLights();
+        var a = new Arena { Index = s, Name = s == 0 ? "the cathedral" : SettingName(s), Root = root, Boxes = boxes };
 
         var stone = new Geo();
-        Floor(stone);
-        Walls(stone);
-        NicheGeometry(stone);
-        Windows(stone);
-        Pillars(stone);
-        Pews(stone);
-        Altar(stone);
-        Plinths(stone);
-        Chandeliers(stone);
-        Ceiling(stone);
+        Geo water = null, sky = null;
+        if (s > 0)
+        {
+            water = new Geo();
+            sky = new Geo();
+            BuildSetting(s, stone, water, sky);
+        }
+        else BuildCathedral(stone);
         Wax(stone);
         stoneVerts = stone.V.Count;
         stoneTris = stone.T.Count / 3;
@@ -394,23 +454,138 @@ public class WorldMode : MonoBehaviour
             Debug.LogError("[GOLIATH world] shader GOLIATH/World (Assets/Resources/GoliathWorld.shader) is missing: falling back to URP Unlit (no vertex colour)");
             sh = Shader.Find("Universal Render Pipeline/Unlit");
         }
-        stoneMat = Mat(sh, 0, false);
-        flameMat = Mat(sh, 1, false);
+        a.Stone = stoneMat = Mat(sh, 0, false);
+        a.Flame = flameMat = Mat(sh, 1, false);
         flameMat.SetFloat("_Cull", 0f);
-        shaftMat = Mat(sh, 2, true);
-        moteMat = Mat(sh, 3, true);
+        a.Shaft = shaftMat = Mat(sh, 2, true);
+        a.Mote = moteMat = Mat(sh, 3, true);
         moteMat.renderQueue = 3001;
+        moteMat.SetVector("_Drift", drift);
 
         Part("Stone", stone.ToMesh("World Stone"), stoneMat);
         Part("Flames", FlameMesh(), flameMat);
         Part("Fog Shafts", ShaftMesh(), shaftMat);
         Part("Motes", MoteMesh(), moteMat);
         drawCalls = 4;
+        if (water != null && water.V.Count > 0)
+        {
+            a.Water = Mat(sh, 5, false);
+            Part("Water", water.ToMesh("World Water"), a.Water);
+            drawCalls++;
+            stoneVerts += water.V.Count;
+        }
+        if (sky != null && sky.V.Count > 0)
+        {
+            a.Sky = Mat(sh, 6, false);
+            a.Sky.SetFloat("_Cull", 0f);
+            Part("Sky", sky.ToMesh("World Sky"), a.Sky);
+            drawCalls++;
+            stoneVerts += sky.V.Count;
+        }
         root.gameObject.SetActive(false);
-        built = true;
         buildMs = (Time.realtimeSinceStartup - t0) * 1000f;
-        Debug.Log($"[GOLIATH world] hall built in {buildMs:F0} ms: {stoneVerts} stone vertices / {stoneTris} triangles, {flames.Count} flames, " +
+        a.HalfW = HalfW; a.ZBack = ZBack; a.ZFar = ZFar; a.Hgt = Hgt; a.WallH = WallH; a.Ceiling = Ceiling; a.Fog = Fog; a.FogP = fogP;
+        a.Verts = stoneVerts; a.Tris = stoneTris; a.Draws = drawCalls; a.Flames = flames.Count; a.Lamps = lamps.Count; a.Ms = buildMs;
+        arenas[s] = a;
+        Debug.Log($"[GOLIATH world] {a.Name} (arena {s}) built in {buildMs:F0} ms: {stoneVerts} vertices / {stoneTris} stone triangles, {flames.Count} flames, " +
                   $"{lamps.Count} baked lights, {boxes.Count} furniture boxes, {niches.Count} niches, {drawCalls} draw calls, no realtime light, no shadow, no texture");
+        return a;
+    }
+
+    /// <summary>Brief 49: make arena s the live one (its root, materials, boxes, size and fog). Hides the others.</summary>
+    void Use(int s)
+    {
+        Arena a = BuildArena(s);
+        foreach (KeyValuePair<int, Arena> kv in arenas)
+            if (kv.Value != a && kv.Value.Root != null && kv.Value.Root.gameObject.activeSelf) kv.Value.Root.gameObject.SetActive(false);
+        arena = a;
+        Current = s;
+        root = a.Root;
+        stoneMat = a.Stone; flameMat = a.Flame; shaftMat = a.Shaft; moteMat = a.Mote;
+        boxes = a.Boxes;
+        HalfW = a.HalfW; ZBack = a.ZBack; ZFar = a.ZFar; Hgt = a.Hgt; WallH = a.WallH; Ceiling = a.Ceiling; Fog = a.Fog; fogP = a.FogP;
+        stoneVerts = a.Verts; stoneTris = a.Tris; drawCalls = a.Draws; buildMs = a.Ms;
+    }
+
+    /// <summary>Brief 49: the world becomes arena s (0 the cathedral, 1-10 the story settings), switching the world ON.
+    /// The ghosts on the board sink away; the arena becomes the room. Logged.</summary>
+    public void Select(int s, string why)
+    {
+        s = Mathf.Clamp(s, 0, SettingCount);
+        if (!built) Build();
+        float t0 = Time.realtimeSinceStartup;
+        bool had = arenas.ContainsKey(s);
+        if (On && s == Current && room != null && room.WorldRoom)
+        {
+            Debug.Log($"[GOLIATH world] SELECT {CurrentName} again ({why}): no change");
+            return;
+        }
+        if (On)
+        {
+            DismissGhosts();
+            if (root != null) root.gameObject.SetActive(false);
+            On = false; // SetOn(true) below re-applies the room
+        }
+        Use(s);
+        SetOn(true, why);
+        Debug.Log($"[GOLIATH world] SELECT arena {s} {CurrentName} ({why}): {(had ? "cached" : "built")} + switched in {(Time.realtimeSinceStartup - t0) * 1000f:F0} ms; " +
+                  $"{stoneVerts} vertices, {drawCalls} draw calls, ceiling {(Ceiling ? "yes" : "open sky")}, fog {fogP.x:F3}");
+    }
+
+    /// <summary>Brief 49, the intro's staging: the fog's density (1 = the arena's own, more = thicker) and the candles
+    /// lit within radius of a point in arena-local metres (radius below 0 = every candle lit, 0 = all out).</summary>
+    public void Stage(float fogK, Vector3 igniteLocal, float radius)
+    {
+        stageFog = fogK;
+        Vector3 w = root != null ? root.TransformPoint(igniteLocal) : igniteLocal;
+        Vector4 ig = new Vector4(w.x, w.y, w.z, radius);
+        if (stoneMat != null) stoneMat.SetVector("_Ignite", ig);
+        if (flameMat != null) flameMat.SetVector("_Ignite", ig);
+    }
+
+    /// <summary>Brief 49, the intro's dolly: the hall slides this far toward the player along its nave (metres;
+    /// the head never moves, the world does, slowly).</summary>
+    public void Dolly(float metres)
+    {
+        if (root == null || !On) return;
+        root.position = rootAt - root.forward * metres;
+    }
+
+    /// <summary>Brief 49: the room the ghosts walk is re-read from the arena where it now stands (after a dolly).</summary>
+    public void Reapply(string why)
+    {
+        if (!On || room == null) return;
+        LocalToWorld(out List<RoomScene.DepthWall> walls, out List<RoomScene.WorldBox> wb, out float floorY);
+        room.ApplyWorld(floorY, walls, Ceiling, floorY + Hgt, wb, $"{CurrentName} re-read ({why})");
+    }
+
+    /// <summary>Brief 49: arena-local metres to the world (the story's staging and the giant's tear).</summary>
+    public Vector3 ToWorld(Vector3 local) => root != null ? root.TransformPoint(local) : local;
+    /// <summary>Brief 49: the arena's nave direction in the world.</summary>
+    public Vector3 Forward => root != null ? root.forward : Vector3.forward;
+    /// <summary>Brief 49: the far end of the arena, local z.</summary>
+    public float FarZ => ZFar;
+
+    float stageFog = 1f;
+    Vector3 rootAt;
+    Vector4 fogBase;
+    bool passthroughSaved;
+
+    /// <summary>The cathedral's own parts (brief 48), unchanged.</summary>
+    void BuildCathedral(Geo stone)
+    {
+        LayoutLights();
+        Floor(stone);
+        Walls(stone);
+        NicheGeometry(stone);
+        Windows(stone);
+        Pillars(stone);
+        Pews(stone);
+        Altar(stone);
+        Plinths(stone);
+        Chandeliers(stone);
+        CathedralCeiling(stone);
+        CathedralShafts();
     }
 
     static Material Mat(Shader sh, int mode, bool additive)
@@ -540,9 +715,8 @@ public class WorldMode : MonoBehaviour
 
     Color32 Bake(Vector3 p, Vector3 n, Color alb, float emit)
     {
-        Color amb = new Color(0.07f, 0.08f, 0.115f) * (0.7f + 0.3f * n.y);
-        Vector3 moonDir = new Vector3(0.25f, 0.7f, 0.65f).normalized;
-        Color moon = new Color(0.08f, 0.1f, 0.17f) * (0.5f * Mathf.Clamp01(Vector3.Dot(n, moonDir)) + 0.1f);
+        Color amb = ambC * (0.7f + 0.3f * n.y);
+        Color moon = moonC * (0.5f * Mathf.Clamp01(Vector3.Dot(n, moonDir)) + 0.1f);
         Color candle = Color.black, cold = Color.black;
         for (int i = 0; i < lamps.Count; i++)
         {
@@ -867,7 +1041,7 @@ public class WorldMode : MonoBehaviour
         }
     }
 
-    void Ceiling(Geo g)
+    void CathedralCeiling(Geo g)
     {
         for (float x = -HalfW; x < HalfW - 0.01f; x += 1f)
             for (float z = ZBack; z < ZFar - 0.01f; z += 1f)
@@ -914,13 +1088,30 @@ public class WorldMode : MonoBehaviour
         return g.ToMesh("World Flames");
     }
 
+    struct ShaftSpec
+    {
+        public Vector3 Top, Bottom;
+        public float WTop, WBot;
+        public Color Tint;
+    }
+    readonly List<ShaftSpec> shafts = new List<ShaftSpec>();
+
+    void AddShaft(Vector3 top, Vector3 bottom, float wTop, float wBot, Color tint) =>
+        shafts.Add(new ShaftSpec { Top = top, Bottom = bottom, WTop = wTop, WBot = wBot, Tint = tint });
+
+    void CathedralShafts()
+    {
+        foreach (float z in new[] { 8f, 16f })
+            for (int s = -1; s <= 1; s += 2)
+                AddShaft(new Vector3(HalfW * s - 0.15f * s, 3.3f, z), new Vector3(2.5f * s, 0f, z + 1.4f), 0.45f, 1.1f, Cool * 0.55f);
+        AddShaft(new Vector3(0f, 3.4f, ZFar - 0.3f), new Vector3(0f, 0f, 16.6f), 0.9f, 1.8f, Cool * 0.6f);
+    }
+
     Mesh ShaftMesh()
     {
         var g = new Geo();
-        foreach (float z in new[] { 8f, 16f })
-            for (int s = -1; s <= 1; s += 2)
-                Shaft(g, new Vector3(HalfW * s - 0.15f * s, 3.3f, z), new Vector3(2.5f * s, 0f, z + 1.4f), 0.45f, 1.1f, Cool * 0.55f);
-        Shaft(g, new Vector3(0f, 3.4f, ZFar - 0.3f), new Vector3(0f, 0f, 16.6f), 0.9f, 1.8f, Cool * 0.6f);
+        foreach (ShaftSpec sp in shafts) Shaft(g, sp.Top, sp.Bottom, sp.WTop, sp.WBot, sp.Tint);
+        if (g.V.Count == 0) g.Add(Vector3.zero, new Color32(0, 0, 0, 255), Vector2.zero);
         return g.ToMesh("World Fog Shafts");
     }
 
@@ -952,11 +1143,12 @@ public class WorldMode : MonoBehaviour
     Mesh MoteMesh()
     {
         var g = new Geo();
-        for (int i = 0; i < 150; i++)
+        Color32 mc = moteC;
+        for (int i = 0; i < moteN; i++)
         {
-            Vector3 p = new Vector3(Mathf.Lerp(-4.6f, 4.6f, Rf()), Mathf.Lerp(0.2f, 3.9f, Rf()), Mathf.Lerp(-4f, 20f, Rf()));
+            Vector3 p = new Vector3(Mathf.Lerp(-HalfW + 0.4f, HalfW - 0.4f, Rf()), Mathf.Lerp(0.2f, Hgt - 0.3f, Rf()), Mathf.Lerp(ZBack + 1f, ZFar - 1f, Rf()));
             byte ph = (byte)rnd.Next(0, 255);
-            var c = new Color32(150, 140, 110, ph);
+            var c = new Color32(mc.r, mc.g, mc.b, ph);
             int a = g.Add(p, c, new Vector2(-1f, -1f));
             g.Add(p, c, new Vector2(1f, -1f));
             g.Add(p, c, new Vector2(1f, 1f));
@@ -964,7 +1156,7 @@ public class WorldMode : MonoBehaviour
             g.T.Add(a); g.T.Add(a + 1); g.T.Add(a + 2); g.T.Add(a); g.T.Add(a + 2); g.T.Add(a + 3);
         }
         Mesh m = g.ToMesh("World Motes");
-        m.bounds = new Bounds(new Vector3(0f, 2f, 8f), new Vector3(14f, 8f, 34f)); // the shader drifts them
+        m.bounds = new Bounds(new Vector3(0f, Hgt * 0.5f, 0.5f * (ZBack + ZFar)), new Vector3(HalfW * 2f + 4f, Hgt + 4f, ZFar - ZBack + 4f)); // the shader drifts them
         return m;
     }
 }

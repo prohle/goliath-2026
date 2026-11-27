@@ -7,6 +7,10 @@
 //   _Mode 2 shaft   : additive fog shaft, rgb premultiplied by the baked edge falloff
 //   _Mode 3 mote    : additive drifting dust speck, camera-facing quad (uv = corner, alpha = phase)
 //   _Mode 4 hand    : the realistic hand skin (matte, one key light, a cold rim), clipped around a held ghost
+//   _Mode 5 water   : brief 49, black water: a slow swell in the vertex, a fresnel sheen and a moving moon glint per pixel
+//   _Mode 6 sky     : brief 49, a sky card / dome: vertex colour as painted (no fog), slow cloud bruising
+// Brief 49: _Ignite (xyz world, w radius; w < 0 = all lit) lights the candles outward from a point (the intro), and
+// _Drift (x fall m/s, y wrap height, z size, w base y) makes the motes fall as ash or snow.
 Shader "GOLIATH/World"
 {
     Properties
@@ -16,6 +20,8 @@ Shader "GOLIATH/World"
         _FogParams("Fog (x density, y height falloff, z floor y, w max amount)", Vector) = (0.085, 0.6, 0, 0.93)
         _Flicker("Candle Flicker", Float) = 1
         _SkinColor("Skin", Color) = (0.74, 0.52, 0.43, 1)
+        _Ignite("Ignite (xyz centre, w radius, < 0 all lit)", Vector) = (0, 0, 0, -1)
+        _Drift("Motes (x fall, y wrap, z size, w base)", Vector) = (0, 4, 0.011, 0)
         [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend("Src Blend", Float) = 1
         [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend("Dst Blend", Float) = 0
         _ZWrite("ZWrite", Float) = 1
@@ -46,7 +52,15 @@ Shader "GOLIATH/World"
                 float4 _FogParams;
                 float _Flicker;
                 half4 _SkinColor;
+                float4 _Ignite;
+                float4 _Drift;
             CBUFFER_END
+
+            float Lit(float3 wp)
+            {
+                if (_Ignite.w < 0.0) return 1.0;
+                return saturate((_Ignite.w - distance(wp, _Ignite.xyz)) / 0.8);
+            }
 
             // GhostGrab sets these per hand (the held ghost's world box): the hand yields to what it holds.
             float4 _GoliathHoldMin0;
@@ -107,7 +121,7 @@ Shader "GOLIATH/World"
                 if (_Mode < 0.5)
                 {
                     float f = 1.0 + (_Flicker - 1.0) * (0.55 + 0.45 * sin(dot(wp, float3(1.7, 0.4, 2.3)) + t * 0.7));
-                    col.rgb *= lerp(1.0, f, col.a);
+                    col.rgb *= lerp(1.0, f * Lit(wp), col.a);
                     col.rgb = FogMix(col.rgb, wp);
                     col.a = 1.0;
                 }
@@ -118,6 +132,7 @@ Shader "GOLIATH/World"
                     wp.z += cos(t * 7.3 + wp.x * 37.0) * 0.0035 * w;
                     wp.y += (_Flicker - 1.0) * 0.05 * w;
                     col.rgb *= 0.85 + 0.35 * _Flicker * (0.8 + 0.2 * sin(t * 13.0 + wp.x * 50.0));
+                    col.rgb *= Lit(wp);
                     col.rgb = FogMix(col.rgb, wp);
                     col.a = 1.0;
                 }
@@ -130,10 +145,29 @@ Shader "GOLIATH/World"
                 {
                     float ph = col.a * 6.2831;
                     float3 c = v.positionOS.xyz;
-                    c += float3(sin(t * 0.21 + ph), sin(t * 0.17 + ph * 1.7) * 0.5 + t * 0.0, cos(t * 0.19 + ph * 0.6)) * 0.45;
+                    c += float3(sin(t * 0.21 + ph), sin(t * 0.17 + ph * 1.7) * 0.5, cos(t * 0.19 + ph * 0.6)) * 0.45;
+                    if (_Drift.x > 0.0)
+                    {
+                        // ash and snow: fall at their own pace, wrap from the floor back to the top
+                        float y = c.y - _Drift.x * t * (0.7 + 0.6 * col.a) - _Drift.w;
+                        c.y = _Drift.w + y - floor(y / _Drift.y) * _Drift.y;
+                        c.x += sin(t * 0.9 + ph * 3.0) * 0.12;
+                    }
                     wp = TransformObjectToWorld(c);
-                    wp += (UNITY_MATRIX_V[0].xyz * v.uv.x + UNITY_MATRIX_V[1].xyz * v.uv.y) * 0.011;
+                    wp += (UNITY_MATRIX_V[0].xyz * v.uv.x + UNITY_MATRIX_V[1].xyz * v.uv.y) * _Drift.z;
                     col.rgb *= 0.35 + 0.65 * (0.5 + 0.5 * sin(t * 1.7 + ph * 5.0));
+                    col.a = 1.0;
+                }
+                else if (_Mode > 4.5 && _Mode < 5.5)
+                {
+                    // black water: two crossing swells (centimetres), the vertex keeps its baked colour
+                    wp.y += (sin(wp.x * 1.3 + t * 0.9) * 0.6 + sin(wp.z * 0.9 - t * 0.7) * 0.4) * 0.035;
+                    col.a = 1.0;
+                }
+                else if (_Mode > 5.5)
+                {
+                    float b = 0.5 + 0.5 * sin(wp.x * 0.05 + wp.z * 0.04 + t * 0.05) * sin(wp.y * 0.09 - t * 0.03);
+                    col.rgb *= 0.85 + 0.3 * b;
                     col.a = 1.0;
                 }
                 o.positionWS = wp;
@@ -146,7 +180,7 @@ Shader "GOLIATH/World"
             half4 frag(Varyings i) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
-                if (_Mode > 3.5)
+                if (_Mode > 3.5 && _Mode < 4.5)
                 {
                     clip(HoldDist(i.positionWS) - 0.02);
                     half3 n = normalize(i.normalWS);
@@ -155,6 +189,20 @@ Shader "GOLIATH/World"
                     half diff = saturate(dot(n, key) * 0.5 + 0.5);
                     half rim = pow(1.0 - saturate(dot(n, view)), 3.0);
                     half3 c = _SkinColor.rgb * (0.3 + 0.8 * diff * diff) + half3(0.05, 0.07, 0.11) * rim;
+                    return half4(c, 1.0);
+                }
+                if (_Mode > 4.5 && _Mode < 5.5)
+                {
+                    // the sheen: grazing angles mirror the fog's colour, a glint walks across the swell
+                    half3 view = GetWorldSpaceNormalizeViewDir(i.positionWS);
+                    float wave = sin(i.positionWS.x * 7.0 + _Time.y * 1.3) * sin(i.positionWS.z * 5.0 - _Time.y * 1.1);
+                    half3 n = normalize(half3(wave * 0.12, 1.0, cos(i.positionWS.x * 3.0 + _Time.y) * 0.08));
+                    half fres = pow(1.0 - saturate(dot(n, view)), 4.0);
+                    half3 c = i.color.rgb + _FogColor.rgb * fres * 0.9;
+                    half glint = pow(saturate(wave * 0.5 + 0.5), 24.0) * fres * 2.5;
+                    c += half3(0.55, 0.62, 0.7) * glint;
+                    float d = distance(i.positionWS, _WorldSpaceCameraPos);
+                    c = lerp(c, _FogColor.rgb, min(saturate(1.0 - exp(-d * _FogParams.x)), _FogParams.w));
                     return half4(c, 1.0);
                 }
                 return half4(i.color.rgb, 1.0);
