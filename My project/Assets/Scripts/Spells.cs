@@ -204,6 +204,16 @@ public class Spells : MonoBehaviour
 
     Material materialA, materialB;
 
+    /// <summary>Brief 56, the coaching: a palm is held up (arming for 0.2 s, or a spell charging on it).</summary>
+    public bool PalmUpHeld
+    {
+        get
+        {
+            for (int i = 0; i < hands.Count; i++)
+                if (hands[i].State == St.Charging || hands[i].ArmT >= 0.2f) return true;
+            return false;
+        }
+    }
     public bool TornadoFlying => tFly;
     public bool GalaxyBusy => gFly || bloomOn;
     /// <summary>Kills by the last tornado cast / the last galaxy cast (the soak reads these).</summary>

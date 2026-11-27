@@ -575,6 +575,36 @@ public partial class WorldMode : MonoBehaviour
         room.ApplyWorld(floorY, walls, Ceiling, floorY + Hgt, wb, $"{CurrentName} re-read ({why})");
     }
 
+    /// <summary>Brief 56, the opening's last beat: the hall sinks into its own fog for the first half (every candle still
+    /// lit, the fog thickening to a wall), the world switches off, then the real room fades up from black over the second
+    /// half (the passthrough layer's opacity, eased; the brief 55 guard waits until it is done). Logged.</summary>
+    public IEnumerator FadeToRoom(float seconds, string why)
+    {
+        float half = Mathf.Max(0.1f, seconds * 0.5f);
+        float t0 = Time.unscaledTime;
+        Debug.Log($"[GOLIATH world] t={t0:F2}: FADE to the real room over {seconds:F1} s ({why}): the hall into its fog, then passthrough up");
+        while (On && Time.unscaledTime - t0 < half)
+        {
+            float k = (Time.unscaledTime - t0) / half;
+            Stage(Mathf.Lerp(1f, 14f, k * k), Vector3.zero, -1f);
+            yield return null;
+        }
+        if (passthrough == null) passthrough = FindAnyObjectByType<OVRPassthroughLayer>();
+        nextBgCheck = Time.unscaledTime + half + 2f; // the fade's own opacity ramp is not a regression
+        if (passthrough != null) passthrough.textureOpacity = 0f;
+        if (On) SetOn(false, why);
+        Stage(1f, Vector3.zero, -1f);
+        float t1 = Time.unscaledTime;
+        while (passthrough != null && Time.unscaledTime - t1 < half)
+        {
+            passthrough.textureOpacity = Mathf.SmoothStep(0f, 1f, (Time.unscaledTime - t1) / half);
+            yield return null;
+        }
+        if (passthrough != null) passthrough.textureOpacity = 1f;
+        Debug.Log($"[GOLIATH world] t={Time.unscaledTime:F2}: FADE done after {Time.unscaledTime - t0:F1} s: the real room, passthrough opacity " +
+                  $"{(passthrough != null ? passthrough.textureOpacity.ToString("F2") : "n/a (no layer)")}");
+    }
+
     /// <summary>Brief 49: arena-local metres to the world (the story's staging and the giant's tear).</summary>
     public Vector3 ToWorld(Vector3 local) => root != null ? root.TransformPoint(local) : local;
     /// <summary>Brief 49: the arena's nave direction in the world.</summary>

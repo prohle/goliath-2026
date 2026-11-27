@@ -1535,7 +1535,9 @@ public class GhostVoices : MonoBehaviour
         }
         if (s == Sfx.Chime) Reverb(o, 0.45f, 0.8f);
         if (s == Sfx.Pop || s == Sfx.Thump || s == Sfx.Cackle || s == Sfx.Tear) Reverb(o, 0.25f, 0.75f);
-        Normalise(o, 0.9f);
+        // brief 56, "the chime at sane volume": three bell strikes at 1.3-2.6 kHz (partials to 14 kHz) sit where the ear is
+        // most sensitive; at the shared 0.9 peak the chime was the loudest thing in the mix. Its peak is 0.45 (-6 dB).
+        Normalise(o, s == Sfx.Chime ? 0.45f : 0.9f);
         if (s != Sfx.Squeak) Fade(o, sr); // the squeak loops
         return o;
     }

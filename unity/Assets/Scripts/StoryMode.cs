@@ -19,15 +19,34 @@ using Scene = CombatDirector.Scene;
 ///    the giant takes him or cracks his smugness, his death line, then the narrator's call-out. Held, he argues live in a
 ///    persona built from his backstory, taunts and confession (GhostArgue).
 /// 4. Eradicated: the narrator closes, the objective line says so, and the show-runner takes over (endless, in the cathedral).
-/// It plays from the gear's STORY button (brief 54: no longer on the first launch, which lands playable), or with  -e goliath_story 1  (-e goliath_b53 1: the
-/// unattended soak through every beat, logging "[GOLIATH b53] SOAK SHOT ..." at each capture point).
-/// Logged as "[GOLIATH story]".
+/// Brief 56 (the founder: "there is no introduction of the game ... where are the beginning?"): the intro is THE BOOT again.
+/// Every launch opens on it once XR and the head pose are up: the first launch plays it unskipped; every later launch
+/// lets any pinch (0.25 s) skip it after its first second. It then fades into the player's real room (the hall sinks into
+/// its fog, passthrough fades up: WorldMode.FadeToRoom) and "Grab one." appears (GameManager.ArmPrompt: at once after the
+/// full intro, 3 s after a skip). The gear's STORY button (or -e goliath_story 1) replays it and stays in the cathedral
+/// for the story. While it plays, Opening is true: the HUD prompt, the coaching, the scan offer and the guide all wait.
+/// -e goliath_intro 0 boots without it; -e goliath_intro reset makes the next boot a first launch (unskipped); the old
+/// soaks' extras boot without it (they start from the room). -e goliath_b53 1: the unattended story soak.
+/// Logged as "[GOLIATH story]" and "[GOLIATH intro]".
 /// </summary>
 public class StoryMode : MonoBehaviour
 {
     public static bool Active { get; private set; }
     public static StoryMode Instance { get; private set; }
-    const string SeenKey = "goliath_intro_seen_b53";
+    const string SeenKey = "goliath_intro_seen_b56"; // brief 56: a new key (the b53 one was set by STORY plays on the founder's headset)
+    /// <summary>Brief 56: an intro is pending or playing; the HUD prompt, the coaching, the scan offer and the guide wait.</summary>
+    public static bool Opening { get; private set; }
+    /// <summary>Brief 56: the boot opened on the intro this launch (false: an old soak's extras, or -e goliath_intro 0).</summary>
+    public static bool BootIntro { get; private set; }
+    bool storyAfter; // the cathedral story follows the intro (STORY); false: fade into the player's room (the boot)
+    bool skippable;
+    static readonly string[] SoakKeys =
+    {
+        "goliath_argue", "goliath_b34", "goliath_b39", "goliath_b40", "goliath_b42", "goliath_b43", "goliath_b44", "goliath_b48",
+        "goliath_b48world", "goliath_b51", "goliath_b55", "goliath_hold", "goliath_horror", "goliath_near", "goliath_show",
+        "goliath_smash", "goliath_soak", "goliath_spells", "goliath_sweep",
+    };
+    string bootWhy = "";
     const int BaronId = 92;
 
     enum Beat { Off, Intro, Household, Baron, Clear }
@@ -51,6 +70,37 @@ public class StoryMode : MonoBehaviour
     void Awake()
     {
         Instance = this;
+        // Brief 56: decided before any other Start so the HUD never flashes "Grab one." under the opening
+        bool boot = true;
+        bootWhy = "the launch";
+#if UNITY_ANDROID && !UNITY_EDITOR
+        try
+        {
+            using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+            using (var activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
+            using (var intent = activity.Call<AndroidJavaObject>("getIntent"))
+            {
+                string i = intent.Call<string>("getStringExtra", "goliath_intro");
+                if (i == "reset")
+                {
+                    PlayerPrefs.DeleteKey(SeenKey);
+                    PlayerPrefs.Save();
+                    bootWhy = "the launch (-e goliath_intro reset: a first launch again)";
+                }
+                if (i == "0") { boot = false; bootWhy = "-e goliath_intro 0"; }
+                else if (i != "1" && i != "reset")
+                    foreach (string k in SoakKeys)
+                        if (!string.IsNullOrEmpty(intent.Call<string>("getStringExtra", k))) { boot = false; bootWhy = $"-e {k} (the soak starts from the room)"; break; }
+                if (intent.Call<string>("getStringExtra", "goliath_story") == "1" || intent.Call<string>("getStringExtra", "goliath_b53") == "1") boot = false; // Start plays the story
+            }
+        }
+        catch (System.Exception e) { Debug.LogWarning("[GOLIATH intro] intent extras unreadable: " + e.Message); }
+#endif
+        BootIntro = boot;
+        Opening = boot;
+        if (boot) CombatDirector.Hold = true; // no lure tears into the room in the 2.5 s before the opening takes the eyes
+        Debug.Log(boot ? $"[GOLIATH intro] the boot opens on the intro ({bootWhy}; {(PlayerPrefs.GetInt(SeenKey, 0) == 1 ? "seen before: skippable by a pinch after 1 s" : "FIRST LAUNCH: unskipped")})"
+                       : $"[GOLIATH intro] the boot skips the intro ({bootWhy})");
     }
 
     void Start()
@@ -69,8 +119,7 @@ public class StoryMode : MonoBehaviour
             director.SceneGhost += OnSceneGhost;
             director.SceneEnded += OnSceneEnded;
         }
-        // Brief 54: the first launch lands in the playable room (HUD, objective, grab one), never in a 45-60 s
-        // cinematic nobody can control. The intro is opt-in: the gear's STORY button or -e goliath_story 1.
+        // Brief 56 (the founder outranks brief 54's call): the boot opens on the intro, then fades into the room.
         bool want = false;
 #if UNITY_ANDROID && !UNITY_EDITOR
         try
@@ -88,23 +137,50 @@ public class StoryMode : MonoBehaviour
         }
         catch (System.Exception e) { Debug.LogWarning("[GOLIATH story] intent extras unreadable: " + e.Message); }
 #endif
-        if (want) StartCoroutine(BeginLater(soak ? "the b53 soak" : "goliath_story"));
+        if (want)
+        {
+            Opening = true;
+            CombatDirector.Hold = true;
+            StartCoroutine(BeginLater(soak ? "the b53 soak" : "goliath_story", true));
+        }
+        else if (BootIntro) StartCoroutine(BeginLater(bootWhy, false));
+        else if (game != null) game.ArmPrompt(0f, "no intro this launch (" + bootWhy + ")");
     }
 
-    IEnumerator BeginLater(string why)
+    IEnumerator BeginLater(string why, bool story)
     {
-        // the head pose and the world first
-        while (factory == null || factory.HeadTransform == null || Time.timeSinceLevelLoad < 2.5f) yield return null;
-        Begin(why);
+        // passthrough/XR and the head pose first (the eye buffers exist, the head is tracked)
+        while ((factory == null || factory.HeadTransform == null || Time.timeSinceLevelLoad < 2.5f) && Time.timeSinceLevelLoad < 20f) yield return null;
+        if (factory == null || factory.HeadTransform == null)
+        {
+            // never a dead boot: no head pose in 20 s, so no opening; the room and the prompt instead
+            Opening = false;
+            Active = false;
+            CombatDirector.Hold = false;
+            Debug.LogWarning("[GOLIATH intro] no head pose after 20 s: the opening is dropped, the room plays");
+            if (game != null) game.ArmPrompt(0f, "the opening was dropped (no head pose)");
+            yield break;
+        }
+        Begin(why, story);
     }
 
     /// <summary>Story mode from the top: the intro, the household, the Baron. (The gear's STORY button, the first launch.)</summary>
-    public void Begin(string why)
+    public void Begin(string why) => Begin(why, true);
+
+    /// <summary>Brief 56: story = the cathedral story follows (STORY, -e goliath_story 1); false = the boot's opening, which
+    /// fades into the player's room.</summary>
+    public void Begin(string why, bool story)
     {
         if (beat == Beat.Intro) return;
         StopAllCoroutines();
-        Active = true;
-        Debug.Log($"[GOLIATH story] t={Time.unscaledTime:F2}: STORY MODE begins ({why}): the intro, the cathedral, the Bone Baron");
+        storyAfter = story;
+        Active = story;
+        Opening = true;
+        bool seen = PlayerPrefs.GetInt(SeenKey, 0) == 1;
+        skippable = seen;
+        Debug.Log(story ? $"[GOLIATH story] t={Time.unscaledTime:F2}: STORY MODE begins ({why}): the intro, the cathedral, the Bone Baron"
+                        : $"[GOLIATH intro] t={Time.unscaledTime:F2}: THE OPENING begins ({why}): the cathedral, the narrator, the mission, then the player's room; " +
+                          (seen ? "skippable (any pinch, after 1 s)" : "first launch: UNSKIPPED"));
         StartCoroutine(Intro());
     }
 
@@ -119,6 +195,7 @@ public class StoryMode : MonoBehaviour
 
     float Say(string key, string text)
     {
+        if (skip && beat == Beat.Intro) return 0f; // brief 56: a skipped intro says nothing more
         AudioClip c = Line(key);
         if (c != null) narrator.PlayOneShot(c, 1f);
         if (caption != null)
@@ -172,13 +249,16 @@ public class StoryMode : MonoBehaviour
             float a = Time.unscaledTime - captionAt;
             caption.alpha = a < 0.4f ? a / 0.4f : a > captionFor ? Mathf.Clamp01(1f - (a - captionFor) / 0.6f) : 1f;
         }
-        if (beat == Beat.Intro && Time.unscaledTime > introAt + 3f && Pinching())
+        if (beat == Beat.Intro && skippable && Time.unscaledTime > introAt + 1f && Pinching())
         {
             pinchT += Time.unscaledDeltaTime;
-            if (pinchT > 0.4f && !skip)
+            if (pinchT > 0.25f && !skip)
             {
                 skip = true;
-                Debug.Log($"[GOLIATH story] t={Time.unscaledTime:F2}: the intro is SKIPPED (a pinch held 0.4 s)");
+                if (narrator != null) narrator.Stop(); // brief 56: a skip cuts the narrator (the old skip fired every remaining line at once)
+                if (caption != null) caption.text = "";
+                if (title != null) title.text = "";
+                Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: the intro is SKIPPED (a pinch, 0.25 s) after {Time.unscaledTime - introAt:F1} s");
             }
         }
         else pinchT = 0f;
@@ -198,7 +278,11 @@ public class StoryMode : MonoBehaviour
     IEnumerator Wait(float s)
     {
         float until = Time.unscaledTime + s;
-        while (Time.unscaledTime < until && !skip) yield return null;
+        while (Time.unscaledTime < until && !skip)
+        {
+            if (GameManager.Paused) until += Time.unscaledDeltaTime; // brief 56: the headset off holds the opening where it is
+            yield return null;
+        }
     }
 
     IEnumerator Intro()
@@ -266,12 +350,33 @@ public class StoryMode : MonoBehaviour
         Say("intro_10", "Grab one.");
         yield return Wait(3f);
         if (title != null) title.text = "";
+        if (caption != null && skip) caption.text = "";
+        bool skipped = skip;
         // brief 55: the intro's drift stays where it carried the player (it used to snap the hall 2 m back here)
         if (w != null) { w.Reapply("story: the intro is over"); w.Stage(1f, altar, -1f); }
         PlayerPrefs.SetInt(SeenKey, 1);
         PlayerPrefs.Save();
-        Debug.Log($"[GOLIATH story] t={Time.unscaledTime:F2}: the intro ends after {Time.unscaledTime - introAt:F1} s{(skip ? " (skipped)" : "")}: the Baron's household comes first");
+        Debug.Log($"[GOLIATH b53] SOAK SHOT intro-end t={Time.unscaledTime:F2}");
         skip = false;
+        if (!storyAfter)
+        {
+            // Brief 56, the boot: the opening fades into the player's own room; the Director's lure comes in; "Grab one."
+            Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: the opening ends after {Time.unscaledTime - introAt:F1} s{(skipped ? " (skipped)" : " (played in full)")}: fading into the player's room");
+            if (w != null && WorldMode.On) yield return w.FadeToRoom(2.4f, "the opening is over: the player's room");
+            if (caption != null) caption.text = "";
+            if (title != null) title.text = "";
+            GameManager.StoryObjective = null;
+            CombatDirector.Hold = false;
+            beat = Beat.Off;
+            Active = false;
+            Opening = false;
+            Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: THE ROOM: play state (Ready), the lure tears in; prompt {(skipped ? "in 3 s (after a skip)" : "now")}");
+            if (game != null) game.ArmPrompt(skipped ? 3f : 0f, skipped ? "3 s after the skipped opening" : "the opening is over");
+            yield break;
+        }
+        Debug.Log($"[GOLIATH story] t={Time.unscaledTime:F2}: the intro ends after {Time.unscaledTime - introAt:F1} s{(skipped ? " (skipped)" : "")}: the Baron's household comes first");
+        Opening = false;
+        if (game != null) game.ArmPrompt(skipped ? 3f : 0f, "the story's intro is over");
         // the cathedral: the Baron's story, then his household marches (the troop opens the show)
         beat = Beat.Household;
         GameManager.StoryObjective = "ERADICATE THE DEAD \u2014 the Baron's household";

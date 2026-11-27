@@ -137,6 +137,11 @@ public class FrameStats : MonoBehaviour
                 // the galaxy thrown ten ways, the wards thrown with momentum, then back to the real room
                 string b55 = intent.Call<string>("getStringExtra", "goliath_b55");
                 if (!string.IsNullOrEmpty(b55)) StartCoroutine(B55());
+                // Brief 56: -e goliath_b56 1 (with -e goliath_intro reset: a first launch): the boot's opening in full, the
+                // fade into the room, the prompt's lifecycle, the five coaching lines through their real triggers, then the
+                // brief 55 sweep (both backgrounds, the drift, the galaxy ten ways, the wards thrown)
+                string b56 = intent.Call<string>("getStringExtra", "goliath_b56");
+                if (!string.IsNullOrEmpty(b56)) StartCoroutine(B56());
                 string b48 = intent.Call<string>("getStringExtra", "goliath_b48");
                 if (!string.IsNullOrEmpty(b48)) StartCoroutine(B48());
                 string b48w = intent.Call<string>("getStringExtra", "goliath_b48world");
@@ -482,6 +487,58 @@ public class FrameStats : MonoBehaviour
         Debug.Log("[GOLIATH b55] SOAK SHOT mr-after now: the real room again, passthrough back");
         yield return new WaitForSecondsRealtime(2f);
         Debug.Log("[GOLIATH b55] SOAK done; play goes on");
+    }
+
+    /// <summary>Brief 56, the beginning, off-head: the opening plays (its SOAK SHOT lines), fades into the room, the prompt
+    /// appears; the lure comes into reach (coaching line 1), the first grab is a synthetic hold 30 cm from the eye (the
+    /// prompt dies, line 5), a circle is drawn on the floor (line 3), then the brief 55 sweep (the galaxy's palm: line 2;
+    /// the rack in view: line 4). The verdict is the census: each line shown exactly once.</summary>
+    System.Collections.IEnumerator B56()
+    {
+        GameManager game = GetComponent<GameManager>();
+        WorldMode world = GetComponent<WorldMode>();
+        yield return null;
+        float t0 = Time.realtimeSinceStartup;
+        Debug.Log($"[GOLIATH b56] SOAK start: boot intro {StoryMode.BootIntro}, opening {StoryMode.Opening}");
+        while (StoryMode.Opening && Time.realtimeSinceStartup - t0 < 150f) yield return null;
+        Debug.Log($"[GOLIATH b56] the opening is over at t={Time.unscaledTime:F2} ({Time.realtimeSinceStartup - t0:F1} s after the soak began); " +
+                  $"{(world != null ? world.BackgroundState() : "no WorldMode")}");
+        yield return new WaitForSecondsRealtime(1.5f);
+        Debug.Log("[GOLIATH b56] SOAK SHOT room now: the real room after the opening, \"Grab one.\" up");
+        // line 1: the lure comes into arm's reach
+        float t1 = Time.realtimeSinceStartup;
+        while (game != null && game.CoachFired < 1 && Time.realtimeSinceStartup - t1 < 40f) yield return null;
+        yield return new WaitForSecondsRealtime(0.5f);
+        Debug.Log($"[GOLIATH b56] SOAK SHOT coach-grab now: \"{(game != null ? game.CoachNow : "")}\" ({Time.realtimeSinceStartup - t1:F1} s for a ghost to reach arm's length)");
+        yield return new WaitForSecondsRealtime(5f);
+        // the first grab: a synthetic hold 30 cm from the eye (the prompt dies; line 5 comes due)
+        GhostGrab gg = GetComponent<GhostGrab>();
+        if (gg != null)
+        {
+            GhostGrab.SoakNearM = 0.3f;
+            GhostGrab.SoakHoldOnly = true;
+            gg.SoakHold(8f); // it takes the ghost 6 s from now
+            yield return new WaitForSecondsRealtime(8.5f);
+            Debug.Log($"[GOLIATH b56] SOAK SHOT held now: the first grab, held 30 cm from the eye; coaching \"{(game != null ? game.CoachNow : "")}\"");
+            yield return new WaitForSecondsRealtime(7f);
+            GhostGrab.SoakNearM = 0f;
+            GhostGrab.SoakHoldOnly = false;
+        }
+        // line 3: a circle drawn on the floor opens a black hole
+        Grave grave = GetComponent<Grave>();
+        TrapCircle tc = GetComponent<TrapCircle>();
+        if (grave != null && tc != null) yield return grave.SoakDrawn(tc);
+        yield return new WaitForSecondsRealtime(6f);
+        // the brief 55 sweep: both backgrounds, the drift, the galaxy thrown ten ways (line 2), the wards thrown
+        yield return B55();
+        yield return new WaitForSecondsRealtime(8f);
+        if (game != null)
+        {
+            Debug.Log($"[GOLIATH b56] coaching census: {game.CoachCensus()}");
+            Debug.Log($"[GOLIATH b56] coaching {(game.CoachFired == GameManager.CoachLines.Length ? "PASSED" : "INCOMPLETE")}: {game.CoachFired}/{GameManager.CoachLines.Length} lines fired, each at most once; objective \"{game.Objective}\"");
+        }
+        if (factory.Voices != null) Debug.Log($"[GOLIATH sfx] audit: {factory.Voices.AuditLine()}");
+        Debug.Log("[GOLIATH b56] SOAK done; play goes on");
     }
 
     static int Alive(GhostFactory f)

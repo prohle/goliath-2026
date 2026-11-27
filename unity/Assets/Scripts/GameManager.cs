@@ -93,64 +93,108 @@ public class GameManager : MonoBehaviour
     public static string StoryObjective;
     public int Kills => kills;
     public string Objective { get; private set; } = "";
-    /// <summary>Brief 51: the first-minute coaching, one line per mechanic, each shown ONCE (PlayerPrefs), then never again.</summary>
+    /// <summary>Brief 56 (brief 51's coaching, made to fire): one line per mechanic, each shown ONCE per session for
+    /// CoachShowS, never during the opening, on its own trigger; several due at once show one after another in this order.
+    /// 1 a ghost in arm's reach (before the first grab; it takes the prompt's slot), 2 a palm held up (arming or charging a
+    /// spell), 3 a circle drawn (a black hole opened), 4 a ward on the rack in view (within 50 deg of the gaze, 3 m),
+    /// 5 a held ghost near the face (within 0.42 m of the eye).</summary>
     public static readonly string[] CoachLines =
     {
-        "Pinch near a ghost to grab it",
-        "Throw them in the black hole",
-        "Draw a circle on a surface to open a black hole",
-        "Right palm up \u2014 charge the tornado, then throw it",
-        "Left palm up \u2014 the galaxy, then throw it",
-        "Garlic and the cross hang on the rack under the gear",
+        "Pinch to grab",
+        "Charge the tornado",
+        "A black hole opens",
+        "Garlic and cross on the rack",
+        "Talk to it \u2014 it answers.",
     };
-    const int CoachGrab = 0, CoachThrow = 1, CoachCircle = 2, CoachTornado = 3, CoachGalaxy = 4, CoachWards = 5;
-    const float CoachShowS = 4.5f, CoachGapS = 1.5f;
-    readonly float[] coachShownAt = { -1f, -1f, -1f, -1f, -1f, -1f };
+    const int CoachGrab = 0, CoachPalm = 1, CoachCircle = 2, CoachWards = 3, CoachTalk = 4;
+    const float CoachShowS = 4f, CoachGapS = 1.2f;
+    readonly float[] coachShownAt = { -1f, -1f, -1f, -1f, -1f };
+    readonly bool[] coachDue = new bool[5];
     int coachNow = -1;
     float coachUntil = -1f, coachNextCheck, coachFreeAt;
     int coachFired;
     float heldSince = -1f;
+    Spells spells;
     /// <summary>Brief 51: coaching lines shown this session (the soak's verdict).</summary>
     public int CoachFired => coachFired;
     public string CoachNow => coachNow >= 0 ? CoachLines[coachNow] : "";
-    static string CoachKey(int i) => "goliath.coach." + i;
-
-    /// <summary>Brief 51, the soak (-e goliath_coach reset or the b51 soak): forget which lines were shown.</summary>
-    public static void ResetCoaching()
+    /// <summary>Brief 56: how many times line i showed this session (must end at exactly 1).</summary>
+    public string CoachCensus()
     {
-        for (int i = 0; i < CoachLines.Length; i++) PlayerPrefs.DeleteKey(CoachKey(i));
-        PlayerPrefs.Save();
-        Debug.Log($"[GOLIATH coach] reset: all {CoachLines.Length} lines will show once again");
+        var b = new System.Text.StringBuilder();
+        for (int i = 0; i < CoachLines.Length; i++)
+            b.Append(i > 0 ? "; " : "").Append(i + 1).Append(" \"").Append(CoachLines[i]).Append("\" ").Append(coachShownAt[i] >= 0f ? $"shown once at t={coachShownAt[i]:F1}" : "NOT shown");
+        return b.ToString();
     }
 
-    bool CoachSeen(int i) => PlayerPrefs.GetInt(CoachKey(i), 0) == 1 || coachShownAt[i] >= 0f;
+    /// <summary>Brief 51's soak flag. Brief 56: the lines are per session now (nothing is stored), so this only logs.</summary>
+    public static void ResetCoaching()
+    {
+        Debug.Log($"[GOLIATH coach] reset requested: the {CoachLines.Length} lines are per session (brief 56): each shows once this launch");
+    }
 
     void CoachTick(float now)
     {
         if (coachNow >= 0 && now >= coachUntil)
         {
+            Debug.Log($"[GOLIATH coach] t={now:F2}: line {coachNow + 1} \"{CoachLines[coachNow]}\" gone after {now - coachShownAt[coachNow]:F1} s");
             coachNow = -1;
             coachFreeAt = now + CoachGapS;
         }
-        if (coachNow >= 0 || now < coachFreeAt || now < coachNextCheck) return;
-        coachNextCheck = now + 0.25f;
+        if (StoryMode.Opening) return; // never over the opening
+        if (now >= coachNextCheck)
+        {
+            coachNextCheck = now + 0.2f;
+            if (coachShownAt[CoachGrab] < 0f && !coachDue[CoachGrab] && !everGrabbed && GhostInReach()) Due(CoachGrab, now, "a ghost in arm's reach");
+            if (coachShownAt[CoachPalm] < 0f && !coachDue[CoachPalm] && spells != null && spells.PalmUpHeld) Due(CoachPalm, now, "a palm held up");
+            if (coachShownAt[CoachCircle] < 0f && !coachDue[CoachCircle] && grave != null && grave.DrawnOpened > 0) Due(CoachCircle, now, "a circle drawn: a black hole opened");
+            if (coachShownAt[CoachWards] < 0f && !coachDue[CoachWards] && WardInView()) Due(CoachWards, now, "a ward on the rack in view");
+            if (coachShownAt[CoachTalk] < 0f && !coachDue[CoachTalk] && HeldNearFace()) Due(CoachTalk, now, "a held ghost near the face");
+        }
+        // the grab line is moot once the player has grabbed
+        if (coachDue[CoachGrab] && everGrabbed && coachNow != CoachGrab) { coachDue[CoachGrab] = false; coachShownAt[CoachGrab] = -2f; Debug.Log($"[GOLIATH coach] t={now:F2}: line 1 dropped: the player grabbed first"); }
+        if (coachNow >= 0 || now < coachFreeAt) return;
         int want = -1;
-        float played = playedAt >= 0f ? now - playedAt : 0f;
-        if (!CoachSeen(CoachGrab) && GhostInReach()) want = CoachGrab;
-        else if (!CoachSeen(CoachThrow) && heldSince >= 0f && now - heldSince > 1f) want = CoachThrow;
-        else if (!CoachSeen(CoachCircle) && state == State.Playing && (kills >= 1 || played > 25f) && (grave == null || grave.DrawnOpened == 0)
-                 && (coachShownAt[CoachThrow] < 0f || now - coachShownAt[CoachThrow] > 6f)) want = CoachCircle;
-        else if (!CoachSeen(CoachTornado) && state == State.Playing && (kills >= 2 || played > 40f)) want = CoachTornado;
-        else if (!CoachSeen(CoachGalaxy) && state == State.Playing && coachShownAt[CoachTornado] >= 0f && now - coachShownAt[CoachTornado] > 15f) want = CoachGalaxy;
-        else if (!CoachSeen(CoachWards) && state == State.Playing && (attacks >= 1 || played > 60f)) want = CoachWards;
+        for (int i = 0; i < coachDue.Length; i++) if (coachDue[i]) { want = i; break; }
         if (want < 0) return;
+        coachDue[want] = false;
         coachNow = want;
         coachUntil = now + CoachShowS;
         coachShownAt[want] = now;
         coachFired++;
-        PlayerPrefs.SetInt(CoachKey(want), 1);
-        PlayerPrefs.Save();
-        Debug.Log($"[GOLIATH coach] t={now:F2}: line {want + 1}/{CoachLines.Length} shows ONCE: \"{CoachLines[want]}\" ({coachFired} this session)");
+        Debug.Log($"[GOLIATH coach] t={now:F2}: line {want + 1}/{CoachLines.Length} FIRES ONCE: \"{CoachLines[want]}\" for {CoachShowS:F0} s ({coachFired} this session)");
+    }
+
+    void Due(int i, float now, string why)
+    {
+        coachDue[i] = true;
+        Debug.Log($"[GOLIATH coach] t={now:F2}: line {i + 1} due ({why})");
+    }
+
+    bool WardInView()
+    {
+        if (wards == null || recognizer == null || recognizer.Head == null) return false;
+        Transform head = recognizer.Head;
+        IReadOnlyList<Ward> all = wards.All;
+        for (int i = 0; i < all.Count; i++)
+        {
+            Ward w = all[i];
+            if (w == null || !w.InRack) continue;
+            Vector3 d = w.transform.position - head.position;
+            float m = d.magnitude;
+            if (m < 0.05f || m > 3f) continue;
+            if (Vector3.Dot(d / m, head.forward) >= 0.643f) return true; // 50 deg off the gaze: in the Quest 3's view
+        }
+        return false;
+    }
+
+    bool HeldNearFace()
+    {
+        Vector3 eye = factory.HeadWorld;
+        IReadOnlyList<Ghost> live = factory.Live;
+        for (int i = 0; i < live.Count; i++)
+            if (live[i].Held && live[i].Alive && (live[i].Centre - eye).sqrMagnitude <= 0.42f * 0.42f) return true;
+        return false;
     }
 
     bool GhostInReach()
@@ -170,7 +214,8 @@ public class GameManager : MonoBehaviour
 
     void ObjectiveTick()
     {
-        string o = StoryObjective ?? (state == State.Playing ? $"SURVIVE \u2014 wave {waves.Wave}, {kills} kills" : "SURVIVE \u2014 grab one to begin");
+        // brief 56: the Ready line no longer repeats "grab one" (the founder: "the wording grab one constantly show")
+        string o = StoryObjective ?? (state == State.Playing ? $"SURVIVE \u2014 wave {waves.Wave}, {kills} kills" : "SURVIVE \u2014 the dead are coming");
         if (o == Objective) return;
         Objective = o;
         waveText.text = o;
@@ -337,6 +382,7 @@ public class GameManager : MonoBehaviour
         room = GetComponent<RoomScene>();
         wards = GetComponent<Wards>();
         grave = GetComponent<Grave>();
+        spells = GetComponent<Spells>();
         QuestDisplaySetup();
     }
 
@@ -427,8 +473,9 @@ public class GameManager : MonoBehaviour
     /// </summary>
     public void OnGrab(Ghost g)
     {
-        everGrabbed = true; // the prompt has done its job
-        heldSince = Time.unscaledTime; // brief 51: the "throw them in the black hole" line
+        heldSince = Time.unscaledTime;
+        if (StoryMode.Opening && state == State.Ready) return; // brief 56: a ghost of the opening's column is a toy, not the start
+        PromptDone($"the first grab ({g.name})");
         if (state == State.Ready)
         {
             Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: first grab ({g.name}): start, {factory.Live.Count} on the board adopted");
@@ -439,8 +486,8 @@ public class GameManager : MonoBehaviour
     /// <summary>Brief 48: the trap circle sealed round ghosts before the first grab: play starts as a grab would.</summary>
     public void OnTrapStart()
     {
-        if (state != State.Ready) return;
-        everGrabbed = true;
+        if (state != State.Ready || StoryMode.Opening) return;
+        PromptDone("the first trap");
         Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: first trap: start, {factory.Live.Count} on the board adopted");
         StartGame(factory.Live.Count);
     }
@@ -448,10 +495,46 @@ public class GameManager : MonoBehaviour
     /// <summary>Brief 26, the perf soak (FrameStats, adb intent extra goliath_soak): play starts with nobody in the headset.</summary>
     public void Soak(int wave)
     {
-        everGrabbed = true;
+        PromptDone("a soak starts play");
         StartGame(0);
         waves.BeginAt(wave);
         Debug.Log($"[GOLIATH fps] soak: play starts (the Director's encounters; no lives, brief 44)");
+    }
+
+    // ---------------------------------------------------------------- brief 56: "Grab one." shows once, then leaves
+
+    float promptAt = -1f, promptShownAt = -1f;
+    string promptWhy = "";
+
+    /// <summary>Brief 56: StoryMode arms the prompt when the opening is over (0 s after the full intro, 3 s after a skip,
+    /// 0 s on a launch without one). It shows from then until the first grab (or kill), then never again this session.</summary>
+    public void ArmPrompt(float delayS, string why)
+    {
+        if (everGrabbed || promptAt >= 0f) return;
+        promptAt = Time.unscaledTime + Mathf.Max(0f, delayS);
+        promptWhy = why;
+        Debug.Log($"[GOLIATH prompt] t={Time.unscaledTime:F2}: \"{prompt}\" armed: appears in {delayS:F1} s ({why})");
+    }
+
+    void PromptDone(string why)
+    {
+        if (everGrabbed) return;
+        everGrabbed = true;
+        float now = Time.unscaledTime;
+        Debug.Log(promptShownAt >= 0f
+            ? $"[GOLIATH prompt] t={now:F2}: \"{prompt}\" DIES on {why} after {now - promptShownAt:F1} s in view: gone for the session"
+            : $"[GOLIATH prompt] t={now:F2}: \"{prompt}\" never needed: {why} came first; gone for the session");
+    }
+
+    bool PromptVisible(float now)
+    {
+        if (everGrabbed || StoryMode.Opening || promptAt < 0f || now < promptAt) return false;
+        if (promptShownAt < 0f)
+        {
+            promptShownAt = now;
+            Debug.Log($"[GOLIATH prompt] t={now:F2}: \"{prompt}\" APPEARS ({promptWhy}); it stays until the first grab");
+        }
+        return true;
     }
 
     void StartGame(int adopt)
@@ -495,10 +578,11 @@ public class GameManager : MonoBehaviour
     public void InstantKills(List<Ghost> hits, bool big, float shakeK = 1f, bool mosquito = false)
     {
         if (hits.Count == 0) return;
+        if (state == State.Ready && StoryMode.Opening) return; // brief 56: nothing dies during the opening
         if (state == State.Ready)
         {
             // Brief 48: a kill gesture (the slap, the trap, a spell) starts play as the first grab does: never a dead gesture
-            everGrabbed = true;
+            PromptDone($"the first kill ({hits[0].name})");
             Debug.Log($"[GOLIATH game] t={Time.unscaledTime:F2}: first kill ({hits[0].name}): start, {factory.Live.Count} on the board adopted");
             StartGame(factory.Live.Count);
         }
@@ -622,7 +706,9 @@ public class GameManager : MonoBehaviour
         CoachTick(Time.unscaledTime);
         float pop = juice.PopScale(now - popAt);
         if (scoreText.transform.localScale.x != pop) scoreText.transform.localScale = Vector3.one * pop;
-        bool showPrompt = !everGrabbed;
+        // brief 56: armed after the opening, gone on the first grab; a safety net arms it if no StoryMode ever does
+        if (promptAt < 0f && !everGrabbed && !StoryMode.Opening && StoryMode.Instance == null && Time.timeSinceLevelLoad > 3f) ArmPrompt(0f, "no StoryMode in the scene");
+        bool showPrompt = PromptVisible(Time.unscaledTime);
         if (showPrompt != shownPrompt || coachNow != shownCoach || messageText.text.Length == 0 && showPrompt)
         {
             shownPrompt = showPrompt;
@@ -653,7 +739,7 @@ public class GameManager : MonoBehaviour
     /// <summary>Brief 35: once the wards and the grave are down, say where they are and the kill menu, GuideS seconds.</summary>
     void Guide()
     {
-        if (guideDone) return;
+        if (guideDone || StoryMode.Opening) return; // brief 56: never over the opening
         float t = Time.unscaledTime;
         if (guideAt < 0f)
         {

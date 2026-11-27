@@ -95,6 +95,14 @@ public class ScanOffer : MonoBehaviour
     void Offer(float now)
     {
         if (room == null) return;
+        if (StoryMode.Opening && !room.Scanning)
+        {
+            // brief 56: nothing over the opening; the offer's clock starts when the room comes back
+            if (text.gameObject.activeSelf) text.gameObject.SetActive(false);
+            shownAt = now;
+            foldedAt = now;
+            return;
+        }
         if (room.Scanning)
         {
             wasScanning = true;
