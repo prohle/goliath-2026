@@ -87,6 +87,38 @@ public class CombatDirector : MonoBehaviour
     [SerializeField] float faceConeDeg = 38f;
 
     public enum Phase { Ready, Tease, Crossfire, Climax, Breather }
+    /// <summary>Brief 53: every encounter is a scene, chosen deliberately (ShowRunner: the live LLM Director, or its rules).
+    /// Baron is story mode's duel (StoryMode).</summary>
+    public enum Scene { Troop, Swarm, Volley, SmugDuel, Breather, Ambush, Baron }
+
+    [Header("Brief 53: the scenes (never random scatter)")]
+    [SerializeField] int troopMin = 8;
+    [SerializeField] int troopMax = 12;
+    [SerializeField] float troopSpeedMps = 0.3f;
+    [Tooltip("The column halts this far from the player (horizontal metres), then the ranks break.")]
+    [SerializeField] float troopHaltM = 1.3f;
+    [SerializeField] float sceneBeatS = 5f;
+    [SerializeField] float breatherSceneS = 12f;
+
+    /// <summary>Brief 53: the scene now playing.</summary>
+    public Scene Show { get; private set; } = Scene.Troop;
+    public float SceneT => sceneT;
+    public int SceneNo => sceneNo;
+    public Troop Column => troop;
+    /// <summary>Brief 53: the story's forced creature for the next scene's spawns (the Bone Baron), else null.</summary>
+    public Bestiary.Record Forced;
+    /// <summary>Brief 53: the duel's ghost (SmugDuel, Baron), while it lives.</summary>
+    public Ghost Duelist => duelist != null && duelist.Alive ? duelist : null;
+    public event Action<Scene, Ghost> SceneGhost;
+    public event Action<Scene> SceneEnded;
+    Ghost duelist;
+    Troop troop;
+    RealityTear troopTear;
+    float troopReadyAt;
+    int sceneQuota, sceneSpawned, sceneCap, sceneNo;
+    float sceneT, sceneMaxS;
+    readonly List<Ghost> sceneGhosts = new List<Ghost>();
+    ShowRunner runner;
     public enum Sector { Front, Left, Right, Behind }
     public enum Role { Any, Tease, Rusher, Flanker, Caster, Crawler }
 
@@ -129,7 +161,10 @@ public class CombatDirector : MonoBehaviour
     public Phase Now { get; private set; } = Phase.Ready;
     /// <summary>The encounter number (the HUD's wave): 1 on the first grab, +1 after each Breather.</summary>
     public int Encounter { get; private set; }
-    public int Cap => populationCap;
+    /// <summary>The most ghosts any scene allows (brief 53: a troop is 8-12; every other scene keeps the founder's 4-6).</summary>
+    public int Cap => Mathf.Max(populationCap, troopMax + 2, 6);
+    /// <summary>Brief 53: the scene's cap right now (the founder's constant 4 outside the troop and the swarm).</summary>
+    public int CapNow => Now == Phase.Ready || Now == Phase.Tease ? populationCap : Mathf.Max(sceneCap, 1);
     public int Pending => pending;
     public float StalkRadiusM => stalkRadiusM;
     public float StalkMinM => stalkMinM;
@@ -150,6 +185,7 @@ public class CombatDirector : MonoBehaviour
         factory = GetComponent<GhostFactory>();
         waves = GetComponent<WaveManager>();
         game = GetComponent<GameManager>();
+        runner = GetComponent<ShowRunner>();
         float b = behindOn ? behindShare : 0f;
         float sum = frontShare + flankShare + b;
         Debug.Log($"[GOLIATH director] up: availableTokens {availableTokens} (Climax {climaxTokens}), cooldown {cooldownS:F1} s, " +
@@ -271,6 +307,14 @@ public class CombatDirector : MonoBehaviour
     void NextEncounter()
     {
         Encounter++;
+        if (Encounter > 1)
+        {
+            encounterKills = 0;
+            string why = "no show-runner: the troop";
+            Scene next = runner != null ? runner.Next(out why) : Scene.Troop;
+            StartScene(next, why);
+            return;
+        }
         encounterKills = 0;
         teaseGhost = null;
         teaseSpawned = false;
@@ -307,7 +351,171 @@ public class CombatDirector : MonoBehaviour
     public void Killed(Ghost g)
     {
         encounterKills++;
-        if (g == teaseGhost && Now == Phase.Tease && phaseT > 1f) Enter(Phase.Crossfire, $"the Tease's ghost ({g.name}) is banished: hands warm");
+        if (g == teaseGhost && Now == Phase.Tease && phaseT > 1f) FirstScene($"the Tease's ghost ({g.name}) is banished: hands warm");
+    }
+
+    // ------------------------------------------------------------------------------------------ brief 53: the scenes
+
+    /// <summary>The Tease is over: the show opens with the troop (the money shot), unless the story says otherwise.</summary>
+    void FirstScene(string why)
+    {
+        string w = "the troop opens the show";
+        Scene s = runner != null ? runner.First(out w) : Scene.Troop;
+        StartScene(s, why + "; " + w);
+    }
+
+    /// <summary>Brief 53: scene s begins. Its phase (the token budget), its cap, its quota and its clock.</summary>
+    public void StartScene(Scene s, string why)
+    {
+        if (troop != null && !troop.Broken) troop.Disband("a new scene");
+        Show = s;
+        sceneNo++;
+        sceneT = 0f;
+        sceneSpawned = 0;
+        sceneGhosts.Clear();
+        duelist = null;
+        Phase ph = Phase.Crossfire;
+        switch (s)
+        {
+            case Scene.Troop:
+                sceneQuota = Mathf.Clamp(troopMin + (sceneNo * 2) % (troopMax - troopMin + 1), troopMin, troopMax);
+                sceneCap = sceneQuota + 2; sceneMaxS = 80f;
+                if (!PlanTroop(sceneQuota))
+                {
+                    Debug.Log($"[GOLIATH director] t={Time.unscaledTime:F2}: no straight approach long enough for a troop in this room: the SWARM instead");
+                    StartScene(Scene.Swarm, why + "; (no room for the column)");
+                    return;
+                }
+                break;
+            case Scene.Swarm: sceneQuota = 6; sceneCap = 6; sceneMaxS = 40f; ph = Phase.Climax; break;
+            case Scene.Volley: sceneQuota = 4; sceneCap = 4; sceneMaxS = 45f; break;
+            case Scene.SmugDuel: sceneQuota = 1; sceneCap = 1 + AliveCount(); sceneMaxS = 70f; break;
+            case Scene.Ambush: sceneQuota = 4; sceneCap = 4; sceneMaxS = 40f; ph = Phase.Climax; break;
+            case Scene.Baron: sceneQuota = 1; sceneCap = 1 + AliveCount(); sceneMaxS = float.PositiveInfinity; break;
+            default: sceneQuota = 2; sceneCap = 2; sceneMaxS = breatherSceneS; ph = Phase.Breather; break;
+        }
+        Debug.Log($"[GOLIATH director] t={Time.unscaledTime:F2}: SCENE {sceneNo} {s.ToString().ToUpperInvariant()} ({why}): quota {sceneQuota}, cap {sceneCap}, " +
+                  $"{(float.IsInfinity(sceneMaxS) ? "until the duel is won" : $"at most {sceneMaxS:F0} s")}, phase {ph}");
+        Enter(ph, "scene " + s);
+        if (ph == Phase.Breather) breatherLenS = breatherSceneS;
+        nextSpawnAt = Time.time + 0.3f;
+    }
+
+    bool SceneOver()
+    {
+        if (sceneT < 3f) return false;
+        if (sceneT >= sceneMaxS) return true;
+        if (Show == Scene.Troop) return troop == null || (troop.Broken && troop.Alive == 0) || (troop.Attempted >= troop.Count && troop.Alive == 0);
+        if (sceneSpawned < sceneQuota) return false;
+        foreach (Ghost g in sceneGhosts) if (g != null && g.Alive) return false;
+        return true;
+    }
+
+    void SceneTick(float dt)
+    {
+        sceneT += dt;
+        if (Show == Scene.Troop) TroopTick(dt);
+        if ((Now == Phase.Crossfire || Now == Phase.Climax) && SceneOver())
+        {
+            Scene was = Show;
+            Debug.Log($"[GOLIATH director] t={Time.unscaledTime:F2}: SCENE {sceneNo} {was.ToString().ToUpperInvariant()} over after {sceneT:F0} s " +
+                      $"({encounterKills} kills this encounter): a {sceneBeatS:F0} s beat, then the Director's next pick");
+            if (troop != null && !troop.Broken) troop.Disband("the scene is over");
+            SceneEnded?.Invoke(was);
+            Enter(Phase.Breather, $"the {was} is over");
+            breatherLenS = sceneBeatS;
+        }
+    }
+
+    float breatherLenS = 10f;
+
+    // ------------------------------------------------------------------------------------------ brief 53: the troop
+
+    /// <summary>The column's line: the longest clear straight approach in the front arc (a floor-level and a chest-level
+    /// ray onto the room), far enough for the ranks to file out and march; the tear opens at its far end.</summary>
+    bool PlanTroop(int n)
+    {
+        Vector3 head = factory.HeadLocal;
+        Vector3 fwd = factory.HeadForwardLocal;
+        fwd.y = 0f;
+        fwd = fwd.sqrMagnitude > 1e-6f ? fwd.normalized : Vector3.forward;
+        float floor = factory.FloorY;
+        float h = factory.GhostHeightM;
+        int ranks = (n + Troop.Files - 1) / Troop.Files;
+        float rankGap = Mathf.Max(0.2f, 2.0f * h);
+        float need = troopHaltM + 1.2f;
+        float bestL = -1f, bestYaw = 0f;
+        RoomScene room = factory.Room;
+        bool roomUp = room != null && room.Ready;
+        foreach (float yaw in new[] { 0f, -18f, 18f, -36f, 36f, -52f, 52f })
+        {
+            Vector3 dir = Quaternion.Euler(0f, yaw, 0f) * fwd;
+            float L = noRoomDepthM;
+            if (roomUp)
+            {
+                L = 9f;
+                foreach (float y in new[] { floor + 0.08f, floor + 0.5f, Mathf.Max(head.y - 0.3f, floor + 1f) })
+                {
+                    Vector3 o = factory.Horde.TransformPoint(new Vector3(head.x, y, head.z));
+                    if (Physics.Raycast(o, factory.Horde.TransformDirection(dir), out RaycastHit hit, 9f, RoomScene.Mask, QueryTriggerInteraction.Ignore))
+                        L = Mathf.Min(L, hit.distance / Mathf.Max(factory.Horde.lossyScale.x, 1e-4f));
+                }
+            }
+            L = Mathf.Min(L - 0.4f, spawnMaxM);
+            float score = L - Mathf.Abs(yaw) * 0.02f; // dead ahead wins a near tie: the money shot is straight down the line
+            if (L >= need && score > bestL - Mathf.Abs(bestYaw) * 0.02f) { bestL = L; bestYaw = yaw; }
+        }
+        if (bestL < need) return false;
+        Vector3 d = Quaternion.Euler(0f, bestYaw, 0f) * fwd;
+        Vector3 origin = new Vector3(head.x + d.x * bestL, floor, head.z + d.z * bestL);
+        Bestiary.Record lead = waves.PickTrooper(null);
+        string theme = lead != null ? lead.theme : "";
+        troop = new Troop(origin, -d, n, h, bestL, troopSpeedMps, troopHaltM, floor, theme);
+        troop.Lead = lead;
+        troopReadyAt = Time.time + tearS;
+        troopTear = TearFor();
+        Vector3 at = factory.Horde.TransformPoint(origin);
+        float tearH = Mathf.Max(0.5f, 3.4f * h);
+        if (troopTear != null) troopTear.Play(at, Flat(factory.HeadWorld - at), tearH, tearS);
+        if (factory.Voices != null) factory.Voices.Play(Sfx.Tear, at, 1f, 0.8f);
+        Debug.Log($"[GOLIATH troop] t={Time.unscaledTime:F2}: THE TROOP: {n} of {(string.IsNullOrEmpty(theme) ? "the dead" : theme)} in {ranks} ranks of {Troop.Files}, " +
+                  $"out of one tear {bestL:F1} m away ({bestYaw:+0;-0;0} deg off the gaze, {tearH * 100f:F0} cm tall), marching at {troopSpeedMps:F2} m/s " +
+                  $"to a halt {troopHaltM:F1} m from the giant ({(bestL - troopHaltM) / troopSpeedMps:F0} s of drums); rank gap {rankGap * 100f:F0} cm");
+        return true;
+    }
+
+    void TroopTick(float dt)
+    {
+        if (troop == null || GameManager.Paused || Time.time < troopReadyAt) return;
+        bool beat = troop.Tick(dt, factory.SpeedMul, out bool off);
+        // the ranks file out of the tear as the column's head clears it
+        while (troop.Attempted < troop.Count && troop.Attempted / Troop.Files <= troop.RankDue)
+        {
+            int i = troop.Attempted++;
+            Bestiary.Record rec = i == 0 && troop.Lead != null ? troop.Lead : waves.PickTrooper(troop.Theme);
+            Vector3 p = troop.SlotLocal(i);
+            if (!factory.Spawn(p, waves.SpeedFor(waves.Wave), rec, false, rnd.Next, Vector3.up, false, false, "troop"))
+            {
+                Debug.Log($"[GOLIATH troop] t={Time.unscaledTime:F2}: trooper {i + 1} refused (the cap: {AliveCount()} alive of {CapNow})");
+                continue;
+            }
+            Ghost g = factory.LastSpawned;
+            troop.Spawned++;
+            sceneSpawned++;
+            sceneGhosts.Add(g);
+            troop.Enlist(g, i);
+            if (i < Troop.Files) Troop.Banner(g, factory.UnlitMaterial, i); // the front rank carries the rags
+            SceneGhost?.Invoke(Scene.Troop, g);
+        }
+        if (troop.Attempted >= troop.Count && troopTear != null)
+        {
+            troopTear.Close(true);
+            troopTear = null;
+        }
+        if (factory.Voices == null || troop.Broken || troop.Halted) return;
+        Vector3 at = factory.Horde.TransformPoint(troop.SlotLocal(0));
+        if (beat) factory.Voices.Play(Sfx.Thump, at, 0.55f, (troop.Cadence % 1f) < 0.5f ? 0.5f : 0.58f); // the drum: left, right
+        else if (off) factory.Voices.PlaySoft(Sfx.Clatter, at, 0.22f, 1.35f); // bone on bone, the off-beat
     }
 
     void PhaseTick(float dt)
@@ -326,17 +534,20 @@ public class CombatDirector : MonoBehaviour
         switch (Now)
         {
             case Phase.Tease:
-                if (teaseSpawned && (teaseGhost == null || !teaseGhost.Alive) && phaseT > 1f) Enter(Phase.Crossfire, "the Tease's ghost is gone");
-                else if (phaseT >= teaseS) Enter(Phase.Crossfire, $"{teaseS:F0} s of Tease");
+                if (teaseSpawned && (teaseGhost == null || !teaseGhost.Alive) && phaseT > 1f) FirstScene("the Tease's ghost is gone");
+                else if (phaseT >= teaseS) FirstScene($"{teaseS:F0} s of Tease");
                 break;
             case Phase.Crossfire:
-                if (phaseT >= crossfireS) Enter(Phase.Climax, $"{crossfireS:F0} s of Crossfire");
-                break;
             case Phase.Climax:
-                if (phaseT >= climaxS) Enter(Phase.Breather, $"{climaxS:F0} s of Climax");
+                SceneTick(dt); // brief 53: the scene decides when it is over
                 break;
             case Phase.Breather:
-                if (phaseT >= breatherS) NextEncounter();
+                sceneT += dt;
+                if (phaseT >= breatherLenS)
+                {
+                    if (Show == Scene.Breather) SceneEnded?.Invoke(Scene.Breather);
+                    NextEncounter();
+                }
                 break;
         }
     }
@@ -402,10 +613,10 @@ public class CombatDirector : MonoBehaviour
         int alive = AliveCount();
         if (leaving != null && leaving.Alive) alive--;
         int load = alive + pending;
-        if (load < populationCap) return true;
+        if (load < CapNow) return true;
         refusedCap++;
         if (refusedCap <= 5 || refusedCap % 50 == 0)
-            Debug.Log($"[GOLIATH director] spawn refused: {alive} alive + {pending} tearing in = the cap of {populationCap} ({refusedCap} refused so far)");
+            Debug.Log($"[GOLIATH director] spawn refused: {alive} alive + {pending} tearing in = the cap of {CapNow} ({Show}; {refusedCap} refused so far)");
         return false;
     }
 
@@ -419,15 +630,24 @@ public class CombatDirector : MonoBehaviour
 
     // ------------------------------------------------------------------------------------------ spawns
 
+    /// <summary>Brief 53: the story's intro holds every spawn (its own staging is on stage).</summary>
+    public static bool Hold;
+
     void SpawnTick()
     {
-        if (GameManager.Paused) return;
+        if (GameManager.Paused || Hold) return;
         if (factory.HeadTransform == null || factory.UnlitMaterial == null || Time.timeSinceLevelLoad < 1f) return; // the head pose is real first
         float now = Time.time;
         if (now < nextSpawnAt) return;
         int alive = AliveCount();
-        if (alive + pending >= populationCap) return;
         bool first = Now == Phase.Ready && !LureAlive(); // the lure (again, if it was lost before the first grab)
+        if (alive + pending >= (Now == Phase.Ready || Now == Phase.Tease ? populationCap : CapNow)) return;
+        // brief 53: a scene spawns its own cast and no more (the troop files out of its tear in TroopTick)
+        if (Now != Phase.Ready && Now != Phase.Tease)
+        {
+            if (Show == Scene.Troop || sceneSpawned >= sceneQuota) return;
+            if (Now == Phase.Breather && Show != Scene.Breather) return; // the beat between scenes is quiet
+        }
         // brief 42: the first lure is a flyer (no room needed); the rest wait for the room
         if (!first && !waves.RoomIsSettled) return;
         // Brief 48, the floor rule: no room read (no anchors, no depth surfaces, not the ghost world) = spawning PAUSES
@@ -444,9 +664,10 @@ public class CombatDirector : MonoBehaviour
         }
         // Brief 48, strategic front spawning: one entrance at a time, each in a lane of the front arc (never the same lane
         // twice running), at a readable distance, a beat apart, so the player always sees where the next threat comes from.
-        nextSpawnAt = now + Mathf.Max(respawnGapS, LaneBeatS);
+        nextSpawnAt = now + Mathf.Max(respawnGapS, Show == Scene.Swarm && Now == Phase.Climax ? 0.6f : LaneBeatS);
         Role role = PickRole(first);
         int lane0 = role == Role.Tease ? 2 : NextLane();
+        if (Now != Phase.Ready && Now != Phase.Tease && Show == Scene.Ambush) lane0 = (sceneSpawned % 2 == 0) ? 0 : 4; // from the arches: the wide lanes
         for (int k = 0; k < Lanes.Length; k++)
         {
             int lane = (lane0 + LaneOrder[k]) % Lanes.Length;
@@ -482,6 +703,15 @@ public class CombatDirector : MonoBehaviour
     {
         if (firstLure) return Role.Tease;
         if (Now == Phase.Tease && !teaseSpawned) return Role.Tease;
+        // brief 53: the scene casts its creatures
+        if (Now != Phase.Ready && Now != Phase.Tease)
+            switch (Show)
+            {
+                case Scene.Swarm: return Role.Rusher;
+                case Scene.Volley: return Role.Caster;
+                case Scene.Ambush: return Role.Flanker;
+                case Scene.SmugDuel: case Scene.Baron: return Role.Any;
+            }
         // crawlers must crawl (the founder: "there is no crawling at all"): one spawn in four is a crawler body
         if (++sinceCrawler >= 4)
         {
@@ -549,6 +779,9 @@ public class CombatDirector : MonoBehaviour
         YawRange(sector, role, out float lo, out float hi);
         bool lure = Now == Phase.Ready && role == Role.Tease; // brief 30: the one lure comes in and waves; the rest stalk
         Bestiary.Record rec = waves.PickRecord(role, lure, out bool crawl);
+        bool sceneCast = Now != Phase.Ready && Now != Phase.Tease;
+        if (sceneCast && Show == Scene.Baron && Forced != null) { rec = Forced; crawl = false; }
+        else if (sceneCast && Show == Scene.SmugDuel) { rec = waves.PickDuelist(); crawl = false; }
         float minM = spawnFloorM;
         bool relaxed = false;
         float wantMin = float.IsNaN(laneYaw) ? spawnMinM : LaneMinM, wantMax = float.IsNaN(laneYaw) ? spawnMaxM : LaneMaxM; // brief 48: readable
@@ -577,6 +810,7 @@ public class CombatDirector : MonoBehaviour
                   $"{plan.Kind}, role {plan.Role}, phase {Now}{(lure ? " (a lure)" : "")}; tally front {sectorTally[0]}, left {sectorTally[1]}, " +
                   $"right {sectorTally[2]}, behind {sectorTally[3]}{(behindOn ? "" : " (OFF)")}");
         if (lure) lureTearing = true;
+        if (sceneCast) sceneSpawned++;
         StartCoroutine(Emerge(plan, role == Role.Tease && Now != Phase.Ready));
         return true;
     }
@@ -603,6 +837,17 @@ public class CombatDirector : MonoBehaviour
             yield break;
         }
         if (tease || plan.Role == "Tease") { teaseGhost = g; teaseSpawned = true; }
+        else if (Now != Phase.Ready && Now != Phase.Tease)
+        {
+            sceneGhosts.Add(g);
+            if (Show == Scene.SmugDuel || Show == Scene.Baron)
+            {
+                if (!g.Smug) g.MakeSmug(); // the roast is the fight
+                duelist = g;
+                Debug.Log($"[GOLIATH director] t={Time.unscaledTime:F2}: the {(Show == Scene.Baron ? "BONE BARON" : "SMUG DUEL")}: {g.name} steps out alone, smug (roast it, then kill it)");
+            }
+            SceneGhost?.Invoke(Show, g);
+        }
         Debug.Log($"[GOLIATH tear] t={Time.unscaledTime:F2}: {g.name} EMERGES from the tear ({g.Where}); alive {AliveCount()}/{populationCap}");
     }
 

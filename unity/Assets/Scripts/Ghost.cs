@@ -246,7 +246,7 @@ public class Ghost : MonoBehaviour
     public bool Snapping => snapT >= 0f;
     /// <summary>Brief 40: under its own feet on the ground habitat (walking or hopping: not held, flying, on the
     /// player, the glass, a palm, a wall, the ceiling or a rope, and not under the floor by design).</summary>
-    public bool FloorBound => Alive && !Held && !flying && !latched && !glass && !trapped && !entombed && !Burrowing && !riding &&
+    public bool FloorBound => rank == null && Alive && !Held && !flying && !latched && !glass && !trapped && !entombed && !Burrowing && !riding &&
                               habitat == Habitat.Ground && (Locomotion == Loco.Walk || Locomotion == Loco.Hop) && spawnMs >= f.MaterialiseMs;
     /// <summary>Brief 40: its feet within 10 cm of the floor plane (not on a couch or a table).</summary>
     public bool OnTheFloor => by - f.FloorY < 0.1f;
@@ -327,6 +327,73 @@ public class Ghost : MonoBehaviour
     /// <summary>Brief 29: the live squeeze pressure 0..1 while held.</summary>
     public float Squeezed => squeeze;
     public bool Perched => age < perchUntil && Upright;
+
+    // ---------------------------------------------------------------- brief 53: the marching troop
+
+    Troop rank;
+    int rankSlot;
+    float rankPhase;
+    /// <summary>Brief 53: marching in a troop's formation (CombatDirector's Troop moves the slots; the ghost walks its own).</summary>
+    public bool InRank => rank != null;
+
+    /// <summary>Brief 53: it takes its place in the column (slot = rank * files + file). Its gait locks to the troop's
+    /// cadence plus its own small offset: coordinated like soldiers, never cloned (brief 51's desync stays).</summary>
+    public void JoinRank(Troop t, int slot, float phaseOffset)
+    {
+        rank = t;
+        rankSlot = slot;
+        rankPhase = phaseOffset;
+        Locomotion = Loco.Walk;
+        habitat = Habitat.Ground;
+        Vector3 p = transform.localPosition;
+        bx = p.x; by = p.y; bz = p.z;
+        gaitU = t.Cadence + phaseOffset;
+    }
+
+    /// <summary>Brief 53: out of the column (the troop broke, or the player took it): ordinary approach from here.</summary>
+    public void LeaveRank(string why)
+    {
+        if (rank == null) return;
+        rank = null;
+        Vector3 p = transform.localPosition;
+        bx = p.x; by = p.y; bz = p.z;
+        groundTarget = by;
+        approachAt = Mathf.Min(approachAt, age + 0.4f + 0.3f * (rankSlot % 3));
+    }
+
+    /// <summary>Brief 53: one frame in the column: walk to the slot (never faster than 1.8x the march), feet on the
+    /// troop's floor, facing the march, the stride distance-locked to the ground covered. False = no longer in rank.</summary>
+    bool RankTick(float dt)
+    {
+        if (rank == null) return false;
+        if (!rank.Holds(this, rankSlot))
+        {
+            LeaveRank("released");
+            return false;
+        }
+        Vector3 want = rank.SlotLocal(rankSlot);
+        Vector3 p = transform.localPosition;
+        Vector3 to = new Vector3(want.x - p.x, 0f, want.z - p.z);
+        float max = rank.SpeedMps * 1.8f * dt * Mathf.Max(f.SpeedMul, 0.25f);
+        Vector3 step = to.magnitude > max ? to.normalized * max : to;
+        bx = p.x + step.x;
+        bz = p.z + step.z;
+        by = Mathf.MoveTowards(p.y, want.y, 0.5f * dt);
+        transform.localPosition = new Vector3(bx, by, bz);
+        FaceAlong(new Vector2(rank.DirLocal.x, rank.DirLocal.z));
+        if (legs != null)
+        {
+            // the troop's cadence drives every stride (in step), each body a fraction off it (desynced unison)
+            float target = rank.Cadence + rankPhase;
+            float moved = step.magnitude;
+            gaitU += moved / Mathf.Max(legs.StrideM(f.WorldScale * meshK, f.StrideLegs), 1e-4f);
+            float err = Mathf.DeltaAngle(Mathf.Repeat(gaitU, 1f) * 360f, Mathf.Repeat(target, 1f) * 360f) / 360f;
+            gaitU += err * Mathf.Clamp01(dt * 2f); // pulled softly into step
+        }
+        standingNow = rank.Halted;
+        stalkingNow = false;
+        return true;
+    }
 
     // ---------------------------------------------------------------- brief 44: the Director
 
@@ -1528,6 +1595,14 @@ public class Ghost : MonoBehaviour
         {
             spawnMs += dt * 1000f;
             Pose(Vector3.one * Mathf.Clamp01(spawnMs / f.MaterialiseMs));
+            Repaint(1f);
+            return;
+        }
+        // Brief 53: in a troop's column: it marches with the others until the troop breaks (no token while in rank)
+        if (rank != null && Time.unscaledTime >= stunUntil && RankTick(dt))
+        {
+            Pose(HitPulse(dt));
+            Gaze(dt);
             Repaint(1f);
             return;
         }

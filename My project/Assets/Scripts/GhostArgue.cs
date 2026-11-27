@@ -352,6 +352,9 @@ public class GhostArgue : MonoBehaviour
         }
     }
 
+    /// <summary>Brief 53: a held ghost is in conversation (the live Director never takes the brain from it).</summary>
+    public bool Busy => talks.Count > 0;
+
     int FreeSlot()
     {
         for (int s = 0; s < 2; s++)
@@ -376,8 +379,7 @@ public class GhostArgue : MonoBehaviour
             QuietFor = Random.Range(silenceS.x, silenceS.y),
         };
         int id = r != null ? r.id : (g.name.GetHashCode() & 0x7fff);
-        int speakers = Mathf.Max(ai.Speakers, 1);
-        t.Sid = (id * 131 + 17) % speakers;      // one LibriTTS-R speaker per creature
+        t.Sid = ai.SidFor(r, id); // brief 53: a Kokoro voice pack by theme and size (piper: one LibriTTS-R speaker per creature)
         t.Pitch = Mathf.Clamp(g.VoicePitch, 0.72f, 1.45f); // brief 27/38's per-creature pitch (size, id)
         talks.Add(t);
         string persona = Persona(t);
@@ -461,6 +463,14 @@ public class GhostArgue : MonoBehaviour
         sb.Append(", a ghost. ");
         if (r != null && r.text != null && !string.IsNullOrEmpty(r.text.appearance)) sb.Append(Clip(r.text.appearance, 240)).Append(' ');
         if (r != null && !string.IsNullOrEmpty(r.excuse)) sb.Append("You lie about your death: \"").Append(r.excuse).Append("\"");
+        // brief 53: a featured ghost (the Bone Baron) argues from its own history: the backstory, its taunts, its secret
+        if (r != null && r.Featured)
+        {
+            sb.Append("\nYour history: ").Append(string.Join(" ", r.backstory));
+            if (r.taunts != null && r.taunts.Length > 0) sb.Append(" You like to say: \"").Append(string.Join("\" \"", r.taunts)).Append("\"");
+            if (!string.IsNullOrEmpty(r.confession)) sb.Append(" Only if turned upside down do you confess: \"").Append(r.confession).Append("\"");
+            if (r.id == 92) sb.Append(" Speak like an aristocrat who thinks the giant is beneath him.");
+        }
         sb.Append("\nA giant has pinched you up off the ").Append(under).Append(" of their own room and holds you up to their huge face. You are ")
           .Append(Mathf.RoundToInt(g.HeightM * 100f)).Append(" cm tall.");
         if (room != null) room.FurnitureLabels(furniture); else furniture.Clear();
@@ -981,6 +991,40 @@ public class GhostArgue : MonoBehaviour
             t.PlayingUntil = Time.unscaledTime + 0.07f * text.Length;
             return;
         }
+        // Brief 53 (brief 50's budget): Kokoro is slower than piper per sentence, so a long sentence is spoken in two halves
+        // at its first clause break: the first half plays while the second is still being synthesised (the voice
+        // thread is first in, first out, so the halves keep their order).
+        if (ai.Kokoro && Words(text) > 8)
+        {
+            int cut = ClauseBreak(text);
+            if (cut > 0)
+            {
+                VoicePiece(t, text.Substring(0, cut + 1).Trim(), epoch);
+                VoicePiece(t, text.Substring(cut + 1).Trim(), epoch);
+                t.St = State.Speaking;
+                return;
+            }
+        }
+        VoicePiece(t, text, epoch);
+        t.St = State.Speaking;
+    }
+
+    /// <summary>Brief 53: the first comma, semicolon, colon or dash after the third word (-1: none).</summary>
+    static int ClauseBreak(string text)
+    {
+        int words = 0;
+        for (int i = 0; i < text.Length - 4; i++)
+        {
+            char c = text[i];
+            if (c == ' ') words++;
+            if (words >= 3 && (c == ',' || c == ';' || c == ':' || c == '\u2014')) return i;
+        }
+        return -1;
+    }
+
+    void VoicePiece(Talk t, string text, int epoch)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
         t.Pending++;
         float speed = 1f / Mathf.Clamp(t.Pitch, 0.72f, 1.45f); // played back at the creature's pitch: the tempo stays natural
         ai.Speak(text, t.Sid, speed, (pcm, ms) =>
@@ -991,7 +1035,6 @@ public class GhostArgue : MonoBehaviour
             clip.SetData(pcm, 0);
             t.Clips.Enqueue((clip, text, epoch, ms));
         });
-        t.St = State.Speaking;
     }
 
     void Playback(Talk t, float now)
@@ -1026,7 +1069,7 @@ public class GhostArgue : MonoBehaviour
             lat = $"; FIRST SPOKEN REPLY {(now - t.PhraseLastVoiced):F2} s after your last word, {(now - t.PhraseClosed):F2} s after the VAD closed the phrase " +
                   $"(stt {t.SttMs:F0} ms, first token {(t.FirstTokenAt > 0f ? (t.FirstTokenAt - t.PhraseClosed) * 1000f : -1f):F0} ms, tts {c.ms:F0} ms, beat {thinkBeatS:F1} s)";
         }
-        Debug.Log($"[GOLIATH voice] t={now:F2}: {t.Name} says \"{c.text}\" (piper speaker {t.Sid}, pitch {t.Pitch:F2}, {c.clip.length:F2} s, synthesised in {c.ms:F0} ms){lat}");
+        Debug.Log($"[GOLIATH voice] t={now:F2}: {t.Name} says \"{c.text}\" ({ai.VoiceName} voice {t.Sid}, pitch {t.Pitch:F2}, {c.clip.length:F2} s, synthesised in {c.ms:F0} ms){lat}");
     }
 
     void Interrupt(Talk t, string why)

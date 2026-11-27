@@ -1142,6 +1142,22 @@ public class WaveManager : MonoBehaviour
         }
     }
 
+    /// <summary>Brief 53: a trooper for the marching column: a walker with legs (no flyer, no broom, no hopper, no crawler),
+    /// of the troop's theme where one is free (a troop of the drowned, of the hanged...), else any walker not on the board.</summary>
+    public Bestiary.Record PickTrooper(string theme)
+    {
+        bool Walker(Bestiary.Record x) => !x.flies && string.IsNullOrEmpty(x.locomotion) && x.archetype != "crawler" && !x.MiniBoss;
+        if (!string.IsNullOrEmpty(theme))
+        {
+            Bestiary.Record t = NextWhere(x => Walker(x) && x.theme == theme && !AliveNow(x));
+            if (t != null && Walker(t) && t.theme == theme) return t;
+        }
+        return NextWhere(x => Walker(x) && !AliveNow(x));
+    }
+
+    /// <summary>Brief 53: the smug duel's creature: a tough one (hp 3+), a mini-boss when free, never one already on the board.</summary>
+    public Bestiary.Record PickDuelist() => NextWhere(x => x.hp >= 3 && string.IsNullOrEmpty(x.locomotion) && !AliveNow(x) && x.id != 92);
+
     bool AliveNow(Bestiary.Record rec)
     {
         foreach (Ghost g in factory.Live) if (g.Alive && g.Record == rec) return true;

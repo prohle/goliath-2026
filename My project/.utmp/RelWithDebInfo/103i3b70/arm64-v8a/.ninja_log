@@ -1,19 +1,19 @@
 # ninja log v5
-1597	1750	8171117142956704	C:/Users/leyen/projects/prize-hunter/goliath-2026/My project/Library/Bee/Android/Prj/IL2CPP/Gradle/unityLibrary/build/intermediates/cxx/RelWithDebInfo/103i3b70/obj/arm64-v8a/libgame.so	464fcacdb1132351
-39	1243	8171117137874806	GameActivity/CMakeFiles/game.dir/UGAInputKeyEvent.cpp.o	8c772af85b84fde6
-31	1256	8171117137925453	GameActivity/CMakeFiles/game.dir/UGAEntry.cpp.o	254dac1b98a12a6e
-58	1464	8171117140078474	GameActivity/CMakeFiles/game.dir/UGASoftKeyboard.cpp.o	c8818ced5fba148e
-16	1276	8171117138202895	GameActivity/CMakeFiles/game.dir/UGAConfiguration.cpp.o	d7ae7915008ef03d
-0	1345	8171117138912225	GameActivity/CMakeFiles/game.dir/UGADebug.cpp.o	2b4aa9038bbb7ab1
-48	1284	8171117138305851	GameActivity/CMakeFiles/game.dir/UGAInputMotionEvent.cpp.o	6e597baef115ef28
-24	1508	8171117140529804	GameActivity/CMakeFiles/game.dir/UGAInput.cpp.o	fa0514e20480d46a
-9	1596	8171117141397340	GameActivity/CMakeFiles/game.dir/UGAApplication.cpp.o	f0e17372ec5b39
-47	1790	8172859864707087	GameActivity/CMakeFiles/game.dir/UGAEntry.cpp.o	254dac1b98a12a6e
 69	1792	8172859864707087	GameActivity/CMakeFiles/game.dir/UGAInputKeyEvent.cpp.o	8c772af85b84fde6
+2069	2364	8172859870479205	C:/Users/leyen/projects/prize-hunter/goliath-2026/My project/Library/Bee/Android/Prj/IL2CPP/Gradle/unityLibrary/build/intermediates/cxx/RelWithDebInfo/103i3b70/obj/arm64-v8a/libgame.so	464fcacdb1132351
+47	1790	8172859864707087	GameActivity/CMakeFiles/game.dir/UGAEntry.cpp.o	254dac1b98a12a6e
 38	1793	8172859864742930	GameActivity/CMakeFiles/game.dir/UGAConfiguration.cpp.o	d7ae7915008ef03d
+77	1948	8172859866352449	GameActivity/CMakeFiles/game.dir/UGASoftKeyboard.cpp.o	c8818ced5fba148e
 55	1795	8172859864838516	GameActivity/CMakeFiles/game.dir/UGAInputMotionEvent.cpp.o	6e597baef115ef28
 19	1804	8172859864908759	GameActivity/CMakeFiles/game.dir/UGADebug.cpp.o	2b4aa9038bbb7ab1
-77	1948	8172859866352449	GameActivity/CMakeFiles/game.dir/UGASoftKeyboard.cpp.o	c8818ced5fba148e
 62	1979	8172859866677947	GameActivity/CMakeFiles/game.dir/UGAInput.cpp.o	fa0514e20480d46a
 12	2069	8172859867482770	GameActivity/CMakeFiles/game.dir/UGAApplication.cpp.o	f0e17372ec5b39
-2069	2364	8172859870479205	C:/Users/leyen/projects/prize-hunter/goliath-2026/My project/Library/Bee/Android/Prj/IL2CPP/Gradle/unityLibrary/build/intermediates/cxx/RelWithDebInfo/103i3b70/obj/arm64-v8a/libgame.so	464fcacdb1132351
+42	1180	8174527083685506	GameActivity/CMakeFiles/game.dir/UGAEntry.cpp.o	254dac1b98a12a6e
+51	1204	8174527083927824	GameActivity/CMakeFiles/game.dir/UGAInputKeyEvent.cpp.o	8c772af85b84fde6
+21	1213	8174527084022441	GameActivity/CMakeFiles/game.dir/UGAConfiguration.cpp.o	d7ae7915008ef03d
+61	1218	8174527084085291	GameActivity/CMakeFiles/game.dir/UGAInputMotionEvent.cpp.o	6e597baef115ef28
+28	1254	8174527084451743	GameActivity/CMakeFiles/game.dir/UGADebug.cpp.o	2b4aa9038bbb7ab1
+78	1376	8174527085634035	GameActivity/CMakeFiles/game.dir/UGASoftKeyboard.cpp.o	c8818ced5fba148e
+69	1404	8174527085967388	GameActivity/CMakeFiles/game.dir/UGAInput.cpp.o	fa0514e20480d46a
+13	1491	8174527086809952	GameActivity/CMakeFiles/game.dir/UGAApplication.cpp.o	f0e17372ec5b39
+1492	1641	8174527088309024	C:/Users/leyen/projects/prize-hunter/goliath-2026/My project/Library/Bee/Android/Prj/IL2CPP/Gradle/unityLibrary/build/intermediates/cxx/RelWithDebInfo/103i3b70/obj/arm64-v8a/libgame.so	464fcacdb1132351

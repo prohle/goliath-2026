@@ -177,6 +177,7 @@ public partial class WorldMode : MonoBehaviour
         if (Mathf.PerlinNoise(t * 0.7f, 9.1f) > 0.82f) f -= 0.12f; // a gust: every candle ducks together
         stoneMat.SetFloat("_Flicker", f);
         flameMat.SetFloat("_Flicker", f);
+        Flicker = f;
         if (stageFog != lastStageFog)
         {
             lastStageFog = stageFog;
@@ -188,6 +189,9 @@ public partial class WorldMode : MonoBehaviour
         }
     }
     float lastStageFog = 1f;
+    /// <summary>Brief 53: the candles' shared flicker this frame (Cinematic carries it onto the ghosts).</summary>
+    public float Flicker { get; private set; } = 1f;
+    Vector4 igniteW = new Vector4(0f, 0f, 0f, -1f);
 
     // ------------------------------------------------------------------------------------------------
     // the switch
@@ -539,6 +543,7 @@ public partial class WorldMode : MonoBehaviour
         stageFog = fogK;
         Vector3 w = root != null ? root.TransformPoint(igniteLocal) : igniteLocal;
         Vector4 ig = new Vector4(w.x, w.y, w.z, radius);
+        igniteW = ig;
         if (stoneMat != null) stoneMat.SetVector("_Ignite", ig);
         if (flameMat != null) flameMat.SetVector("_Ignite", ig);
     }
@@ -621,6 +626,43 @@ public partial class WorldMode : MonoBehaviour
 
     static readonly Color Warm = new Color(1f, 0.55f, 0.24f);
     static readonly Color Cool = new Color(0.34f, 0.48f, 0.82f);
+
+    /// <summary>Brief 53: candle pools are brighter at the heart and fall off cubically (was quadratic, 1x).</summary>
+    const float CandleK = 1.6f;
+    float[] poolBest = new float[4];
+
+    /// <summary>Brief 53: the n candle pools nearest a world point (for the ghosts' lighting: GoliathPools). Returns the count.</summary>
+    public int NearestPools(Vector3 world, Vector4[] pos, Vector4[] col, float flicker)
+    {
+        int n = 0;
+        if (root == null || !On) return 0;
+        Vector3 local = root.InverseTransformPoint(world);
+        float s = root.lossyScale.x;
+        for (int k = 0; k < pos.Length; k++) { pos[k] = Vector4.zero; col[k] = Vector4.zero; }
+        if (poolBest.Length != pos.Length) poolBest = new float[pos.Length];
+        float[] best = poolBest; // no allocation per frame
+        for (int k = 0; k < best.Length; k++) best[k] = float.MaxValue;
+        for (int i = 0; i < lamps.Count; i++)
+        {
+            Lamp l = lamps[i];
+            if (!l.Candle) continue;
+            if (igniteW.w >= 0f && (root.TransformPoint(l.P) - (Vector3)igniteW).magnitude > igniteW.w) continue; // brief 49's intro: still unlit
+            float d = (l.P - local).sqrMagnitude;
+            for (int k = 0; k < best.Length; k++)
+            {
+                if (d >= best[k]) continue;
+                for (int j = best.Length - 1; j > k; j--) { best[j] = best[j - 1]; pos[j] = pos[j - 1]; col[j] = col[j - 1]; }
+                best[k] = d;
+                Vector3 w = root.TransformPoint(l.P);
+                pos[k] = new Vector4(w.x, w.y, w.z, l.Range * s * 1.1f);
+                Color c = l.C * (0.55f * flicker);
+                col[k] = new Vector4(c.r, c.g, c.b, 1f);
+                break;
+            }
+        }
+        for (int k = 0; k < pos.Length; k++) if (pos[k].w > 0f) n++;
+        return n;
+    }
 
     void Lamp1(Vector3 p, Color c, float intensity, float range, bool candle)
     {
@@ -725,7 +767,7 @@ public partial class WorldMode : MonoBehaviour
             float dist = d.magnitude;
             if (dist >= l.Range || dist < 1e-4f) continue;
             float t = 1f - dist / l.Range;
-            float att = t * t;
+            float att = l.Candle ? t * t * t * CandleK : t * t; // brief 53: deep falloff, brighter hearts: motivated pools
             float lam = Mathf.Clamp01(Vector3.Dot(n, d / dist) * 0.75f + 0.25f);
             Color c = l.C * (att * lam);
             if (l.Candle) candle += c;

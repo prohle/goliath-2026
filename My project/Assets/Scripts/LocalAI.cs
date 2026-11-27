@@ -33,6 +33,12 @@ public class LocalAI : MonoBehaviour
     public const string TtsModel = "tts/en_US-libritts_r-medium.onnx";
     public const string TtsTokens = "tts/tokens.txt";
     public const string TtsEspeak = "tts/espeak-ng-data";
+    // Brief 53 (brief 50's swap): Kokoro-82M v1.0 (int8), 53 voice packs; bundled by unity/fetch-ai.ps1. Piper is the fallback.
+    public const string KokoroModel = "kokoro/model.int8.onnx";
+    public const string KokoroVoices = "kokoro/voices.bin";
+    public const string KokoroTokens = "kokoro/tokens.txt";
+    public const string KokoroEspeak = "kokoro/espeak-ng-data";
+    public const string KokoroLexicon = "kokoro/lexicon-us-en.txt";
 
     [Header("Threads (Quest 3: 2 x 2.05 GHz + 4 x 2.36 GHz cores; Unity's main and render threads come first)")]
     [SerializeField] int brainThreads = 3;
@@ -50,10 +56,13 @@ public class LocalAI : MonoBehaviour
     public bool VoiceReady { get; private set; }
     public int VoiceRate { get; private set; }
     public int Speakers { get; private set; }
+    /// <summary>Brief 53: the voice stage runs Kokoro-82M (voice packs) rather than piper (LibriTTS-R speakers).</summary>
+    public bool Kokoro { get; private set; }
+    public string VoiceName => Kokoro ? "kokoro" : "piper";
     /// <summary>The LLM file under ai/llm (whichever unity/fetch-ai.ps1 bundled).</summary>
     public string BrainModel { get; private set; } = "";
     /// <summary>"tier 1" when all three stages run; otherwise what is missing.</summary>
-    public string Tier => EarReady && BrainReady && VoiceReady ? "tier 1 (whisper + llama + piper, on-device)"
+    public string Tier => EarReady && BrainReady && VoiceReady ? "tier 1 (whisper + llama + " + VoiceName + ", on-device)"
         : EarReady && BrainReady ? "tier 2 (whisper + llama, babble voice)" : "off (grumble corpus only)";
     public bool Failed { get; private set; }
 
@@ -181,6 +190,10 @@ public class LocalAI : MonoBehaviour
         int nice = niceValue;
         string earPath = Path.Combine(dst, EarModel), llmPath = Path.Combine(dst, BrainModel);
         string ttsModel = Path.Combine(dst, TtsModel), ttsTokens = Path.Combine(dst, TtsTokens), ttsData = Path.Combine(dst, TtsEspeak);
+        string kModel = Path.Combine(dst, KokoroModel), kVoices = Path.Combine(dst, KokoroVoices), kTokens = Path.Combine(dst, KokoroTokens),
+               kData = Path.Combine(dst, KokoroEspeak), kLex = Path.Combine(dst, KokoroLexicon);
+        bool kokoro = File.Exists(kModel) && File.Exists(kVoices) && File.Exists(kTokens);
+        if (!File.Exists(kLex)) kLex = "";
         int bt = brainThreads, et = earThreads, vt = voiceThreads, ctx = contextPerSlot;
         brainW.Run(() =>
         {
@@ -194,13 +207,15 @@ public class LocalAI : MonoBehaviour
                 EarReady = e == 0;
                 BrainReady = b == 0;
                 Debug.Log($"[GOLIATH ear] whisper tiny.en {(e == 0 ? "loaded" : "FAILED " + e)} in {earMs} ms ({et} threads, nice {nice})");
-                Debug.Log($"[GOLIATH brain] {Path.GetFileName(llmPath)} {(b == 0 ? "loaded" : "FAILED " + b)} in {brainMs} ms ({bt} threads, nice {nice}, {ctx} tokens x 2 slots); {Tier}");
+                Debug.Log($"[GOLIATH brain] {Path.GetFileName(llmPath)} {(b == 0 ? "loaded" : "FAILED " + b)} in {brainMs} ms ({bt} threads, nice {nice}, {ctx} tokens x {Slots} slots: the hands and the Director); {Tier}");
             });
         });
         voiceW.Run(() =>
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            int v = Native.voice_load(ttsModel, ttsTokens, ttsData, vt, nice);
+            int v = kokoro ? Native.voice_load_kokoro(kModel, kVoices, kTokens, kData, kLex, vt, nice) : -10;
+            bool k = v == 0;
+            if (!k) v = Native.voice_load(ttsModel, ttsTokens, ttsData, vt, nice); // brief 53: piper is the fallback
             int rate = v == 0 ? Native.voice_rate() : 0, spk = v == 0 ? Native.voice_speakers() : 0;
             long ms = sw.ElapsedMilliseconds;
             Post(() =>
@@ -208,7 +223,9 @@ public class LocalAI : MonoBehaviour
                 VoiceReady = v == 0 && rate > 0;
                 VoiceRate = rate;
                 Speakers = spk;
-                Debug.Log($"[GOLIATH voice] piper LibriTTS-R {(v == 0 ? "loaded" : "FAILED " + v)} in {ms} ms: {rate} Hz, {spk} speakers ({vt} threads, nice {nice}); {Tier}");
+                Kokoro = k && VoiceReady;
+                Debug.Log($"[GOLIATH voice] {(k ? "Kokoro-82M v1.0 int8" : "piper LibriTTS-R" + (kokoro ? " (Kokoro FAILED to load: the fallback)" : " (no Kokoro bundled)"))} " +
+                          $"{(v == 0 ? "loaded" : "FAILED " + v)} in {ms} ms: {rate} Hz, {spk} {(k ? "voice packs" : "speakers")} ({vt} threads, nice {nice}); {Tier}");
             });
         });
     }
@@ -238,7 +255,7 @@ public class LocalAI : MonoBehaviour
         if (!BrainReady) { done(-1, 0f); return; }
         byte[] z = Z(chatml);
         int nice = niceValue;
-        int si = slot & 1;
+        int si = Mathf.Clamp(slot, 0, Slots - 1);
         int pg = Interlocked.Increment(ref prefixGen[si]);
         brainW.Run(() =>
         {
@@ -301,10 +318,12 @@ public class LocalAI : MonoBehaviour
         return gen;
     }
 
-    readonly int[] prefixGen = new int[2];
+    /// <summary>Brief 53: KV slots in libgoliath_brain (0 and 1 the hands, 2 the live Director).</summary>
+    public const int Slots = 3, DirectorSlot = 2;
+    readonly int[] prefixGen = new int[Slots];
 
     /// <summary>Brief 43: drop slot's queued persona read (its conversation ended before it ran).</summary>
-    public void CancelPrefix(int slot) => Interlocked.Increment(ref prefixGen[slot & 1]);
+    public void CancelPrefix(int slot) => Interlocked.Increment(ref prefixGen[Mathf.Clamp(slot, 0, Slots - 1)]);
 
     /// <summary>Stops reply gen at its next token (a newer reply has already replaced it: nothing to do).</summary>
     public void CancelReply(int gen) => Interlocked.CompareExchange(ref replyGen, gen + 1, gen);
@@ -329,6 +348,46 @@ public class LocalAI : MonoBehaviour
             float ms = sw.ElapsedMilliseconds;
             Post(() => done(pcm, ms));
         });
+    }
+
+    // ---------------------------------------------------------------- brief 53: who speaks with which voice
+
+    /// <summary>Kokoro v1.0's voice packs used here (sherpa-onnx kokoro-multi-lang-v1_0 speaker ids).</summary>
+    public const int AfHeart = 3, AfNicole = 6, AfNova = 7, AfRiver = 8, AfSarah = 9, AfSky = 10, AmAdam = 11, AmEcho = 12, AmEric = 13,
+                     AmFenrir = 14, AmLiam = 15, AmMichael = 16, AmOnyx = 17, AmPuck = 18, BfAlice = 20, BfEmma = 21, BfIsabella = 22,
+                     BfLily = 23, BmDaniel = 24, BmFable = 25, BmGeorge = 26, BmLewis = 27;
+    /// <summary>The narrator (the intro, the setting beats): Kokoro's best-rated pack, af_heart.</summary>
+    public const int NarratorKokoro = AfHeart;
+    /// <summary>The narrator on piper (the fallback): LibriTTS-R speaker 92 (design/intro-script.md).</summary>
+    public const int NarratorPiper = 92;
+    public int NarratorSid => Kokoro ? NarratorKokoro : NarratorPiper % Mathf.Max(Speakers, 1);
+
+    /// <summary>Brief 50's per-theme families, deepest first: a theme's creatures share a family, size picks within it
+    /// (the biggest the deepest). The per-creature pitch and filters still layer on top.</summary>
+    public static readonly Dictionary<string, int[]> ThemePacks = new Dictionary<string, int[]>
+    {
+        { "The Drowned", new[] { AmOnyx, BmGeorge, AmFenrir } },        // a gurgle on the bass packs
+        { "The Hanged", new[] { BmLewis, AmEcho, BmDaniel } },          // strangled, hollow
+        { "The Plague-Dead", new[] { BmDaniel, AmEric, BfAlice } },     // feverish, clipped
+        { "The Dismembered", new[] { AmPuck, AmLiam, AfNova } },        // manic
+        { "The Buried Alive", new[] { AmAdam, BmFable, BfIsabella } },  // muffled, desperate
+        { "The Burned", new[] { AmFenrir, AmMichael, AfNova } },        // rasping
+        { "The Starved", new[] { AfSky, AfNicole, BfLily } },           // the breathy, whispering packs
+        { "The Anatomised", new[] { BmFable, AmEcho, AfSarah } },       // clinical
+        { "The Frozen", new[] { BfEmma, AfRiver, BfLily } },            // brittle, clear
+        { "The Grand Dead", new[] { BmGeorge, BmLewis, AmOnyx, AfHeart } }, // the aristocrats
+    };
+
+    /// <summary>The voice for a creature: a Kokoro pack from its theme's family (size picks within it), or the brief 28
+    /// LibriTTS-R speaker on piper.</summary>
+    public int SidFor(Bestiary.Record r, int id)
+    {
+        if (!Kokoro) return (id * 131 + 17) % Mathf.Max(Speakers, 1);
+        if (r != null && r.id == 92) return BmGeorge; // the Bone Baron: the aristocrat
+        int[] fam = r != null && r.theme != null && ThemePacks.TryGetValue(r.theme, out int[] f) ? f : ThemePacks["The Grand Dead"];
+        float size = r != null && r.size > 0f ? r.size : 1f;
+        int i = size >= 1.4f ? 0 : size <= 0.8f ? fam.Length - 1 : 1 + (id % Mathf.Max(fam.Length - 2, 1));
+        return Mathf.Clamp(fam[Mathf.Clamp(i, 0, fam.Length - 1)], 0, Mathf.Max(Speakers - 1, 0));
     }
 
     /// <summary>Work queued on the brain thread (the ear and the brain) right now.</summary>
@@ -388,6 +447,9 @@ public class LocalAI : MonoBehaviour
         [DllImport(Brain)] public static extern int brain_next(byte[] output, int outLen, int nice);
         [DllImport(Voice)] public static extern int voice_load([MarshalAs(UnmanagedType.LPStr)] string model, [MarshalAs(UnmanagedType.LPStr)] string tokens,
                                                                [MarshalAs(UnmanagedType.LPStr)] string espeakData, int threads, int nice);
+        [DllImport(Voice)] public static extern int voice_load_kokoro([MarshalAs(UnmanagedType.LPStr)] string model, [MarshalAs(UnmanagedType.LPStr)] string voices,
+                                                                      [MarshalAs(UnmanagedType.LPStr)] string tokens, [MarshalAs(UnmanagedType.LPStr)] string espeakData,
+                                                                      [MarshalAs(UnmanagedType.LPStr)] string lexicon, int threads, int nice);
         [DllImport(Voice)] public static extern int voice_rate();
         [DllImport(Voice)] public static extern int voice_speakers();
         [DllImport(Voice)] public static extern int voice_say(byte[] utf8z, int sid, float speed, float[] output, int max, int nice);
@@ -399,6 +461,7 @@ public class LocalAI : MonoBehaviour
         public static int brain_reply(byte[] utf8z, int slot, int keep, float temp, float topP, int topK, float repeat, int maxTokens, uint seed, int nice) => -100;
         public static int brain_next(byte[] output, int outLen, int nice) => -100;
         public static int voice_load(string model, string tokens, string espeakData, int threads, int nice) => -100;
+        public static int voice_load_kokoro(string model, string voices, string tokens, string espeakData, string lexicon, int threads, int nice) => -100;
         public static int voice_rate() => 0;
         public static int voice_speakers() => 0;
         public static int voice_say(byte[] utf8z, int sid, float speed, float[] output, int max, int nice) => -100;

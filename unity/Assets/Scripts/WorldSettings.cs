@@ -15,8 +15,9 @@ public partial class WorldMode
         Ceiling = true;
         Fog = new Color(0.13f, 0.15f, 0.2f, 1f);
         fogP = new Vector4(0.085f, 0.6f, 0f, 0.93f);
-        ambC = new Color(0.07f, 0.08f, 0.115f);
-        moonC = new Color(0.08f, 0.1f, 0.17f);
+        // brief 53, lighting drama: near-darkness between the candle pools (was ambient 0.07/0.08/0.115, moon 0.08/0.1/0.17)
+        ambC = new Color(0.03f, 0.036f, 0.056f);
+        moonC = new Color(0.05f, 0.065f, 0.12f);
         moonDir = new Vector3(0.25f, 0.7f, 0.65f).normalized;
         drift = new Vector4(0f, 4f, 0.011f, 0f);
         moteC = new Color(150f / 255f, 140f / 255f, 110f / 255f);

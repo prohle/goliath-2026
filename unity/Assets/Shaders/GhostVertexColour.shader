@@ -60,6 +60,7 @@ Shader "GOLIATH/Ghost Vertex Colour"
             #pragma fragment frag
             #pragma multi_compile_instancing
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "Assets/Shaders/GoliathGrade.hlsl"
 
             struct Attributes
             {
@@ -113,7 +114,11 @@ Shader "GOLIATH/Ghost Vertex Colour"
                 half wrap = _Skin.z;
                 half ndl = dot(n, light.direction);
                 half diff = saturate((ndl + wrap) / (1.0h + wrap));
-                half3 amb = max(SampleSH(n), half3(0.16h, 0.16h, 0.17h));
+                // brief 53: a key + cool fill (the head-lamp dims to the key; the fill is cold and low, so the shadow side
+                // is shadow), plus the ghost world's candle pools
+                half3 amb = _GoliathFill.a > 0.5h ? _GoliathFill.rgb * (0.65h + 0.35h * saturate(n.y * 0.5h + 0.5h))
+                                                   : max(SampleSH(n), half3(0.16h, 0.16h, 0.17h));
+                amb += GoliathPools(i.positionWS, n);
                 half ndv = saturate(dot(n, view));
                 half edge = 1.0h - ndv;
                 half rimK = smoothstep(0.35h, 1.0h, edge); // brief 41: crisp, only the last third toward the silhouette darkens
@@ -125,6 +130,7 @@ Shader "GOLIATH/Ghost Vertex Colour"
                 c += _EmissionColor.rgb * i.color.rgb; // brief 38: only the hit flash on living flesh
                 half rim = pow(edge, 2.0h);
                 c += _GlowColor.rgb * (0.35h + 1.2h * rim); // the grab indicator (off while held)
+                c = GoliathGrade(c); // brief 53: the world's cinematic grade (off in the real room)
                 return half4(c, 1.0h); // brief 31: the eye buffer alpha is the passthrough mask: always 1
             }
             ENDHLSL

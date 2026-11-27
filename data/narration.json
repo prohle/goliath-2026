@@ -1,0 +1,28 @@
+{
+  "note": "Brief 53: the scripted lines, pre-rendered on the PC with Kokoro-82M v1.0 fp32 by tools/bake_narration.py into My project/Assets/Resources/Narration/<key>.wav (StoryMode plays them; zero device cost, full quality). voice = the Kokoro speaker id (3 af_heart narrator, 26 bm_george the Bone Baron).",
+  "lines": [
+    {"key": "intro_01", "voice": 3, "speed": 0.88, "text": "Every death leaves something behind."},
+    {"key": "intro_02", "voice": 3, "speed": 0.88, "text": "For a thousand years, the dead stayed where we put them."},
+    {"key": "intro_03", "voice": 3, "speed": 0.88, "text": "Tonight, they came back. Drowned. Hanged. Burned. Buried. Starved."},
+    {"key": "intro_04", "voice": 3, "speed": 0.88, "text": "They crawled out of the places where they died."},
+    {"key": "intro_05", "voice": 3, "speed": 0.88, "text": "And then, they saw you."},
+    {"key": "intro_06", "voice": 3, "speed": 0.88, "text": "To them, you are a giant. Your hands are bigger than their graves."},
+    {"key": "intro_07", "voice": 3, "speed": 0.9, "text": "Pick them up. Throw them down. Crush them. Tear them apart."},
+    {"key": "intro_08", "voice": 3, "speed": 0.88, "text": "Eradicate every ghost in this cathedral, and the dead will rest for good."},
+    {"key": "intro_09", "voice": 3, "speed": 0.8, "text": "Goliath."},
+    {"key": "intro_10", "voice": 3, "speed": 0.9, "text": "Grab one."},
+    {"key": "baron_story", "voice": 3, "speed": 0.9, "text": "Baron Ossory buried three wives alive, for their dowries. His fourth read his diary, and buried him beside them. Nine days in the dark. By the end, he was not alone."},
+    {"key": "baron_enter", "voice": 26, "speed": 0.92, "text": "Ah. The giant. I have been expecting you since the funeral."},
+    {"key": "baron_taunt_1", "voice": 26, "speed": 0.92, "text": "A baron never dies. He retires to the cellar."},
+    {"key": "baron_taunt_2", "voice": 26, "speed": 0.92, "text": "My wives send their regards. All three of them."},
+    {"key": "baron_taunt_3", "voice": 26, "speed": 0.92, "text": "Your coffin is ready, giant. I measured you myself."},
+    {"key": "baron_hit_1", "voice": 26, "speed": 1.0, "text": "My monocle! Do you know what a monocle costs?"},
+    {"key": "baron_hit_2", "voice": 26, "speed": 1.0, "text": "You have scuffed the cape. It was my face."},
+    {"key": "baron_hit_3", "voice": 26, "speed": 1.0, "text": "Unhand me! I am peerage!"},
+    {"key": "baron_hit_4", "voice": 26, "speed": 0.95, "text": "I heard them, the first three. Scratching back. Nine days of scratching back."},
+    {"key": "baron_death", "voice": 26, "speed": 0.85, "text": "A baron never dies. He... retires."},
+    {"key": "baron_callout", "voice": 3, "speed": 0.9, "text": "Bones, Baron. Just bones."},
+    {"key": "story_minions", "voice": 3, "speed": 0.9, "text": "His household comes first. Clear the nave."},
+    {"key": "story_clear", "voice": 3, "speed": 0.88, "text": "The cathedral is quiet. The dead rest. For now."}
+  ]
+}

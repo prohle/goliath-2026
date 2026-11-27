@@ -17,7 +17,7 @@ static llama_model * g_model = nullptr;
 static llama_context * g_ctx = nullptr;
 static const llama_vocab * g_vocab = nullptr;
 static llama_sampler * g_smpl = nullptr;
-static const int SLOTS = 2;
+static const int SLOTS = 3; // brief 53: slot 2 is the live Director (ShowRunner); 0 and 1 are the hands
 static int g_prefix[SLOTS];   // tokens of each slot's cached system prefix
 static int g_past[SLOTS];     // tokens in each slot's sequence now
 static int g_slot = 0;        // the slot the reply streams from

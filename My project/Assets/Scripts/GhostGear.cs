@@ -110,7 +110,7 @@ public class GhostGear : MonoBehaviour
     Transform cog, panel, board;
     Material cogMat;
     Texture2D ringTex;
-    Ctl cSize, cSpeed, cTalk, cScan, cMR, cWorld, cReal, cGhost, cOff;
+    Ctl cSize, cSpeed, cTalk, cScan, cMR, cWorld, cReal, cGhost, cOff, cStory;
     bool open, built, placed, userMoved, soaking;
     float lastTouch, nextDiscovery, spin, cogFlashAt = -1e9f, nextRefresh;
     Vector3 cogAt;
@@ -195,7 +195,14 @@ public class GhostGear : MonoBehaviour
         bd.GetComponent<Renderer>().sharedMaterial = NewMat(BoardColor, 3099);
         board = bd.transform;
 
-        cScan = AddButton("Rescan play area", "RESCAN PLAY AREA", 0f, 0.130f, 0.14f, () => DoScan());
+        cScan = AddButton("Rescan play area", "RESCAN", -0.07f, 0.130f, 0.066f, () => DoScan());
+        // brief 53: STORY MODE (the intro, the cathedral, the Bone Baron) is one poke away; endless is the default
+        cStory = AddButton("Story mode", "STORY", 0.07f, 0.130f, 0.066f, () =>
+        {
+            Debug.Log($"[GOLIATH gear] t={Time.unscaledTime:F2}: STORY pressed");
+            if (StoryMode.Instance != null) StoryMode.Instance.Begin("the gear's STORY button");
+        });
+        cStory.IsOn = () => StoryMode.Active;
         cSize = AddSlider("Ghost size", "GHOST SIZE {0:0} cm", 0.078f,
             () => Mathf.InverseLerp(factory.MinHeightM, factory.MaxHeightM, factory.TargetHeightM),
             t => factory.SetTargetHeight(Mathf.Lerp(factory.MinHeightM, factory.MaxHeightM, t)));
@@ -854,7 +861,7 @@ public class GhostGear : MonoBehaviour
                 // the WORLD button is the whole row when there is no room read: refresh the layout first
                 LayoutMode();
                 if (!c.Active) { ok++; continue; } // MR is folded away in the gold-world layout
-                float off = (c == cScan && i % 2 == 1) ? c.Hw + 0.018f : 0f;
+                float off = (c == cScan && c.Hw > 0.1f && i % 2 == 1) ? c.Hw + 0.018f : 0f; // brief 53: the half-row RESCAN is probed at its centre
                 int before = c.Acts;
                 float[] zs = { -0.06f, -0.015f, 0.006f, 0.006f, -0.05f };
                 for (int z = 0; z < zs.Length; z++)

@@ -45,6 +45,7 @@ Shader "GOLIATH/World"
             #pragma fragment frag
             #pragma multi_compile_instancing
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Assets/Shaders/GoliathGrade.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 float _Mode;
@@ -177,7 +178,7 @@ Shader "GOLIATH/World"
                 return o;
             }
 
-            half4 frag(Varyings i) : SV_Target
+            half4 fragW(Varyings i)
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 if (_Mode > 3.5 && _Mode < 4.5)
@@ -206,6 +207,15 @@ Shader "GOLIATH/World"
                     return half4(c, 1.0);
                 }
                 return half4(i.color.rgb, 1.0);
+            }
+
+            // brief 53: the cinematic grade on the opaque world (stone, skin, water, sky); the additive light
+            // (flames, shafts, motes) stays ungraded so the crush never eats the fog shafts
+            half4 frag(Varyings i) : SV_Target
+            {
+                half4 c = fragW(i);
+                if (_Mode < 0.5 || _Mode > 3.5) c.rgb = GoliathGrade(c.rgb);
+                return c;
             }
             ENDHLSL
         }

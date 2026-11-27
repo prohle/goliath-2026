@@ -33,11 +33,13 @@ from the pinned sources by `unity/native/build-native.sh` (NDK r27c).
 |---|---|---|---|
 | whisper.cpp (ggml) | MIT | `v1.9.6`, commit `96ec4d9823e9d0211944172da35f9f29134af990` | `libgoliath_ear.so` (speech to text) |
 | llama.cpp (ggml) | MIT | `v1.0.0`, commit `b1b770d90d94cad9e9ea5b993bdbc383a522fb28` | `libgoliath_brain.so` (the LLM) |
-| sherpa-onnx | Apache-2.0 | release `v1.13.8` (`sherpa-onnx-v1.13.8-android.tar.bz2`) | `libsherpa-onnx-c-api.so`, runs the piper voice |
+| sherpa-onnx | Apache-2.0 | release `v1.13.8` (`sherpa-onnx-v1.13.8-android.tar.bz2`) | `libsherpa-onnx-c-api.so`, runs the Kokoro voice (brief 53) and the piper fallback |
 | ONNX Runtime | MIT | as shipped in sherpa-onnx `v1.13.8` | `libonnxruntime.so` |
 | espeak-ng + espeak-ng-data (inside sherpa-onnx's C API, and `ai/tts/espeak-ng-data`) | GPL-3.0-or-later | as shipped in sherpa-onnx `v1.13.8` / the voice archive; source: github.com/k2-fsa/espeak-ng | the piper voice's phonemizer. GPL-3.0 is compatible with GOLIATH's AGPL-3.0 |
 | piper (the VITS voice format) | MIT | - | the voice model's architecture |
 | `en_US-libritts_r-medium` piper voice (int8, sherpa-onnx `tts-models` release) | voice: MIT; training data LibriTTS-R (openslr.org/141), CC BY 4.0 - attribution: Koizumi et al., LibriTTS-R, Google | `vits-piper-en_US-libritts_r-medium-int8.tar.bz2` | the ghosts' spoken replies (904 speakers, one per creature) |
+| Kokoro-82M v1.0 (hexgrad), int8 ONNX conversion by sherpa-onnx (`kokoro-int8-multi-lang-v1_0`) | Apache-2.0 (model and voice packs; `ai/kokoro/LICENSE`) | sherpa-onnx `tts-models` release, `kokoro-int8-multi-lang-v1_0.tar.bz2`, SHA-256 `72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653` | brief 53: the ghosts' live voices on the headset (voice packs by theme), with `lexicon-us-en.txt` and English espeak-ng-data |
+| Kokoro-82M v1.0, fp32 (`kokoro-multi-lang-v1_0`) | Apache-2.0 | SHA-256 `60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4` (PC only, not shipped) | brief 53: pre-renders the narrator and the Bone Baron's scripted lines (`tools/bake_narration.py` into `Resources/Narration/*.wav`, which ship) |
 | OpenAI Whisper `tiny.en` weights (ggml q8_0 conversion) | MIT | huggingface.co/ggerganov/whisper.cpp @ `5359861c739e955e79d9a303bcbc70fb988958b1` | speech to text |
 | Qwen2.5-1.5B-Instruct (GGUF Q4_K_M), Alibaba Qwen | Apache-2.0 | huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF @ `91cad51170dc346986eccefdc2dd33a9da36ead9` | the ghosts' replies (the default) |
 | Qwen2.5-0.5B-Instruct (GGUF Q4_K_M), Alibaba Qwen | Apache-2.0 | huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF @ `9217f5db79a29953eb74d5343926648285ec7e67` | the brief's spec size (`fetch-ai.ps1 -Brain 0.5b`) |

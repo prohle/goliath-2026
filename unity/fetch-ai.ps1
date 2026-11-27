@@ -32,6 +32,9 @@ $brains = @{
 }
 $voice = @{ Url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-libritts_r-medium-int8.tar.bz2"
             Sha = "7e4552e239988f4896872822b56e99e0e9e00958164e3f6bdf5ee14391fbe829" }
+# Brief 53 (brief 50's swap): Kokoro-82M v1.0, int8 (Apache-2.0), 54 voice packs, the English lexicon + espeak-ng-data.
+$kokoro = @{ Url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2"
+             Sha = "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653" }
 $sherpa = @{ Url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-android.tar.bz2"
              Sha = "2ff63469a71cb6009aa2e3ed5f4a670f8abdcbe4bb9ffd23776afc792a6b4f44" }
 
@@ -78,6 +81,22 @@ if (-not (Test-Path (Join-Path $tts "en_US-libritts_r-medium.onnx"))) {
     Copy-Item (Join-Path $v "en_US-libritts_r-medium.onnx"), (Join-Path $v "tokens.txt"), (Join-Path $v "MODEL_CARD") $tts
     Copy-Item -Recurse (Join-Path $v "espeak-ng-data") $tts
     Get-ChildItem (Join-Path $tts "espeak-ng-data") -Filter *_dict | Where-Object { $_.Name -ne "en_dict" } | Remove-Item -Force
+    Remove-Item -Recurse -Force $tmp
+}
+
+# Brief 53: the Kokoro voice (model.int8.onnx, voices.bin, tokens.txt, the US-English lexicon, English espeak-ng-data only).
+# The piper voice above stays bundled as the fallback (LocalAI loads it only when Kokoro fails): never a silent ghost.
+$kdir = Join-Path $ai "kokoro"
+if (-not (Test-Path (Join-Path $kdir "model.int8.onnx"))) {
+    $tmp = Join-Path $Cache "kokoro-x"
+    if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+    Expand-Tar (Get-Pinned $kokoro) $tmp
+    $k = Join-Path $tmp "kokoro-int8-multi-lang-v1_0"
+    if (Test-Path $kdir) { Remove-Item -Recurse -Force $kdir }
+    New-Item -ItemType Directory -Force -Path $kdir | Out-Null
+    Copy-Item (Join-Path $k "model.int8.onnx"), (Join-Path $k "voices.bin"), (Join-Path $k "tokens.txt"), (Join-Path $k "lexicon-us-en.txt"), (Join-Path $k "LICENSE") $kdir
+    Copy-Item -Recurse (Join-Path $k "espeak-ng-data") $kdir
+    Get-ChildItem (Join-Path $kdir "espeak-ng-data") -Filter *_dict | Where-Object { $_.Name -ne "en_dict" } | Remove-Item -Force
     Remove-Item -Recurse -Force $tmp
 }
 

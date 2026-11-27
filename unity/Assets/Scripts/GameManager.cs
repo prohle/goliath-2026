@@ -325,6 +325,8 @@ public class GameManager : MonoBehaviour
     public int Score => score;
     /// <summary>Brief 44: attacks that landed since the start (no lives: the count is all they cost).</summary>
     public int Attacks => attacks;
+    /// <summary>Brief 53: seconds of play so far (the show-runner's state).</summary>
+    public float PlayedS => playedAt >= 0f ? Time.unscaledTime - playedAt : 0f;
 
     void Awake()
     {
@@ -478,7 +480,7 @@ public class GameManager : MonoBehaviour
         }
         if (killed.Count == 0) return;
         waves.Killed(Counted(killed));
-        Tell(killed);
+        Tell(killed, "throw");
         kills += killed.Count;
         score += killed.Count * juice.PointsPerKill;
         popAt = Time.unscaledTime * 1000f;
@@ -512,7 +514,7 @@ public class GameManager : MonoBehaviour
         }
         if (killed.Count == 0) return;
         waves.Killed(Counted(killed));
-        Tell(killed);
+        Tell(killed, mosquito ? "slap" : big ? "fist" : "crush");
         kills += killed.Count;
         score += killed.Count * juice.PointsPerKill;
         popAt = Time.unscaledTime * 1000f;
@@ -535,8 +537,9 @@ public class GameManager : MonoBehaviour
     }
 
     /// <summary>Brief 44: the Director hears every kill (the Tease ends when its ghost is banished).</summary>
-    void Tell(List<Ghost> ks)
+    void Tell(List<Ghost> ks, string verb)
     {
+        ShowRunner.NoteKill(verb, ks.Count); // brief 53: the live Director's game state
         CombatDirector d = factory.Director;
         if (d == null) return;
         for (int i = 0; i < ks.Count; i++) d.Killed(ks[i]);

@@ -798,6 +798,9 @@ public static class GoliathAssembly
         game.AddComponent<WorldMode>();
         game.AddComponent<RealHands>();
         game.AddComponent<Spells>();
+        game.AddComponent<Cinematic>();   // brief 53: lighting drama + the world's cinematic grade
+        game.AddComponent<ShowRunner>();  // brief 53: the live LLM Director (scene choice)
+        game.AddComponent<StoryMode>();   // brief 53: the intro + the cathedral + the Bone Baron
         SetSerialized(factory, "ghostMaterial", p => p.objectReferenceValue = ghost);
         SetSerialized(factory, "unlitMaterial", p => p.objectReferenceValue = unlit);
         SetSerialized(factory, "vertexColourMaterial", p => p.objectReferenceValue =
