@@ -19,7 +19,7 @@ using Scene = CombatDirector.Scene;
 ///    the giant takes him or cracks his smugness, his death line, then the narrator's call-out. Held, he argues live in a
 ///    persona built from his backstory, taunts and confession (GhostArgue).
 /// 4. Eradicated: the narrator closes, the objective line says so, and the show-runner takes over (endless, in the cathedral).
-/// It plays on the first launch, from the gear's STORY button, or with  -e goliath_story 1  (-e goliath_b53 1: the
+/// It plays from the gear's STORY button (brief 54: no longer on the first launch, which lands playable), or with  -e goliath_story 1  (-e goliath_b53 1: the
 /// unattended soak through every beat, logging "[GOLIATH b53] SOAK SHOT ..." at each capture point).
 /// Logged as "[GOLIATH story]".
 /// </summary>
@@ -69,7 +69,9 @@ public class StoryMode : MonoBehaviour
             director.SceneGhost += OnSceneGhost;
             director.SceneEnded += OnSceneEnded;
         }
-        bool want = PlayerPrefs.GetInt(SeenKey, 0) == 0;
+        // Brief 54: the first launch lands in the playable room (HUD, objective, grab one), never in a 45-60 s
+        // cinematic nobody can control. The intro is opt-in: the gear's STORY button or -e goliath_story 1.
+        bool want = false;
 #if UNITY_ANDROID && !UNITY_EDITOR
         try
         {
@@ -86,7 +88,7 @@ public class StoryMode : MonoBehaviour
         }
         catch (System.Exception e) { Debug.LogWarning("[GOLIATH story] intent extras unreadable: " + e.Message); }
 #endif
-        if (want) StartCoroutine(BeginLater(soak ? "the b53 soak" : PlayerPrefs.GetInt(SeenKey, 0) == 0 ? "the first launch" : "goliath_story"));
+        if (want) StartCoroutine(BeginLater(soak ? "the b53 soak" : "goliath_story"));
     }
 
     IEnumerator BeginLater(string why)

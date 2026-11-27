@@ -52,16 +52,36 @@ foreach ($perm in @("com.oculus.permission.USE_SCENE", "horizonos.permission.USE
 }
 
 Write-Host "== launch =="
-& $adb -s $Device shell am start -n $activity
-Start-Sleep -Seconds 4
-$pid2 = (& $adb -s $Device shell pidof $Package | Out-String).Trim()
-if ($pid2) {
-    Write-Host "Running, pid $pid2. Last Unity logs:"
-    & $adb -s $Device logcat -d --pid=$pid2 -s Unity | Select-Object -Last 20
+# Brief 54: never launch into a sleeping headset. Started while asleep, Unity gets APP_CMD_STOP before it loads its
+# first scene and the process idles there with zero [GOLIATH] logs; when the headset is put on, the system's tracking
+# dialogs take focus and the founder finds that stopped pre-scene process instead of the game.
+$wake = (& $adb -s $Device shell "dumpsys power | grep mWakefulness=" | Out-String).Trim()
+if ($wake -notmatch "Awake") {
+    Write-Host "Headset is not awake ($wake): NOT launching. Put it on and start GOLIATH from Library > Unknown Sources (a cold start)."
 } else {
-    Write-Host "WARNING: no pid found - the app may have crashed on launch. Full logcat:"
-    & $adb -s $Device logcat -d -s Unity | Select-Object -Last 30
-    throw "app not running after launch"
+    & $adb -s $Device logcat -c
+    & $adb -s $Device shell am start -n $activity
+    $pid2 = ""; $live = $false
+    for ($i = 0; $i -lt 20 -and -not $live; $i++) {
+        Start-Sleep -Seconds 1
+        $pid2 = (& $adb -s $Device shell pidof $Package | Out-String).Trim()
+        if ($pid2) { $live = [bool](& $adb -s $Device logcat -d --pid=$pid2 -s Unity | Select-String "\[GOLIATH boot\] scene live") }
+    }
+    if (-not $pid2) {
+        Write-Host "WARNING: no pid found - the app may have crashed on launch. Full logcat:"
+        & $adb -s $Device logcat -d -s Unity | Select-Object -Last 30
+        throw "app not running after launch"
+    }
+    if ($live) {
+        Write-Host "Running, pid $pid2, scene live. Boot lines:"
+        & $adb -s $Device logcat -d --pid=$pid2 -s Unity | Select-String "\[GOLIATH (boot|quality|objective|game)\]" | Select-Object -First 12
+    } else {
+        # A process that never reached its scene must not be left for the founder to find: stop it, so the next
+        # launch from the library is a cold start.
+        Write-Host "WARNING: pid $pid2 did not reach its scene within 20 s (headset off the face? a system dialog?). Force-stopping it. Last Unity lines:"
+        & $adb -s $Device logcat -d --pid=$pid2 -s Unity | Select-Object -Last 20
+        & $adb -s $Device shell am force-stop $Package
+    }
 }
 
 & $adb -s $Device shell rm $remote | Out-Null
