@@ -272,8 +272,10 @@ public class Wards : MonoBehaviour
 
     public void Let(Ward w, Vector3 velocity)
     {
-        w.Let(velocity);
+        Vector3 hand = velocity;
+        velocity = w.Let(velocity); // brief 55: the hold's own swing peak when the release sample lags it
         Debug.Log($"[GOLIATH ward] t={Time.unscaledTime:F2}: the {w.Name} is {(velocity.magnitude > 1f ? "THROWN" : "let go")} at {velocity.magnitude:F2} m/s " +
+                  $"along {velocity.normalized.ToString("F2")} (release sample {hand.magnitude:F2} m/s) " +
                   $"({pushed.Count} ghosts pushed while held, none killed): " + (w.KindOf == Ward.Kind.Garlic ? "it will stink where it lands" : "it will burst where it lands"));
     }
 
@@ -465,6 +467,89 @@ public class Wards : MonoBehaviour
             yield return new WaitForSecondsRealtime(2f);
         }
         Debug.Log($"[GOLIATH ward] SOAK rack after: garlic {(RackWard(Ward.Kind.Garlic) != null ? "IN ITS SLOT" : "MISSING")}, cross {(RackWard(Ward.Kind.Cross) != null ? "IN ITS SLOT" : "MISSING")}, {fresh} restocked");
+    }
+
+    /// <summary>Brief 55, the throw soak: each ward thrown three ways through the real hold-and-release path (the hand
+    /// swings, then slows as the pinch opens, as a real release does): a hard throw, a lob, a low flick that skips. Each
+    /// must fly with the swing's momentum (the hard one 2+ m, or to the wall when the room is shorter), arc (the lob
+    /// highest), bounce, and trigger its effect where it hits. Logs "[GOLIATH b55] ward throw ... PASSED|FAILED".</summary>
+    public IEnumerator SoakThrows()
+    {
+        float w0 = Time.unscaledTime;
+        while (!placed && Time.unscaledTime - w0 < 10f) yield return null;
+        Vector3 eye = factory.HeadWorld;
+        Vector3 fwd = Head != null ? Head.forward : Vector3.forward;
+        fwd.y = 0f;
+        fwd = fwd.sqrMagnitude > 1e-6f ? fwd.normalized : Vector3.forward;
+        // the clearest bearing in the front arc (a throw into a near wall proves nothing about range)
+        Vector3 aim = fwd;
+        float room = 0f;
+        for (int a = -60; a <= 60; a += 20)
+        {
+            Vector3 d = Quaternion.Euler(0f, a, 0f) * fwd;
+            float free = Physics.Raycast(eye + Vector3.down * 0.4f, d, out RaycastHit h, 30f, RoomScene.Mask, QueryTriggerInteraction.Ignore) ? h.distance : 30f;
+            if (free > room + 0.3f || (a == 0 && free >= room - 0.3f)) { room = free; aim = d; }
+        }
+        Debug.Log($"[GOLIATH b55] ward throw SOAK begins: aim {aim.ToString("F2")} with {room:F1} m clear ahead at chest height");
+        (string name, float speed, float upDeg)[] throws = { ("hard throw", 5.5f, 18f), ("lob", 3.4f, 58f), ("low flick (skips)", 4.5f, -6f) };
+        int passed = 0, total = 0;
+        for (int k = 0; k < 2; k++)
+        {
+            Ward.Kind kind = k == 0 ? Ward.Kind.Garlic : Ward.Kind.Cross;
+            float lobApex = 0f, hardApex = 0f;
+            for (int t = 0; t < throws.Length; t++)
+            {
+                total++;
+                Ward w = RackWard(kind);
+                if (w == null)
+                {
+                    Debug.Log($"[GOLIATH b55] ward throw {kind} {throws[t].name} FAILED: no {kind} on the rack");
+                    continue;
+                }
+                int stinks0 = stinks, bursts0 = bursts;
+                Take(w, "SOAK b55");
+                eye = factory.HeadWorld;
+                Vector3 dir = Quaternion.AngleAxis(-throws[t].upDeg, Vector3.Cross(Vector3.up, aim)) * aim;
+                Vector3 p = eye + aim * 0.15f + Vector3.down * 0.3f - dir * 0.35f; // the wind-up behind the release point
+                // the swing: 0.18 s accelerating to full speed, then 60 ms slowing to 40% as the fingers open
+                float t0 = Time.unscaledTime;
+                Vector3 last = p;
+                Vector3 lastV = Vector3.zero;
+                var tail = new List<(Vector3 p, float t)>();
+                while (true)
+                {
+                    float e = Time.unscaledTime - t0;
+                    if (e > 0.24f) break;
+                    float sp = e < 0.18f ? throws[t].speed * Mathf.SmoothStep(0.2f, 1f, e / 0.18f) : throws[t].speed * Mathf.Lerp(1f, 0.4f, (e - 0.18f) / 0.06f);
+                    p += dir * sp * Mathf.Max(Time.deltaTime, 1e-3f);
+                    w.HoldAt(p + Vector3.up * 0.05f, Head);
+                    tail.Add((p, Time.unscaledTime));
+                    while (tail.Count > 2 && Time.unscaledTime - tail[0].t > 0.06f) tail.RemoveAt(0);
+                    yield return null;
+                }
+                float tdt = tail.Count >= 2 ? tail[tail.Count - 1].t - tail[0].t : 0f;
+                Vector3 sample = tdt > 1e-4f ? (tail[tail.Count - 1].p - tail[0].p) / tdt : Vector3.zero; // GhostGrab's 60 ms release sample
+                Vector3 from = w.transform.position;
+                Let(w, sample);
+                float l0 = Time.unscaledTime;
+                while (w != null && w.Falling && Time.unscaledTime - l0 < 6f) yield return null;
+                if (w == null) continue;
+                float carry = w.Reach;
+                bool effect = kind == Ward.Kind.Garlic ? stinks > stinks0 : bursts > bursts0;
+                bool far = t != 0 || carry >= 2f || carry >= room - 0.6f;
+                if (t == 0) hardApex = w.ApexY - from.y;
+                if (t == 1) lobApex = w.ApexY - from.y;
+                bool arc = t != 1 || lobApex > hardApex + 0.2f;
+                bool ok = !w.Falling && effect && far && arc && w.LastSpeed > sample.magnitude;
+                if (ok) passed++;
+                Debug.Log($"[GOLIATH b55] ward throw {kind} {throws[t].name} {(ok ? "PASSED" : "FAILED")}: swing {throws[t].speed:F1} m/s at {throws[t].upDeg:F0} deg " +
+                          $"(release sample {sample.magnitude:F2} m/s), flew {w.LastSpeed:F2} m/s, apex {w.ApexY - from.y:+0.00;-0.00} m, reached {carry:F2} m (rests {w.Carry:F2} m out), " +
+                          $"{w.Bounces} bounce(s), effect {(kind == Ward.Kind.Garlic ? "stink" : "burst")} {(effect ? "TRIGGERED" : "MISSING")}");
+                if (t == 0) Debug.Log($"[GOLIATH b55] SOAK SHOT ward-{kind.ToString().ToLowerInvariant()} now: the thrown {kind} where it landed");
+                yield return new WaitForSecondsRealtime(1.2f);
+            }
+        }
+        Debug.Log($"[GOLIATH b55] ward throws {passed}/{total} {(passed == total ? "PASSED" : "FAILED")}");
     }
 
     int CountStunned()
@@ -667,13 +752,82 @@ public class Ward : MonoBehaviour
         float dt = Mathf.Max(Time.deltaTime, 1e-3f);
         vel = (newPos - transform.position) / dt;
         transform.SetPositionAndRotation(newPos, q);
+        heldHead = (heldHead + 1) % HeldRing;
+        heldP[heldHead] = newPos;
+        heldT[heldHead] = Time.unscaledTime;
+        if (heldN < HeldRing) heldN++;
     }
 
-    public void Let(Vector3 velocity)
+    // brief 55: the throw's momentum. The hand is sampled while it holds the ward; the release takes the fastest
+    // 40 ms stretch of the last 120 ms (the pinch opens as the hand already slows, and fast throws drop tracking,
+    // which used to hand the ward a near-zero velocity: "they dont fly very far").
+    const int HeldRing = 32;
+    const float ThrowGain = 1.15f;   // hand-tracked releases read a little under the real swing
+    const float MaxThrowMps = 12f;
+    readonly Vector3[] heldP = new Vector3[HeldRing];
+    readonly float[] heldT = new float[HeldRing];
+    int heldHead, heldN;
+    Vector3 spinAxis = Vector3.right, releaseAt;
+    float spinDps, flightT;
+    bool impacted;
+    /// <summary>Brief 55: the last throw, for the log and the soak: release speed, bounces, apex, flat carry.</summary>
+    public float LastSpeed { get; private set; }
+    public int Bounces { get; private set; }
+    public float ApexY { get; private set; }
+    public float Carry { get; private set; }
+    /// <summary>The farthest it got from the release, flat (a wall bounce brings it back).</summary>
+    public float Reach { get; private set; }
+
+    int HeldIdx(int k) => (heldHead - k + HeldRing * 2) % HeldRing;
+
+    /// <summary>The fastest 40 ms of hand travel over the last window seconds of the hold.</summary>
+    Vector3 HeldPeak(float window)
+    {
+        if (heldN < 3) return Vector3.zero;
+        float tn = heldT[heldHead];
+        Vector3 best = Vector3.zero;
+        for (int k = 0; k < heldN - 1; k++)
+        {
+            int i = HeldIdx(k);
+            if (tn - heldT[i] > window) break;
+            for (int j = k + 1; j < heldN; j++) // the sample 40 ms before sample i
+            {
+                int o = HeldIdx(j);
+                float dt = heldT[i] - heldT[o];
+                if (dt < 0.04f) continue;
+                Vector3 v = (heldP[i] - heldP[o]) / dt;
+                if (v.sqrMagnitude > best.sqrMagnitude) best = v;
+                break;
+            }
+        }
+        return best;
+    }
+
+    /// <summary>Let go. handVelocity is GhostGrab's release sample; the ward's own hold history recovers the swing's
+    /// peak when the release lags it. Returns the velocity it flies with.</summary>
+    public Vector3 Let(Vector3 handVelocity)
     {
         IsHeld = false;
         Falling = true;
-        vel = velocity;
+        Vector3 peak = HeldPeak(0.12f);
+        Vector3 v = peak.sqrMagnitude > handVelocity.sqrMagnitude ? peak : handVelocity;
+        if (v.magnitude > 1.2f) v *= ThrowGain;
+        v = Vector3.ClampMagnitude(v, MaxThrowMps);
+        vel = v;
+        heldN = 0;
+        LastSpeed = v.magnitude;
+        Bounces = 0;
+        impacted = false;
+        flightT = 0f;
+        releaseAt = transform.position;
+        ApexY = releaseAt.y;
+        Carry = 0f;
+        Reach = 0f;
+        // it tumbles end over end along the throw, faster the harder it went
+        Vector3 flat = new Vector3(v.x, 0f, v.z);
+        spinAxis = flat.sqrMagnitude > 1e-4f ? Vector3.Cross(Vector3.up, flat.normalized) : Vector3.right;
+        spinDps = Mathf.Clamp(v.magnitude * 140f, 60f, 900f) * Random.Range(0.8f, 1.2f);
+        return v;
     }
 
     /// <summary>At rest on a surface point: the garlic upright, the cross on its back.</summary>
@@ -690,19 +844,7 @@ public class Ward : MonoBehaviour
 
     public void Tick(float dt, float now)
     {
-        if (Falling)
-        {
-            vel.y -= 9.8f * dt;
-            Vector3 p = transform.position + vel * dt;
-            float ground = owner.Factory.GroundBelow(transform.position + Vector3.up * 0.05f);
-            if (p.y <= ground)
-            {
-                Rest(new Vector3(p.x, ground, p.z), yaw);
-                Debug.Log($"[GOLIATH ward] the {Name} lands {ground - owner.Factory.FloorY:F2} m up at {p.ToString("F2")}");
-                owner.Landed(this); // brief 51: the garlic stinks, the cross bursts
-            }
-            else transform.position = p;
-        }
+        if (Falling) Fly(dt);
         if (crumbleAt > 0f)
         {
             float left = crumbleAt - now;
@@ -727,6 +869,81 @@ public class Ward : MonoBehaviour
         }
         Aura(now);
     }
+
+    /// <summary>Brief 55: ballistic flight with gravity and a tumble; the room's surfaces (RoomScene colliders, else the
+    /// ground under it) stop it. The FIRST impact is the ward's landing effect (the cross bursts, the garlic starts to
+    /// stink, both where they hit); it then bounces (a skip on a shallow hit, at most two) and comes to rest.</summary>
+    void Fly(float dt)
+    {
+        flightT += dt;
+        vel.y -= 9.8f * dt;
+        Vector3 pos = transform.position;
+        Vector3 c0 = pos + Vector3.up * 0.03f;
+        Vector3 step = vel * dt;
+        float d = step.magnitude;
+        Vector3 at = pos + step;
+        Vector3 n = Vector3.up;
+        bool hit = false;
+        if (d > 1e-5f && Physics.SphereCast(c0, 0.025f, step / d, out RaycastHit rh, d, RoomScene.Mask, QueryTriggerInteraction.Ignore))
+        {
+            hit = true;
+            n = rh.normal;
+            at = c0 + step / d * rh.distance - Vector3.up * 0.03f;
+        }
+        else
+        {
+            float ground = owner.Factory.GroundBelow(pos + Vector3.up * 0.05f);
+            if (at.y <= ground)
+            {
+                hit = true;
+                at.y = ground;
+            }
+        }
+        transform.position = at;
+        transform.Rotate(spinAxis, spinDps * dt, Space.World);
+        ApexY = Mathf.Max(ApexY, at.y);
+        Reach = Mathf.Max(Reach, Flat(at - releaseAt));
+        if (hit) Impact(n, at);
+        else if (flightT > 6f) // out of every collider (a gap in the scan): it comes down where it is
+        {
+            Settle(new Vector3(at.x, owner.Factory.GroundBelow(at + Vector3.up * 0.05f), at.z), "lost in flight");
+        }
+    }
+
+    void Impact(Vector3 n, Vector3 at)
+    {
+        bool floorish = n.y > 0.6f;
+        if (!impacted)
+        {
+            impacted = true;
+            Debug.Log($"[GOLIATH ward] t={Time.unscaledTime:F2}: the {Name} HITS {(floorish ? "a surface" : "a wall")} {Flat(at - releaseAt):F2} m from the release " +
+                      $"after {flightT:F2} s (thrown {LastSpeed:F1} m/s, apex {ApexY - releaseAt.y:+0.00;-0.00} m)");
+            owner.Landed(this); // brief 51: the garlic stinks, the cross bursts (brief 55: at the impact point)
+        }
+        float vn = Vector3.Dot(vel, n);
+        if (vn >= 0f) return;
+        if (floorish && (-vn < 1.1f || Bounces >= 2))
+        {
+            Settle(at, "at rest");
+            return;
+        }
+        Vector3 vN = n * vn;
+        vel = (vel - vN) * 0.7f - vN * 0.38f; // friction along, restitution off the surface
+        Bounces++;
+        spinDps *= 0.6f;
+        transform.position = at + n * 0.006f;
+        if (owner.Factory.Voices != null) owner.Factory.Voices.PlaySoft(Sfx.Clatter, at, 0.3f, KindOf == Kind.Garlic ? 0.8f : 1.4f);
+    }
+
+    void Settle(Vector3 at, string why)
+    {
+        Carry = Flat(at - releaseAt);
+        Rest(at, yaw);
+        Debug.Log($"[GOLIATH ward] t={Time.unscaledTime:F2}: the {Name} comes to rest {why}, {at.y - owner.Factory.FloorY:F2} m up at {at.ToString("F2")}: " +
+                  $"carried {Carry:F2} m in {flightT:F2} s, {Bounces} bounce(s), apex {ApexY - releaseAt.y:+0.00;-0.00} m over the release");
+    }
+
+    static float Flat(Vector3 v) => Mathf.Sqrt(v.x * v.x + v.z * v.z);
 
     void Aura(float now)
     {

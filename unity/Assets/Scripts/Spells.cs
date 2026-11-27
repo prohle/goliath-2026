@@ -13,7 +13,9 @@ using UnityEngine;
 ///   orbit up the axis for 0.55 s, then one burst pop per cluster kills them) and dissipates at a wall or after
 ///   tornadoLifeS (5 s).
 /// - LEFT palm up, open, spread, still 0.5 s: the GALAXY arms (a turning star-speckled spiral disc over the palm).
-///   Release = close the hand while flinging (peak speed >= throwMps, 1.5 m/s): the galaxy flies (a little gravity),
+///   Release (brief 55: the same rule as the tornado, the galaxy is its mirror) = the open-palm push outward, the
+///   closing fling, a hard swing (>= swingMps) anywhere but the rear wind-up arc, or tracking lost mid-swing: the galaxy
+///   flies the hand's own throw vector (a little gravity),
 ///   and on impact with the room (RoomScene.Mask colliders or the floor), or any ghost, blooms into a sphere of
 ///   destruction (bloomRadiusM, a wave of violet galactic light): every ghost it reaches dies. Cooldown 8 s.
 ///   Cancel = tilt, close slowly, grab, tracking lost.
@@ -39,6 +41,8 @@ public class Spells : MonoBehaviour
     [SerializeField] float cancelTiltDot = 0.3f;
     [SerializeField] float pushMps = 1.3f;
     [SerializeField] float throwMps = 1.5f;
+    [Tooltip("Brief 55: a charged spell also releases on any swing this fast, open or closed, in any direction.")]
+    [SerializeField] float swingMps = 2.2f;
 
     [Header("Tornado")]
     [SerializeField] float tornadoMaxChargeS = 8f;
@@ -223,8 +227,8 @@ public class Spells : MonoBehaviour
             hC[i] = (float)rng.NextDouble();
         }
         Debug.Log($"[GOLIATH spells] gates: arm = palm up (normal.up >= {palmUpDot:F2}), open (tips >= {openM * 100f:F0} cm), spread ({acrossM * 100f:F0} cm), " +
-                  $"still (< {stillMps:F2} m/s) for {armHoldS:F1} s, not holding a ghost, not on the gear; tornado release = open-palm push >= {pushMps:F1} m/s outward or closing fling >= {throwMps:F1} m/s; " +
-                  $"galaxy release = closing fling >= {throwMps:F1} m/s; bloom radius {bloomRadiusM * 100f:F0} cm, cooldown {galaxyCooldownS:F0} s");
+                  $"still (< {stillMps:F2} m/s) for {armHoldS:F1} s, not holding a ghost, not on the gear; release (both hands, brief 55) = open-palm push >= {pushMps:F1} m/s outward, closing fling >= {throwMps:F1} m/s, " +
+                  $"hard swing >= {swingMps:F1} m/s, or tracking lost mid-swing; bloom radius {bloomRadiusM * 100f:F0} cm, cooldown {galaxyCooldownS:F0} s");
     }
 
     void Ensure()
@@ -348,6 +352,31 @@ public class Spells : MonoBehaviour
 
     static string Tag(SpellHand h) => h.Left ? "galaxy" : "tornado";
 
+    Vector3 Outward(Vector3 palm, Vector3 eye)
+    {
+        Vector3 o = Flat(palm - eye);
+        return o.sqrMagnitude > 1e-4f ? o.normalized : Flat(factory.HeadForwardWorld).normalized;
+    }
+
+    /// <summary>Brief 55: the one release path both spells share. The tornado runs along the floor, the galaxy flies the
+    /// throw's own 3D vector. Logged with the rule that fired and the hand's peak velocity.</summary>
+    void Release(SpellHand h, Vector3 peak, Vector3 outward, string rule, float now)
+    {
+        Releases++;
+        LastRule = rule;
+        Debug.Log($"[GOLIATH {Tag(h)}] t={now:F2}: RELEASE by {rule}: hand peak {peak.magnitude:F2} m/s along {peak.normalized.ToString("F2")}" +
+                  $"{(h.Synthetic ? " [soak hand]" : "")}");
+        if (h.Left) ThrowGalaxy(h, peak, now);
+        else LaunchTornado(h, peak, outward, now);
+    }
+
+    /// <summary>Brief 55: spell releases since boot (the soak counts them).</summary>
+    public int Releases { get; private set; }
+    /// <summary>Brief 55: the rule that fired the last release.</summary>
+    public string LastRule { get; private set; } = "";
+    /// <summary>Brief 55: the galaxy's launch direction of the last throw.</summary>
+    public Vector3 LastGalaxyDir { get; private set; }
+
     // ---- the frame --------------------------------------------------------------------------------------------
     void Update()
     {
@@ -385,6 +414,17 @@ public class Spells : MonoBehaviour
     {
         if (!Fill(h, out SpellPose p))
         {
+            // brief 55: hand tracking drops out at the fastest part of a real throw. A charged spell whose hand was
+            // swinging hard when it vanished is thrown along that swing (it used to sit on the lost palm and cancel).
+            if (h.State == St.Charging && h.LostT <= 0f && h.Count >= 2 && now - h.VT[h.Head] < 0.1f)
+            {
+                Vector3 lostPk = Peak(h, 0.2f);
+                if (lostPk.magnitude >= throwMps)
+                {
+                    Release(h, lostPk, Outward(h.Pose.Palm, factory.HeadWorld), "tracking lost mid-throw", now);
+                    return;
+                }
+            }
             h.LostT += dt;
             h.ArmT = 0f;
             if (h.State == St.Charging && h.LostT > 0.3f) Cancel(h, "tracking lost", now);
@@ -431,23 +471,17 @@ public class Spells : MonoBehaviour
         Vector3 pk = Peak(h, 0.2f);
         float ps = pk.magnitude;
         bool closed = p.Spread < closedM;
-        if (h.Left)
+        // brief 55: ONE release rule for both hands (the galaxy is the tornado's mirror, not its own case). The left
+        // galaxy used to need a closing fling only, so the founder's open-handed throw tilted the palm and cancelled.
+        // Released by: the open-palm push outward, the closing fling, or a hard swing in any direction (aim = throw).
+        Vector3 outward = Outward(p.Palm, eye);
+        string rule = open && Vector3.Dot(pk, outward) >= pushMps ? "open-palm push"
+                    : closed && ps >= throwMps ? "closing fling"
+                    : ps >= swingMps && Vector3.Dot(pk / ps, Flat(factory.HeadForwardWorld).normalized) > -0.5f ? "hard swing" : null; // the rear 120 deg is the wind-up
+        if (rule != null)
         {
-            if (closed && ps >= throwMps)
-            {
-                ThrowGalaxy(h, pk, now);
-                return;
-            }
-        }
-        else
-        {
-            Vector3 outward = Flat(p.Palm - eye);
-            outward = outward.sqrMagnitude > 1e-4f ? outward.normalized : Flat(factory.HeadForwardWorld).normalized;
-            if ((open && Vector3.Dot(pk, outward) >= pushMps) || (closed && ps >= throwMps))
-            {
-                LaunchTornado(h, pk, outward, now);
-                return;
-            }
+            Release(h, pk, outward, rule, now);
+            return;
         }
         h.ClosedT = closed ? h.ClosedT + dt : 0f;
         if (h.ClosedT > 0.15f) { Cancel(h, "closed the hand slowly", now); return; }
@@ -797,13 +831,14 @@ public class Spells : MonoBehaviour
         gVel = peak.normalized * sp;
         gPos = h.Pose.Palm + h.Axis * 0.17f;
         gNormal = h.Axis;
+        LastGalaxyDir = gVel.normalized;
         gAge = 0f;
         gKills = 0;
         gFly = true;
         h.State = St.Idle;
         h.ArmT = 0f;
         galaxyReadyAt = now + galaxyCooldownS;
-        Debug.Log($"[GOLIATH galaxy] t={now:F2}: LAUNCH (flung, closed, peak {peak.magnitude:F1} m/s -> {sp:F1}) toward {gVel.normalized.ToString("F2")} from {gPos.ToString("F2")}{(h.Synthetic ? " [soak hand]" : "")}; cooldown {galaxyCooldownS:F0} s");
+        Debug.Log($"[GOLIATH galaxy] t={now:F2}: LAUNCH (thrown, hand peak {peak.magnitude:F1} m/s -> {sp:F1}) toward {gVel.normalized.ToString("F2")} from {gPos.ToString("F2")}{(h.Synthetic ? " [soak hand]" : "")}; cooldown {galaxyCooldownS:F0} s");
         if (factory.Voices != null) factory.Voices.Play(Sfx.Whoosh, gPos, 1f, 1.2f);
     }
 
@@ -827,7 +862,7 @@ public class Spells : MonoBehaviour
             at.y = factory.FloorY + 0.03f;
             why = "the floor";
         }
-        if (why == null)
+        if (why == null && gAge > 0.08f) // brief 55: it clears the palm first (a ghost by the hand never blooms it there)
         {
             IReadOnlyList<Ghost> live = factory.Live;
             for (int i = 0; i < live.Count; i++)
@@ -920,9 +955,11 @@ public class Spells : MonoBehaviour
         return h;
     }
 
-    void SetSoakPose(SpellHand h, Vector3 palm, float spread)
+    void SetSoakPose(SpellHand h, Vector3 palm, float spread) => SetSoakPose(h, palm, spread, Vector3.up);
+
+    void SetSoakPose(SpellHand h, Vector3 palm, float spread, Vector3 normal)
     {
-        h.Fake = new SpellPose { Valid = true, Palm = palm, Normal = Vector3.up, Fingers = Flat(factory.HeadForwardWorld).normalized, Spread = spread, Across = spread > closedM ? 0.09f : 0.03f };
+        h.Fake = new SpellPose { Valid = true, Palm = palm, Normal = normal.normalized, Fingers = Flat(factory.HeadForwardWorld).normalized, Spread = spread, Across = spread > closedM ? 0.09f : 0.03f };
     }
 
     Ghost SoakTarget()
@@ -1097,5 +1134,97 @@ public class Spells : MonoBehaviour
             ? $"[GOLIATH spells] SOAK galaxy PASSED ({kills} kills) run {run}/3"
             : $"[GOLIATH spells] SOAK galaxy FAILED ({kills} kills) run {run}/3");
         yield return new WaitForSeconds(1.5f);
+    }
+    // ---- brief 55: the galaxy throw soak, ten different hand motions through the real release path ----------------
+
+    struct ThrowCase
+    {
+        public string Name;
+        public Vector3 Dir;        // the hand's motion, world (unit)
+        public float Speed;        // m/s
+        public bool Closing;       // the hand closes as it throws
+        public bool TiltForward;   // the palm rolls forward as it throws
+        public bool LoseTracking;  // the hand vanishes 90 ms into the motion (fast throws drop tracking)
+    }
+
+    /// <summary>Brief 55 (-e goliath_b55 1, or after the world photos): the left hand arms the galaxy, holds it, then
+    /// throws it ten different ways. Each throw must leave the hand (a LAUNCH) along the hand's own motion
+    /// (within 20 deg). Logs "[GOLIATH b55] galaxy throw k/10 PASSED|FAILED" and the tally.</summary>
+    public IEnumerator SoakGalaxy10()
+    {
+        yield return null;
+        for (int k = 0; k < 200 && tornadoCloud == null; k++) yield return null;
+        bool iso = GoliathSettings.SoakIsolate;
+        GoliathSettings.SoakIsolate = true; // the real hands sit out
+        Vector3 eye = factory.HeadWorld;
+        Vector3 fwd = Flat(factory.HeadForwardWorld).normalized;
+        if (fwd.sqrMagnitude < 0.5f) fwd = Vector3.forward;
+        Vector3 sideR = Vector3.Cross(Vector3.up, fwd).normalized;
+        Vector3 up = Vector3.up;
+        ThrowCase[] cases =
+        {
+            new ThrowCase { Name = "closing fling ahead", Dir = (fwd + up * 0.25f).normalized, Speed = 4.5f, Closing = true },
+            new ThrowCase { Name = "open-palm push ahead", Dir = fwd, Speed = 3f },
+            new ThrowCase { Name = "open push out to the left", Dir = (-sideR + fwd * 0.3f).normalized, Speed = 3f },
+            new ThrowCase { Name = "open throw across the body to the right", Dir = (sideR + fwd * 0.2f).normalized, Speed = 3.2f },
+            new ThrowCase { Name = "upward lob", Dir = (fwd * 0.6f + up * 0.8f).normalized, Speed = 3.2f },
+            new ThrowCase { Name = "downward slam at the floor ahead", Dir = (fwd * 0.7f - up * 0.7f).normalized, Speed = 3.5f },
+            new ThrowCase { Name = "palm rolls forward as it throws", Dir = fwd, Speed = 3.5f, TiltForward = true },
+            new ThrowCase { Name = "a lift, tracking lost mid-throw", Dir = up, Speed = 1.9f, LoseTracking = true },
+            new ThrowCase { Name = "gentle push ahead (1.6 m/s)", Dir = fwd, Speed = 1.6f },
+            new ThrowCase { Name = "sidearm sweep to the left, closing", Dir = (-sideR + fwd * 0.5f).normalized, Speed = 5f, Closing = true },
+        };
+        Debug.Log($"[GOLIATH b55] galaxy throw SOAK begins: 10 hand motions, the left hand, the shared release rule (push >= {pushMps:F1}, fling >= {throwMps:F1}, swing >= {swingMps:F1} m/s)");
+        int passed = 0;
+        for (int c = 0; c < cases.Length; c++)
+        {
+            ThrowCase tc = cases[c];
+            for (int k = 0; k < 160 && GalaxyBusy; k++) yield return new WaitForSecondsRealtime(0.05f);
+            galaxyReadyAt = 0f;
+            SpellHand h = MakeSoakHand(true);
+            eye = factory.HeadWorld;
+            Vector3 palm = eye + fwd * 0.4f - sideR * 0.2f + Vector3.down * 0.35f;
+            float t0 = Time.unscaledTime;
+            while (Time.unscaledTime - t0 < 1.2f && h.State != St.Charging) { SetSoakPose(h, palm, 0.17f); yield return null; }
+            if (h.State != St.Charging)
+            {
+                hands.Remove(h);
+                Debug.Log($"[GOLIATH b55] galaxy throw {c + 1}/10 FAILED: {tc.Name}: never armed");
+                continue;
+            }
+            t0 = Time.unscaledTime;
+            while (Time.unscaledTime - t0 < 0.6f) { SetSoakPose(h, palm, 0.17f); yield return null; } // held, charging
+            int rel0 = Releases;
+            bool launched = false;
+            Vector3 p = palm;
+            float m = 0f;
+            while (m < 0.25f && !launched)
+            {
+                float dt = Mathf.Max(Time.deltaTime, 1e-3f);
+                p += tc.Dir * tc.Speed * dt;
+                m += dt;
+                float k01 = Mathf.Clamp01(m / 0.1f);
+                float spread = tc.Closing ? Mathf.Lerp(0.17f, 0.07f, k01) : 0.17f;
+                Vector3 n = tc.TiltForward ? Vector3.Slerp(Vector3.up, fwd, Mathf.Clamp01(m / 0.12f)) : Vector3.up;
+                if (tc.LoseTracking && m > 0.09f) h.Fake.Valid = false;
+                else SetSoakPose(h, p, spread, n);
+                yield return null;
+                launched = Releases > rel0;
+            }
+            for (int k = 0; k < 10 && !launched; k++) { yield return null; launched = Releases > rel0; }
+            h.Fake.Valid = false;
+            float ang = launched ? Vector3.Angle(LastGalaxyDir, tc.Dir) : 180f;
+            bool ok = launched && ang <= 20f;
+            if (ok) passed++;
+            for (int k = 0; k < 160 && gFly; k++) yield return new WaitForSecondsRealtime(0.05f);
+            Debug.Log(ok
+                ? $"[GOLIATH b55] galaxy throw {c + 1}/10 PASSED: {tc.Name} (hand {tc.Speed:F1} m/s along {tc.Dir.ToString("F2")}): released by {LastRule}, " +
+                  $"flew {LastGalaxyDir.ToString("F2")} ({ang:F0} deg off the hand motion), bloomed {Flat(bloomAt - palm).magnitude:F1} m out at {bloomAt.ToString("F2")}"
+                : $"[GOLIATH b55] galaxy throw {c + 1}/10 FAILED: {tc.Name}: {(launched ? $"launched {ang:F0} deg off the hand motion ({LastRule})" : $"never left the hand (state {h.State})")}");
+            hands.Remove(h);
+            yield return new WaitForSecondsRealtime(0.3f);
+        }
+        GoliathSettings.SoakIsolate = iso;
+        Debug.Log($"[GOLIATH b55] galaxy throws {passed}/10 {(passed == 10 ? "PASSED" : "FAILED")}");
     }
 }

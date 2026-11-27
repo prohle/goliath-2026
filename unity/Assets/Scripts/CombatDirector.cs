@@ -543,7 +543,7 @@ public class CombatDirector : MonoBehaviour
                 break;
             case Phase.Breather:
                 sceneT += dt;
-                if (phaseT >= breatherLenS)
+                if (phaseT >= breatherLenS && !WorldMode.Travelling) // brief 55: the next scene waits for a drift to settle
                 {
                     if (Show == Scene.Breather) SceneEnded?.Invoke(Scene.Breather);
                     NextEncounter();

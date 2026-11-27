@@ -15,7 +15,7 @@ using UnityEngine;
 public class Cinematic : MonoBehaviour
 {
     [Header("Ghost world")]
-    [SerializeField] Vector4 grade = new Vector4(1f, 0.22f, 0.035f, 0.65f); // strength, desaturation, black crush, split tone
+    [SerializeField] Vector4 grade = new Vector4(1f, 0.22f, 0.012f, 0.65f); // strength, desaturation, black crush (brief 55: 0.035 crushed the stone to black), split tone
     [SerializeField] Color shadowTint = new Color(0.84f, 0.95f, 1.2f);
     [SerializeField] Color highTint = new Color(1.14f, 1.0f, 0.82f);
     [SerializeField] Color worldFill = new Color(0.03f, 0.04f, 0.07f);

@@ -182,6 +182,10 @@ public class ScanOffer : MonoBehaviour
     {
         "Horde", "Particles", "Gear", "Spell", "Trap", "Grave", "Ward", "Flick Trail", "Soak", "Halloween", "Arrow", "Bat",
         "Broom", "Seal", "Clods", "Kill Label", "Grumble", "Taunt", "HUD", "Vignette", "Wall Crack", "Rope",
+        // brief 55: the audit was switching off our own later additions whenever they happened to be on at an audit: the
+        // whole cathedral ("there is no background scene"), the reality tears and the black hole. Everything parented to
+        // the Game root is ours (the ghost world, the spell clouds), and so are the runtime roots below.
+        "Game", "Ghost World", "Reality Tear", "Black Hole", "Story Stage", "Troop", "Splat", "Bristles", "Stick", "Rag",
     };
 
     /// <summary>The clean room: every enabled renderer either belongs to a ghost, a prop, the HUD or the

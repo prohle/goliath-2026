@@ -171,6 +171,12 @@ public partial class WorldMode : MonoBehaviour
             Build();
             return;
         }
+        if (!directorHooked && factory != null && factory.Director != null)
+        {
+            directorHooked = true;
+            factory.Director.SceneEnded += OnSceneEnded;
+        }
+        if (!On && Time.unscaledTime >= nextBgCheck) GuardPassthrough();
         if (!On || stoneMat == null) return;
         float t = Time.time;
         float f = 1f + 0.18f * (2f * Mathf.PerlinNoise(t * 5f, 1.7f) - 1f) + 0.05f * Mathf.Sin(t * 31f);
@@ -225,7 +231,9 @@ public partial class WorldMode : MonoBehaviour
             if (!ok)
             {
                 On = false;
-                Debug.LogError("[GOLIATH world] ApplyWorld refused the authored room: world stays OFF");
+                root.gameObject.SetActive(false);
+                SetPassthrough(true); // brief 55: a refused switch (or a SELECT from an arena) must never leave the eyes on black
+                Debug.LogError("[GOLIATH world] ApplyWorld refused the authored room: world stays OFF, passthrough restored");
                 return;
             }
             root.gameObject.SetActive(true);
@@ -321,6 +329,8 @@ public partial class WorldMode : MonoBehaviour
         float fy = TrackingFloor();
         root.SetPositionAndRotation(new Vector3(p.x, fy, p.z), Quaternion.LookRotation(f.normalized, Vector3.up));
         rootAt = root.position;
+        dollyM = 0f;
+        travelM = 0f;
         stageFog = 1f;
         lastStageFog = -1f;
         foreach (Material m in new[] { stoneMat, flameMat })
@@ -553,7 +563,8 @@ public partial class WorldMode : MonoBehaviour
     public void Dolly(float metres)
     {
         if (root == null || !On) return;
-        root.position = rootAt - root.forward * metres;
+        dollyM = metres;
+        root.position = rootAt - root.forward * (dollyM + travelM);
     }
 
     /// <summary>Brief 49: the room the ghosts walk is re-read from the arena where it now stands (after a dolly).</summary>
@@ -573,6 +584,145 @@ public partial class WorldMode : MonoBehaviour
 
     float stageFog = 1f;
     Vector3 rootAt;
+    float dollyM, travelM;
+    bool directorHooked;
+    float nextBgCheck;
+    bool bgLogged;
+
+    // ------------------------------------------------------------------------------------------------
+    // brief 55: the backgrounds
+    // ------------------------------------------------------------------------------------------------
+
+    /// <summary>Brief 55, the real room: while the world is off, passthrough must be up and the eye must clear to
+    /// transparent black. Checked every 2 s; anything that regressed (a hidden layer, a zero opacity, an opaque clear)
+    /// is put back and logged as "[GOLIATH bg] REPAIRED". The first check logs the state once.</summary>
+    void GuardPassthrough()
+    {
+        nextBgCheck = Time.unscaledTime + 2f;
+        if (passthrough == null) passthrough = FindAnyObjectByType<OVRPassthroughLayer>();
+        Camera eye = Camera.main;
+        OVRManager mgr = OVRManager.instance;
+        var fixes = new System.Text.StringBuilder();
+        if (mgr != null && !mgr.isInsightPassthroughEnabled) { mgr.isInsightPassthroughEnabled = true; fixes.Append(" insight passthrough re-enabled;"); }
+        if (passthrough != null)
+        {
+            if (passthrough.hidden) { passthrough.hidden = false; fixes.Append(" layer un-hidden;"); }
+            if (passthrough.textureOpacity < 0.99f) { passthrough.textureOpacity = 1f; fixes.Append(" opacity back to 1;"); }
+            if (!passthrough.enabled) { passthrough.enabled = true; fixes.Append(" layer re-enabled;"); }
+        }
+        if (eye != null && (eye.clearFlags != CameraClearFlags.SolidColor || eye.backgroundColor.a > 0.001f))
+        {
+            eye.clearFlags = CameraClearFlags.SolidColor;
+            eye.backgroundColor = new Color(0f, 0f, 0f, 0f);
+            fixes.Append(" eye clears to transparent again;");
+        }
+        string state = $"passthrough layer {(passthrough != null ? $"hidden {passthrough.hidden}, opacity {passthrough.textureOpacity:F2}, enabled {passthrough.enabled}" : "MISSING")}, " +
+                       $"insight {(mgr != null && mgr.isInsightPassthroughEnabled)}, eye clear {(eye != null ? eye.clearFlags + " alpha " + eye.backgroundColor.a.ToString("F2") : "no camera")}";
+        if (fixes.Length > 0) Debug.LogWarning($"[GOLIATH bg] REAL ROOM REPAIRED:{fixes} now {state}");
+        else if (!bgLogged) Debug.Log($"[GOLIATH bg] REAL ROOM: {state}");
+        bgLogged = true;
+    }
+
+    /// <summary>Brief 55: one line on the background now (the soak's screenshots are taken at these).</summary>
+    public string BackgroundState()
+    {
+        if (On) return $"GHOST WORLD: {CurrentName} root {(root != null && root.gameObject.activeInHierarchy ? "ACTIVE" : "INACTIVE")}, {stoneVerts} vertices, " +
+                       $"{drawCalls} draw calls, ambient {ambC.r:F3}/{ambC.g:F3}/{ambC.b:F3}, fog {fogP.x:F3}, travelled {travelM:F1} m";
+        bgLogged = false;
+        GuardPassthrough();
+        return "REAL ROOM: see the [GOLIATH bg] line";
+    }
+
+    /// <summary>Brief 55, the seated traveller: true while the hall drifts past the player.</summary>
+    public static bool Travelling { get; private set; }
+    /// <summary>Brief 55: drifts done this session (the soak counts them).</summary>
+    public int Drifts { get; private set; }
+    const float MaxTravelM = 8f; // the nave ahead stays long enough for the 5-9 m front-arc tears
+
+    /// <summary>The Director marks a scene's end: the story moved, so the hall may carry the player on. Never random, never
+    /// mid-combat: only the story's transition into the Baron's duel (3 m) and the scene changes (1.5 m).</summary>
+    void OnSceneEnded(CombatDirector.Scene s)
+    {
+        if (s == CombatDirector.Scene.Baron || s == CombatDirector.Scene.Breather) return;
+        if (StoryMode.Active && s == CombatDirector.Scene.Troop) Travel(3f, 7f, "story: the household is cleared, on to the Baron's duel");
+        else Travel(1.5f, 5f, $"scene evolution: the {s} is over");
+    }
+
+    /// <summary>Brief 55, the seated-travel illusion: the hall (its arches, candles, pews and motes) slides metres toward
+    /// the player along the nave over seconds, then settles and the room is re-read there. Comfort: pure horizontal
+    /// translation along the way the player faces (horizon fixed, no yaw, no bob), smootherstep easing (zero speed AND
+    /// zero acceleration at both ends: no jerk), peak speed under 1 m/s. Refused (logged) when the world is off, a drift
+    /// runs, the nave is used up, or any ghost is engaged (held, trapped, entombed, or holding the attack token).</summary>
+    public bool Travel(float metres, float seconds, string why)
+    {
+        string no = !On || root == null ? "the world is off (the real room never moves)"
+                  : Travelling ? "a drift is already running"
+                  : dollyM + travelM + 0.5f > MaxTravelM ? $"the nave is walked ({dollyM + travelM:F1} m of {MaxTravelM:F0})"
+                  : Engaged(out string who) ? "a ghost is engaged (" + who + "): never mid-combat" : null;
+        if (no != null)
+        {
+            Debug.Log($"[GOLIATH travel] t={Time.unscaledTime:F2}: no drift ({why}): {no}");
+            return false;
+        }
+        metres = Mathf.Min(metres, MaxTravelM - dollyM - travelM);
+        StartCoroutine(TravelRoutine(metres, Mathf.Max(seconds, 2f), why));
+        return true;
+    }
+
+    bool Engaged(out string who)
+    {
+        who = "";
+        if (factory == null) return false;
+        CombatDirector dir = factory.Director;
+        foreach (Ghost g in factory.Live)
+        {
+            if (g == null || !g.Alive) continue;
+            if (g.Held || g.Trapped || g.Entombed || (dir != null && dir.Holds(g)))
+            {
+                who = g.name + (g.Held ? " held" : g.Trapped ? " trapped" : g.Entombed ? " entombed" : " attacking");
+                return true;
+            }
+        }
+        return false;
+    }
+
+    IEnumerator TravelRoutine(float metres, float seconds, string why)
+    {
+        Travelling = true;
+        Drifts++;
+        float from = travelM, to = travelM + metres;
+        float peak = 1.875f * metres / seconds, accel = 5.7735f * metres / (seconds * seconds);
+        Debug.Log($"[GOLIATH travel] t={Time.unscaledTime:F2}: DRIFT {Drifts} begins ({why}): the hall slides {metres:F1} m along the nave over {seconds:F1} s; " +
+                  $"comfort: horizontal only, horizon fixed, no yaw, smootherstep ease (0 speed, 0 accel at both ends), peak {peak:F2} m/s, peak accel {accel:F2} m/s2");
+        float t0 = Time.unscaledTime;
+        bool midShot = false;
+        Vector3 last = root.position;
+        while (true)
+        {
+            float e = Time.unscaledTime - t0;
+            float k = Mathf.Clamp01(e / seconds);
+            float sk = k * k * k * (k * (k * 6f - 15f) + 10f); // smootherstep
+            travelM = Mathf.Lerp(from, to, sk);
+            root.position = rootAt - root.forward * (dollyM + travelM);
+            // the free ghosts are part of the scene: they ride along with it (none is engaged, or there is no drift)
+            Vector3 delta = root.position - last;
+            last = root.position;
+            if (factory != null && delta.sqrMagnitude > 0f)
+                foreach (Ghost g in factory.Live)
+                    if (g != null && g.Alive && !g.Held) g.transform.position += delta;
+            if (!midShot && k >= 0.5f)
+            {
+                midShot = true;
+                Debug.Log($"[GOLIATH travel] SOAK SHOT drift-mid now: {travelM - from:F2} of {metres:F1} m, at full glide");
+            }
+            if (k >= 1f || !On) break;
+            yield return null;
+        }
+        Travelling = false;
+        Reapply("the drift settled");
+        Debug.Log($"[GOLIATH travel] t={Time.unscaledTime:F2}: DRIFT {Drifts} SETTLED after {Time.unscaledTime - t0:F1} s: {travelM:F1} m down the nave in all " +
+                  $"({MaxTravelM - dollyM - travelM:F1} m left), the room re-read where the hall now stands");
+    }
     Vector4 fogBase;
     bool passthroughSaved;
 

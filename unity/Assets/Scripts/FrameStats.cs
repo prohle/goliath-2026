@@ -133,6 +133,10 @@ public class FrameStats : MonoBehaviour
                 if (!string.IsNullOrEmpty(b51)) StartCoroutine(B51());
                 string coach = intent.Call<string>("getStringExtra", "goliath_coach");
                 if (coach == "reset") GameManager.ResetCoaching();
+                // Brief 55: -e goliath_b55 1: both backgrounds (SOAK SHOT lines for the metacam), the seated-travel drift,
+                // the galaxy thrown ten ways, the wards thrown with momentum, then back to the real room
+                string b55 = intent.Call<string>("getStringExtra", "goliath_b55");
+                if (!string.IsNullOrEmpty(b55)) StartCoroutine(B55());
                 string b48 = intent.Call<string>("getStringExtra", "goliath_b48");
                 if (!string.IsNullOrEmpty(b48)) StartCoroutine(B48());
                 string b48w = intent.Call<string>("getStringExtra", "goliath_b48world");
@@ -423,6 +427,61 @@ public class FrameStats : MonoBehaviour
         if (game != null) Debug.Log($"[GOLIATH b51] coaching: {game.CoachFired}/{GameManager.CoachLines.Length} lines shown once this session; objective \"{game.Objective}\", {game.Kills} kills");
         if (f.Voices != null) Debug.Log($"[GOLIATH sfx] audit: {f.Voices.AuditLine()} | kill thuds {(game != null ? game.Kills : 0)}");
         Debug.Log("[GOLIATH b51] SOAK done; the Director plays on");
+    }
+
+    /// <summary>Brief 55, the off-head proof: the real room's passthrough (a SOAK SHOT), the ghost world with ghosts in it
+    /// (a SOAK SHOT), a scene-evolution drift marked as the Director marks one (SHOT mid-glide), the galaxy thrown ten
+    /// ways, the garlic and the cross thrown three ways each, then the world off and passthrough back (a SOAK SHOT).</summary>
+    System.Collections.IEnumerator B55()
+    {
+        yield return new WaitForSecondsRealtime(8f); // the room is read, the gear and the rack are placed
+        WorldMode world = GetComponent<WorldMode>();
+        GameManager game = GetComponent<GameManager>();
+        Debug.Log($"[GOLIATH b55] SOAK start: {(world != null ? world.BackgroundState() : "no WorldMode")}");
+        yield return new WaitForSecondsRealtime(0.5f);
+        Debug.Log("[GOLIATH b55] SOAK SHOT mr now: the real room, passthrough up");
+        yield return new WaitForSecondsRealtime(3f);
+        if (world == null) { Debug.Log("[GOLIATH b55] SOAK FAILED: no WorldMode"); yield break; }
+        world.Select(0, "soak b55: the ghost world");
+        if (game != null && !game.IsPlaying) game.Soak(1);
+        yield return new WaitForSecondsRealtime(9f); // the first ghosts tear in
+        Debug.Log($"[GOLIATH b55] {world.BackgroundState()}; {Alive(factory)} ghosts alive");
+        Debug.Log("[GOLIATH b55] SOAK SHOT world now: the cathedral behind and around the ghosts");
+        yield return new WaitForSecondsRealtime(3f);
+        GoliathSettings.SoakIsolate = true;
+        // the drift, through the Director's own scene-end mark (a held ghost or a token would refuse it: logged)
+        CombatDirector dir = factory.Director;
+        int drifts0 = world.Drifts;
+        // as at a real scene's end: the scene's ghosts are dead and the beat is quiet (no spawns), then the mark
+        CombatDirector.Hold = true;
+        var dead = new System.Collections.Generic.List<Ghost>();
+        foreach (Ghost g in factory.Live) if (g != null && g.Alive && !g.Held) dead.Add(g);
+        if (game != null && dead.Count > 0) game.InstantKills(dead, false);
+        yield return new WaitForSecondsRealtime(1.5f);
+        if (!world.Travel(1.5f, 5f, "soak b55: a scene-evolution drift"))
+        {
+            if (dir != null) foreach (Ghost g in factory.Live) if (g != null && g.Alive && dir.Holds(g)) dir.Return(g, "soak b55: the scene is over");
+            yield return new WaitForSecondsRealtime(0.2f);
+            world.Travel(1.5f, 5f, "soak b55: a scene-evolution drift (tokens returned)");
+        }
+        float t0 = Time.realtimeSinceStartup;
+        while ((WorldMode.Travelling || world.Drifts == drifts0) && Time.realtimeSinceStartup - t0 < 8f) yield return null;
+        CombatDirector.Hold = false;
+        Debug.Log(world.Drifts > drifts0 ? "[GOLIATH b55] drift PASSED: slow, eased, settled (see the [GOLIATH travel] lines)" : "[GOLIATH b55] drift FAILED: it never ran");
+        yield return new WaitForSecondsRealtime(1f);
+        Spells spells = GetComponent<Spells>();
+        if (spells != null) yield return spells.SoakGalaxy10();
+        yield return new WaitForSecondsRealtime(1f);
+        Wards wards = GetComponent<Wards>();
+        if (wards != null) yield return wards.SoakThrows();
+        GoliathSettings.SoakIsolate = false;
+        yield return new WaitForSecondsRealtime(1f);
+        world.SetOn(false, "soak b55: back to the real room");
+        yield return new WaitForSecondsRealtime(2.5f);
+        Debug.Log($"[GOLIATH b55] {world.BackgroundState()}");
+        Debug.Log("[GOLIATH b55] SOAK SHOT mr-after now: the real room again, passthrough back");
+        yield return new WaitForSecondsRealtime(2f);
+        Debug.Log("[GOLIATH b55] SOAK done; play goes on");
     }
 
     static int Alive(GhostFactory f)

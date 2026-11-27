@@ -266,7 +266,8 @@ public class StoryMode : MonoBehaviour
         Say("intro_10", "Grab one.");
         yield return Wait(3f);
         if (title != null) title.text = "";
-        if (w != null) { w.Dolly(0f); w.Reapply("story: the intro is over"); w.Stage(1f, altar, -1f); }
+        // brief 55: the intro's drift stays where it carried the player (it used to snap the hall 2 m back here)
+        if (w != null) { w.Reapply("story: the intro is over"); w.Stage(1f, altar, -1f); }
         PlayerPrefs.SetInt(SeenKey, 1);
         PlayerPrefs.Save();
         Debug.Log($"[GOLIATH story] t={Time.unscaledTime:F2}: the intro ends after {Time.unscaledTime - introAt:F1} s{(skip ? " (skipped)" : "")}: the Baron's household comes first");
@@ -290,7 +291,7 @@ public class StoryMode : MonoBehaviour
             w.Dolly(metres * Mathf.SmoothStep(0f, 1f, (Time.unscaledTime - t0) / seconds));
             yield return null;
         }
-        w.Dolly(skip ? 0f : metres);
+        if (!skip) w.Dolly(metres); // brief 55: a skip leaves the hall where it is (no 2 m snap back)
     }
 
     IEnumerator Title()
