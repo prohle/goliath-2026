@@ -35,6 +35,21 @@ Director summoning the troop. Fix each with 57's own evidence, not new guesses.
   feels like a grab bug.
 - The intro's stray floor black hole sits low in view (56's note) — move it out of the
   establishing shots.
+- **Several odd-bodied creatures cannot be grasped (the founder: "there are a few of thems i
+  cant grasp" — first named: the headless one, 033 Headless Hendrick):** headless, limbless,
+  flat and mound-shaped bodies break every grasp path that assumes head-to-ankle proportions.
+  Audit ALL of them against the RENDERER'S ACTUAL BOUNDS (36's rule, evidently not applied
+  everywhere): the DistanceTo axis, the magnet assist target, the visual-bounds capture.
+  Regression-test with the five oddest body shapes in the bestiary (headless, torso-only, the
+  flat specimen, the ash pile, the wide mound) — 20/20 synthetic captures on EACH, and the
+  founder's next session grabs every one first-try.
+- **The conversation still does not respond in real time (the founder: "still i can't talk to
+  them at all... they dont respond in real time"):** this is section 2's VAD gate + mix bus
+  work — the loop must visibly close on the founder's device: their speech at −60 dBFS
+  closes phrases, whisper transcribes, the reply streams to the bubble AND speaks. If the
+  on-device gates cannot be made to close reliably, implement and report the tier-3 fallback
+  (28's spec: whisper+llama+kokoro on the PC over local Wi-Fi — still no cloud; the founder
+  signs off) BEFORE the film date so the argument beat is guaranteed on camera.
 
 ## Verify
 
