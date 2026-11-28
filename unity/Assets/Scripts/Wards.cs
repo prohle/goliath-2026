@@ -44,7 +44,7 @@ public class Wards : MonoBehaviour
     readonly HashSet<Ghost> pushed = new HashSet<Ghost>();
     bool placed;
     float bootAt;
-    Transform rack;
+    Transform rack, rack2; // brief 58: the garlic's rack (left, under the gear) and the cross's rack (right)
     int fresh, bursts, stinks;
     float crossReadyAt;
 
@@ -88,7 +88,7 @@ public class Wards : MonoBehaviour
         {
             GhostGear gear = GhostGear.Instance;
             bool gearReady = gear != null && gear.Anchored;
-            if (Head != null && now - bootAt > 1.5f && (gearReady || now - bootAt > 8f)) Place();
+            if (Head != null && now - bootAt > 1.5f && (gearReady || now - bootAt > 15f)) Place(); // brief 58: the gear waits for the play frame (<= 12 s)
         }
         bool haveRack = Rack(out Vector3 gs, out Vector3 cs, out float yaw);
         for (int i = wards.Count - 1; i >= 0; i--)
@@ -100,7 +100,12 @@ public class Wards : MonoBehaviour
                 wards.RemoveAt(i);
                 continue;
             }
-            if (w.InRack && placed && haveRack) w.OnRack(w.KindOf == Ward.Kind.Garlic ? gs : cs, yaw);
+            if (w.InRack && placed && haveRack)
+            {
+                // brief 58: the racks stay out of the opening's establishing shots
+                if (StoryMode.Opening) { if (w.gameObject.activeSelf) w.gameObject.SetActive(false); continue; }
+                w.OnRack(w.KindOf == Ward.Kind.Garlic ? gs : cs, yaw);
+            }
             w.Tick(Mathf.Min(Time.deltaTime, 0.05f), now);
             if (w.IsHeld)
             {
@@ -115,7 +120,10 @@ public class Wards : MonoBehaviour
             }
             else if (w.Stinking) Push(w, now);
         }
-        if (rack != null && haveRack) rack.SetPositionAndRotation(0.5f * (gs + cs), Quaternion.Euler(0f, yaw, 0f));
+        if (rack != null && rack.gameObject.activeSelf == StoryMode.Opening) rack.gameObject.SetActive(!StoryMode.Opening);
+        if (rack2 != null && rack2.gameObject.activeSelf == StoryMode.Opening) rack2.gameObject.SetActive(!StoryMode.Opening);
+        if (rack != null && haveRack) rack.SetPositionAndRotation(gs, Quaternion.Euler(0f, yaw, 0f));
+        if (rack2 != null && haveRack) rack2.SetPositionAndRotation(cs, Quaternion.Euler(0f, yaw, 0f));
         FrameCost.Add(FrameCost.Ward, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
     }
 
@@ -289,36 +297,43 @@ public class Wards : MonoBehaviour
             BuildRack();
             for (int i = 0; i < wards.Count; i++)
                 if (wards[i].InRack) wards[i].OnRack(wards[i].KindOf == Ward.Kind.Garlic ? gs : cs, yaw);
-            Debug.Log($"[GOLIATH ward] the RACK stands under the gear: garlic at {gs.ToString("F2")}, cross at {cs.ToString("F2")}, " +
-                      $"{Flat(gs - factory.HeadWorld):F2} m from the eye; take one and a fresh one replaces it");
+            Debug.Log($"[GOLIATH ward] the RACKS stand at hand height: the garlic's on the LEFT under the gear at {gs.ToString("F2")} " +
+                      $"({Vector3.Distance(gs, factory.HeadWorld):F2} m from the eye), the cross's on the RIGHT at {cs.ToString("F2")} " +
+                      $"({Vector3.Distance(cs, factory.HeadWorld):F2} m from the eye), floor y {factory.FloorY:F2}; take one and a fresh one replaces it");
             return;
         }
         for (int i = 0; i < wards.Count; i++) Home(wards[i], "game start, no gear to hang the rack on");
     }
 
-    /// <summary>Brief 51: the rack, a little bone shelf with two pegs (vertex colours, no assets).</summary>
+    /// <summary>Brief 51: the rack, a little bone shelf (vertex colours, no assets); brief 58: one per ward, left and right.</summary>
     void BuildRack()
+    {
+        if (rack == null) rack = OneRack("Garlic Rack");
+        if (rack2 == null) rack2 = OneRack("Cross Rack");
+    }
+
+    Transform OneRack(string name)
     {
         var v = new List<Vector3>();
         var c = new List<Color>();
         var t = new List<int>();
         Color lit = new Color(0.86f, 0.8f, 0.66f), shade = new Color(0.42f, 0.36f, 0.28f);
-        Ward.Box(v, c, t, new Vector3(0f, -0.006f, 0f), new Vector3(0.15f, 0.008f, 0.05f), lit, shade);
-        Ward.Box(v, c, t, new Vector3(-0.07f, -0.04f, 0f), new Vector3(0.008f, 0.07f, 0.008f), lit, shade);
-        Ward.Box(v, c, t, new Vector3(0.07f, -0.04f, 0f), new Vector3(0.008f, 0.07f, 0.008f), lit, shade);
-        var m = new Mesh { name = "Ward Rack" };
+        Ward.Box(v, c, t, new Vector3(0f, -0.006f, 0f), new Vector3(0.08f, 0.008f, 0.05f), lit, shade);
+        Ward.Box(v, c, t, new Vector3(-0.035f, -0.04f, 0f), new Vector3(0.008f, 0.07f, 0.008f), lit, shade);
+        Ward.Box(v, c, t, new Vector3(0.035f, -0.04f, 0f), new Vector3(0.008f, 0.07f, 0.008f), lit, shade);
+        var m = new Mesh { name = name };
         m.SetVertices(v);
         m.SetColors(c);
         m.SetTriangles(t, 0);
         m.RecalculateNormals();
         m.RecalculateBounds();
-        var go = new GameObject("Ward Rack");
+        var go = new GameObject(name);
         go.AddComponent<MeshFilter>().sharedMesh = m;
         var mr = go.AddComponent<MeshRenderer>();
         mr.sharedMaterial = factory.VertexMaterial != null ? factory.VertexMaterial : factory.UnlitMaterial;
         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         mr.receiveShadows = false;
-        rack = go.transform;
+        return go.transform;
     }
 
     void Home(Ward w, string why)
@@ -378,7 +393,7 @@ public class Wards : MonoBehaviour
         get
         {
             if (!placed || wards.Count < 2) return "";
-            if (rack != null) return "garlic + cross on the rack under the gear";
+            if (rack != null) return "garlic on the left rack, the cross on the right one, at hand height";
             return wards[0].Where == wards[1].Where ? $"garlic + cross {wards[0].Where}"
                 : $"garlic {wards[0].Where} · cross {wards[1].Where}";
         }

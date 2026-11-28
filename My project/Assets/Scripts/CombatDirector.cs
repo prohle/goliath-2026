@@ -469,7 +469,7 @@ public class CombatDirector : MonoBehaviour
     bool PlanTroop(int n)
     {
         Vector3 head = factory.HeadLocal;
-        Vector3 fwd = factory.HeadForwardLocal;
+        Vector3 fwd = factory.FrameForwardLocal; // brief 58: the troop lane in the play frame
         fwd.y = 0f;
         fwd = fwd.sqrMagnitude > 1e-6f ? fwd.normalized : Vector3.forward;
         float floor = factory.FloorY;
@@ -805,7 +805,7 @@ public class CombatDirector : MonoBehaviour
 
     bool AnyBehind()
     {
-        Vector3 fwd = Flat(factory.HeadForwardWorld);
+        Vector3 fwd = Flat(factory.FrameForwardWorld);
         foreach (Ghost g in factory.Live)
             if (g.Alive && Mathf.Abs(Vector3.SignedAngle(fwd, Flat(g.transform.position - factory.HeadWorld), Vector3.up)) > flankOuterDeg) return true;
         return false;

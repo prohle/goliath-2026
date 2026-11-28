@@ -137,6 +137,10 @@ public class StoryMode : MonoBehaviour
                 if (s == "1" || b == "1") want = true;
                 if (s == "0") want = false;
                 soak = b == "1";
+                // brief 58: the boot proof of both modes: -e goliath_mode room|world writes the saved mode before it is applied
+                string m = intent.Call<string>("getStringExtra", "goliath_mode");
+                if (m == "room") GoliathSettings.SetMode(false, "-e goliath_mode room");
+                else if (m == "world") GoliathSettings.SetMode(true, "-e goliath_mode world");
             }
         }
         catch (System.Exception e) { Debug.LogWarning("[GOLIATH story] intent extras unreadable: " + e.Message); }

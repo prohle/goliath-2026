@@ -318,7 +318,7 @@ public partial class WorldMode : MonoBehaviour
     {
         Camera eye = Camera.main;
         Vector3 p = eye != null ? eye.transform.position : Vector3.zero;
-        Vector3 f = eye != null ? eye.transform.forward : Vector3.forward;
+        Vector3 f = PlayFrame.Valid ? PlayFrame.Forward : eye != null ? eye.transform.forward : Vector3.forward; // brief 58: the nave runs along the play frame
         f.y = 0f;
         if (f.sqrMagnitude < 0.05f && eye != null)
         {

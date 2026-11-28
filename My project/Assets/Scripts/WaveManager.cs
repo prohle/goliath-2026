@@ -1193,7 +1193,7 @@ public class WaveManager : MonoBehaviour
     {
         plan = null;
         Vector3 head = factory.HeadLocal;
-        Vector3 fwd = factory.HeadForwardLocal;
+        Vector3 fwd = factory.FrameForwardLocal; // brief 58: the front arc is the play frame's, never the raw gaze
         fwd.y = 0f;
         fwd = fwd.sqrMagnitude > 1e-6f ? fwd.normalized : Vector3.forward;
         bool roomUp = room != null && room.Ready;

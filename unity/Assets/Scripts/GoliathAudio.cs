@@ -135,9 +135,10 @@ public class GoliathAudio : MonoBehaviour
     public void Sting(string why)
     {
         stung = true;
+        stungAt = Time.unscaledTime;
         music.Sting();
         Debug.Log($"[GOLIATH audio] t={Time.unscaledTime:F2}: BOOT STING ({why}): one deep bell toll (hum 98 Hz, nominal 392 Hz, ~9 s), " +
-                  $"about -1 dBFS before MASTER {Master * 100f:F0}%; {OsLine()}. If the player hears nothing now, the headset's own output " +
+                  $"about -4.5 dBFS before MASTER {Master * 100f:F0}%; {OsLine()}. If the player hears nothing now, the headset's own output " +
                   "is at fault (system volume, the output device), not the game's mix");
     }
 
@@ -157,6 +158,9 @@ public class GoliathAudio : MonoBehaviour
             firstFrame = false;
             // a launch whose first frame ran long after the process started (the headset asleep at launch)
             if (!interactiveAtLaunch || real > 15f) Due(real, $"the first frame ran {real:F0} s after launch{(interactiveAtLaunch ? "" : " (the headset was asleep)")}");
+            // brief 58 (57's known issue 1): ALWAYS rebuild once just after boot. A stream opened while the op was 'ignore'
+            // stays muted with nothing to trigger a heal when the first frame comes on time; one rebuild costs ~60 ms.
+            else Due(real, "the boot (one unconditional rebuild: a stream opened while PLAY_AUDIO was 'ignore' never un-mutes)");
         }
         else if (lastFrameReal >= 0f && real - lastFrameReal > 2f) Due(real, $"a {real - lastFrameReal:F1} s gap between frames (suspended)");
         lastFrameReal = real;
@@ -239,7 +243,11 @@ public class GoliathAudio : MonoBehaviour
         Debug.Log($"[GOLIATH audio] t={now:F2}: HEAL #{heals}: the output stream rebuilt ({healWhy}): Reset {(ok ? "ok" : "PARTIAL")} in " +
                   $"{(Time.realtimeSinceStartup - t0) * 1000f:F0} ms, {AudioSettings.outputSampleRate} Hz; {OsLine()}");
         healWhy = null;
+        // brief 58: a Reset stops every source: a boot sting cut by the boot rebuild rings again
+        if (stung && now - stungAt < 4f) { music.Sting(); Debug.Log($"[GOLIATH audio] t={now:F2}: the boot sting rings again after the rebuild"); }
     }
+
+    float stungAt = -10f;
 
     void OnConfigChanged(bool deviceWasChanged)
     {

@@ -273,8 +273,8 @@ public class GoliathMusic : MonoBehaviour
                     if (stingPh[p] > 1f) stingPh[p] -= 1f;
                     st += Sin(stingPh[p]) * StingAmp[p] * Mathf.Exp(-stingAge / StingTau[p]);
                 }
-                st *= 0.36f * Mathf.Min(1f, stingAge * 600f);
-                if (stingAge < 0.02f) st += Noise() * 0.35f * (1f - stingAge / 0.02f); // the clapper's strike
+                st *= 0.24f * Mathf.Min(1f, stingAge * 600f); // brief 58: tamed 3.5 dB (57's peaked 0 dBFS over the first narration)
+                if (stingAge < 0.02f) st += Noise() * 0.24f * (1f - stingAge / 0.02f); // the clapper's strike
                 stingAge += dt;
                 if (stingAge > 9f) stingAge = -1f;
             }

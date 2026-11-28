@@ -356,6 +356,19 @@ public class GhostFactory : MonoBehaviour
     public Material UnlitMaterial => unlitMaterial;
     public Vector3 HeadLocal { get; private set; }
     public Vector3 HeadForwardLocal { get; private set; } = Vector3.forward;
+    /// <summary>Brief 58, orientation pinning: the play frame's reference forward (tracking-space pinned, PlayFrame), flat,
+    /// horde-local; the head's flat forward until the frame is derived. The Director's front arc and the troop lane use it.</summary>
+    public Vector3 FrameForwardLocal
+    {
+        get
+        {
+            if (!PlayFrame.Valid || horde == null) return HeadForwardLocal;
+            Vector3 f = horde.InverseTransformDirection(PlayFrame.Forward);
+            f.y = 0f;
+            return f.sqrMagnitude > 1e-6f ? f.normalized : HeadForwardLocal;
+        }
+    }
+    public Vector3 FrameForwardWorld => PlayFrame.Valid ? PlayFrame.Forward : HeadForwardWorld;
     public bool HasCrawler => Find("crawler") != null;
     public float CrawlerShare => crawlerShare;
     public float CrawlerReachM => ReachM * crawlerReachShare;

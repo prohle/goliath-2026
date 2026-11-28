@@ -109,6 +109,13 @@ public class FrameStats : MonoBehaviour
                     GhostArgue ga = GetComponent<GhostArgue>();
                     if (ga != null) StartCoroutine(ga.Soak());
                 }
+                // Brief 58: -e goliath_vad 1: ten recorded phrases at the founder's -58.9 dBFS through the real VAD and whisper
+                string vad = intent.Call<string>("getStringExtra", "goliath_vad");
+                if (!string.IsNullOrEmpty(vad))
+                {
+                    GhostArgue ga = GetComponent<GhostArgue>();
+                    if (ga != null) StartCoroutine(ga.SoakVad());
+                }
                 // Brief 40: -e goliath_b40 1: 20 synthetic reaches, the floor-clamp audit, the glass crawl, the pause, the peel
                 string b40 = intent.Call<string>("getStringExtra", "goliath_b40");
                 if (!string.IsNullOrEmpty(b40))

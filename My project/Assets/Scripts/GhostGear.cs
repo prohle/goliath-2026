@@ -366,8 +366,11 @@ public class GhostGear : MonoBehaviour
 
     // ---------------------------------------------------------------- the cog
 
+    /// <summary>Brief 58: the cog's place in the play frame (PlayFrame: tracking-space pinned, hand height): LEFT,
+    /// ahead and out to the side, within arm's reach. Before the frame is derived: the head, as brief 51 did.</summary>
     Vector3 AnchorFor(Transform head)
     {
+        if (PlayFrame.Valid) return PlayFrame.At(CogAhead, -CogSide, CogUp);
         Vector3 fwd = head.forward;
         fwd.y = 0f;
         fwd = fwd.sqrMagnitude > 1e-6f ? fwd.normalized : Vector3.forward;
@@ -375,21 +378,41 @@ public class GhostGear : MonoBehaviour
         return head.position + fwd * CogAnchorOffset.x - right * CogAnchorOffset.y + Vector3.down * CogAnchorOffset.z;
     }
 
+    const float CogAhead = 0.36f, CogSide = 0.30f, CogUp = 0.06f;
+
     void PlaceCog(Transform head)
     {
         if (!placed)
         {
             placed = true;
             cogAt = AnchorFor(head);
-            Vector3 af = head.forward;
+            crossAt = PlayFrame.Valid ? PlayFrame.At(CrossAhead, CrossSide, CrossUp) : cogAt + Vector3.down * 0.11f;
+            Vector3 af = PlayFrame.Valid ? PlayFrame.Forward : head.forward;
             af.y = 0f;
             anchorFwd = af.sqrMagnitude > 1e-6f ? af.normalized : Vector3.forward;
-            Debug.Log($"[GOLIATH gear] the cog is anchored in the world {CogAnchorOffset.x * 100f:F0} cm ahead, {CogAnchorOffset.y * 100f:F0} cm left, " +
-                      $"{CogAnchorOffset.z * 100f:F0} cm under the eyes, at {cogAt.ToString("F2")}; poke it with a fingertip, or pinch-hold its rim to move it");
+            PlayFrame.Rederived -= OnRederived;
+            PlayFrame.Rederived += OnRederived;
+            Debug.Log($"[GOLIATH gear] the cog is anchored at hand height on the LEFT of the play frame ({CogAhead * 100f:F0} cm ahead, " +
+                      $"{CogSide * 100f:F0} cm left, y {cogAt.y:F2} = hand height {PlayFrame.HandY:F2} + {CogUp * 100f:F0} cm, frame derived {PlayFrame.Valid}) " +
+                      $"at {cogAt.ToString("F2")}, {Vector3.Distance(head.position, cogAt):F2} m from the eye; poke it with a fingertip, or pinch-hold its rim to move it");
         }
         // brief 51: no recall, no glide: it never wanders on its own (brief 48's look-away recall moved it on every turn)
         cog.position = cogAt;
     }
+
+    /// <summary>Brief 58: an OS recenter re-derived the play frame: the cog (and the rack under it) keeps its place round the player.</summary>
+    void OnRederived()
+    {
+        Vector3 was = cogAt;
+        cogAt = PlayFrame.Carry(cogAt);
+        crossAt = PlayFrame.Carry(crossAt);
+        anchorFwd = Quaternion.Euler(0f, PlayFrame.CarryYawDeg, 0f) * anchorFwd;
+        if (open && panel != null) panel.position += cogAt - was;
+        if (cog != null) cog.position = cogAt;
+        Debug.Log($"[GOLIATH recenter] the gear is carried from {was.ToString("F2")} to {cogAt.ToString("F2")} (the frame turned {PlayFrame.CarryYawDeg:F0} deg)");
+    }
+
+    void OnDestroy() => PlayFrame.Rederived -= OnRederived;
 
     /// <summary>Brief 51: the anchor's facing (the player's forward at launch), for the ward rack beside the cog.</summary>
     Vector3 anchorFwd = Vector3.forward;
@@ -399,16 +422,20 @@ public class GhostGear : MonoBehaviour
     public bool Anchored => placed;
     public Vector3 CogAt => cogAt;
 
-    /// <summary>Brief 51: the ward rack's two slots, under the cog toward the player's centre line: the garlic then the cross.</summary>
+    /// <summary>Brief 58, the hand-level layout: the garlic's slot hangs under the cog on the LEFT (it follows the gear
+    /// when the player moves it); the cross's slot is on the RIGHT, at hand height, in the play frame.</summary>
     public bool RackSlots(out Vector3 garlic, out Vector3 cross, out float yawDeg)
     {
         Vector3 right = Vector3.Cross(Vector3.up, anchorFwd);
-        Vector3 basePt = cogAt + Vector3.down * 0.11f + right * 0.05f;
-        garlic = basePt - right * 0.045f;
-        cross = basePt + right * 0.045f;
+        garlic = cogAt + Vector3.down * 0.11f + right * 0.02f;
+        cross = crossAt;
         yawDeg = Mathf.Atan2(anchorFwd.x, anchorFwd.z) * Mathf.Rad2Deg;
         return placed;
     }
+
+    /// <summary>Brief 58: the cross rack's place, RIGHT, hand height (mirror of the cog, a little lower).</summary>
+    Vector3 crossAt;
+    public const float CrossAhead = 0.34f, CrossSide = 0.34f, CrossUp = -0.05f;
 
     void ToggleFromCog(Vector3 at, string who)
     {
@@ -449,7 +476,7 @@ public class GhostGear : MonoBehaviour
             if (hands[i].Tracked) anyTracked = true;
         }
 
-        bool cogOn = anyTracked || placed || Time.timeSinceLevelLoad > 1.5f; // brief 51: anchored at launch (the rack lives under it)
+        bool cogOn = placed || PlayFrame.Valid; // brief 58: anchored once the play frame is derived (a trustworthy head pose, never a pre-tracking one)
         if (cog.gameObject.activeSelf != cogOn) cog.gameObject.SetActive(cogOn);
         if (cogOn)
         {

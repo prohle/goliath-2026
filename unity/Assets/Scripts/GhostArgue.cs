@@ -27,16 +27,16 @@ public class GhostArgue : MonoBehaviour
 {
     [Header("VAD (16 kHz, 20 ms frames)")]
     [Tooltip("Speech when a frame's RMS is over this many times the tracked noise floor...")]
-    [SerializeField] float startK = 3.2f;
+    [SerializeField] float startK = 2.2f; // brief 58: 3.2 never opened on the Quest mic's quiet capture
     [Tooltip("...and over this absolute RMS.")]
-    [SerializeField] float minRms = 0.006f;
+    [SerializeField] float minRms = 0.00015f; // brief 58: -76 dBFS (was 0.006 = -44 dBFS: the founder's voice peaks near -59 dBFS on this mic)
     [Tooltip("This much quiet ends the phrase.")]
     [SerializeField] float endSilenceS = 1f;
     [SerializeField] float minVoicedS = 0.25f;
     [SerializeField] float maxPhraseS = 8f;
     [SerializeField] float prerollS = 0.3f;
     [Tooltip("While the ghost speaks, the mic hears it: a phrase must be this loud to start (half duplex).")]
-    [SerializeField] float echoRms = 0.08f;
+    [SerializeField] float echoRms = 0.004f; // brief 58: the Quest capture drops the device's own playback (b43: -92 dBFS)
 
     [Header("The ear's energy (no STT)")]
     [Tooltip("A shout: RMS over this for shoutHoldS.")]
@@ -138,7 +138,7 @@ public class GhostArgue : MonoBehaviour
     readonly float[] frame = new float[Frame];
     int frameFill;
     readonly Queue<float> inject = new Queue<float>();
-    float noise = 0.004f;
+    float noise = 0.0005f; // brief 58: start near the Quest mic's real floor
     int voicedRun;
     bool inPhrase;
     readonly List<float> phrase = new List<float>(Rate * 8);
@@ -640,20 +640,24 @@ public class GhostArgue : MonoBehaviour
         float gate = Mathf.Max(noise * startK, minRms);
         if (echo && !inPhrase) gate = Mathf.Max(gate, echoRms);
         bool voiced = rms > gate;
-        if (!inPhrase && !voiced) noise = Mathf.Lerp(noise, Mathf.Max(rms, 1e-4f), 0.05f);
+        // brief 58: the floor also creeps up under a steady voiced level (a fan over the low gate must not hold a phrase open forever)
+        if (!inPhrase) noise = Mathf.Lerp(noise, Mathf.Max(rms, 1e-5f), voiced ? 0.002f : 0.05f);
         voicedRun = voiced ? voicedRun + 1 : 0;
 
         // 2. the voice's energy, at once: the shout
-        loudRun = rms > shoutRms ? loudRun + Frame / (float)Rate : 0f;
+        // brief 58: relative to the player's own speech level (the mic's gain is ~50 dB under the soak's broadcast level)
+        if (voiced) speechLevel = Mathf.Lerp(speechLevel, rms, 0.02f);
+        float shoutAt = Mathf.Min(shoutRms, Mathf.Max(0.004f, speechLevel * 8f));
+        loudRun = rms > shoutAt ? loudRun + Frame / (float)Rate : 0f;
         if (loudRun >= shoutHoldS) { loudRun = -10f; Shout(now, rms); }
-        if (rms <= shoutRms && loudRun < 0f) loudRun = 0f;
+        if (rms <= shoutAt && loudRun < 0f) loudRun = 0f;
 
         if (!inPhrase)
         {
             var copy = (float[])frame.Clone();
             preroll.Enqueue(copy);
             while (preroll.Count > Mathf.CeilToInt(prerollS * Rate / Frame)) preroll.Dequeue();
-            if (voicedRun >= 3 && talks.Count > 0)
+            if (voicedRun >= 3 && (talks.Count > 0 || vadSoak))
             {
                 inPhrase = true;
                 phrase.Clear();
@@ -682,15 +686,20 @@ public class GhostArgue : MonoBehaviour
         voicedRun = 0;
         // keep 0.25 s after the last voiced frame
         int keep = Mathf.Min(phrase.Count, Mathf.CeilToInt((dur - Mathf.Max(0f, now - lastVoiced - 0.25f)) * Rate));
-        if (ft == null) return;
-        if (ft.St == State.Hearing) ft.St = State.Idle;
+        if (ft != null && ft.St == State.Hearing) ft.St = State.Idle;
         if (voicedTotal < minVoicedS)
         {
-            Debug.Log($"[GOLIATH ear] t={now:F2}: VAD blip {voicedTotal:F2} s voiced, ignored (noise floor {Db(noise)})");
+            if (ft != null || vadSoak) Debug.Log($"[GOLIATH ear] t={now:F2}: VAD blip {voicedTotal:F2} s voiced, ignored (noise floor {Db(noise)})");
             return;
         }
         float[] pcm = new float[keep];
         phrase.CopyTo(0, pcm, 0, keep);
+        vadCloses++;
+        if (ft == null)
+        {
+            if (vadSoak) SoakHeard(pcm, now, lastVoiced, voicedTotal);
+            return;
+        }
         Heard(ft, pcm, now, lastVoiced, voicedTotal);
     }
 
@@ -735,6 +744,7 @@ public class GhostArgue : MonoBehaviour
         grab.SayLine(t.G, "<i>*leans in* tsss...</i>");
         if (factory.Voices != null) factory.Voices.Play(Sfx.Whoosh, t.G.Centre, 0.35f, 1.9f);
         int epoch = t.Epoch;
+        Normalize(pcm);
         ai.Transcribe(pcm, pcm.Length, (text, ms) =>
         {
             t.SttMs = ms;
@@ -1393,6 +1403,89 @@ public class GhostArgue : MonoBehaviour
                (t.St != State.Idle || t.Playing != null || t.Clips.Count > 0 || t.Pending > 0 || t.ReplyGen >= 0 || inject.Count > 0 || inPhrase))
             yield return null;
         yield return new WaitForSeconds(0.6f);
+    }
+
+    /// <summary>Brief 58: whisper gets the phrase at a sane level (the Quest mic hands over speech near -60 dBFS).</summary>
+    static void Normalize(float[] x)
+    {
+        float pk = 1e-6f;
+        for (int i = 0; i < x.Length; i++) pk = Mathf.Max(pk, Mathf.Abs(x[i]));
+        float g = Mathf.Min(0.5f / pk, 300f);
+        if (g <= 1f) return;
+        for (int i = 0; i < x.Length; i++) x[i] *= g;
+    }
+
+    // ---------------------------------------------------------------- brief 58: the VAD soak (-e goliath_vad 1)
+
+    bool vadSoak;
+    int vadCloses;
+    float speechLevel = 0.002f;
+    string soakHeard;
+
+    void SoakHeard(float[] pcm, float now, float lastVoicedAt, float voiced)
+    {
+        float pk = 0f;
+        for (int i = 0; i < pcm.Length; i++) pk = Mathf.Max(pk, Mathf.Abs(pcm[i]));
+        Debug.Log($"[GOLIATH ear] t={now:F2}: VAD phrase {pcm.Length / (float)Rate:F2} s ({voiced:F2} s voiced, peak {Db(pk)}, noise floor {Db(noise)}) " +
+                  $"closed {now - lastVoicedAt:F2} s after the last word (the VAD soak)");
+        Normalize(pcm);
+        ai.Transcribe(pcm, pcm.Length, (text, ms) => { soakHeard = text ?? ""; Debug.Log($"[GOLIATH ear] SOAK vad transcript \"{text}\" in {ms:F0} ms"); });
+    }
+
+    /// <summary>
+    /// Brief 58, the VAD gate at the founder's level: ten recorded phrases (the local TTS's own voice, the soak's
+    /// "player"), levelled to the 57 log's -58.9 dBFS speech peak, over a -80 dBFS noise floor, fed through the real VAD
+    /// at the real-time rate. Each must close as a phrase; each closed phrase goes through whisper. No ghost is needed.
+    /// </summary>
+    public IEnumerator SoakVad()
+    {
+        float t0 = Time.unscaledTime;
+        while (ai == null || !(ai.EarReady && ai.VoiceReady))
+        {
+            if (ai != null && ai.Failed || Time.unscaledTime - t0 > 120f) { Debug.Log("[GOLIATH ear] SOAK vad FAILED: the ear or the voice never came up"); yield break; }
+            yield return null;
+        }
+        soaking = true;
+        vadSoak = true;
+        string[] lines =
+        {
+            "Put me down, you ugly little ghost.", "What is your name?", "Why are you standing on my couch?",
+            "Stop crying, I am not going to hurt you.", "Where did you come from?", "Tell me about the cathedral.",
+            "You smell like an old basement.", "Are you afraid of the black hole?", "I will throw you out of the window.",
+            "Say something nice and I might let you go.",
+        };
+        float speechPeak = Mathf.Pow(10f, -58.9f / 20f);
+        int closed = 0, heard = 0;
+        var r = new System.Random(58);
+        for (int k = 0; k < lines.Length; k++)
+        {
+            float[] pcm = null;
+            bool done = false;
+            ai.Speak(lines[k], 0, 1f, (p, ms) => { pcm = p; done = true; });
+            float w0 = Time.unscaledTime;
+            while (!done && Time.unscaledTime - w0 < 20f) yield return null;
+            if (pcm == null) { Debug.Log($"[GOLIATH ear] SOAK vad {k + 1}/10: no recording (the voice failed)"); continue; }
+            float[] p16 = Resample(pcm, ai.VoiceRate, Rate);
+            Level(p16, speechPeak);
+            float floorAmp = 1e-4f * 1.732f; // uniform noise at -80 dBFS rms
+            for (int i = 0; i < p16.Length; i++) p16[i] += (float)(r.NextDouble() * 2.0 - 1.0) * floorAmp;
+            int before = vadCloses;
+            soakHeard = null;
+            for (int i = 0; i < (int)(1.5f * Rate); i++) inject.Enqueue((float)(r.NextDouble() * 2.0 - 1.0) * floorAmp);
+            foreach (float x in p16) inject.Enqueue(x);
+            for (int i = 0; i < (int)(1.8f * Rate); i++) inject.Enqueue((float)(r.NextDouble() * 2.0 - 1.0) * floorAmp);
+            float s0 = Time.unscaledTime;
+            while (Time.unscaledTime - s0 < p16.Length / (float)Rate + 4f && (vadCloses == before || soakHeard == null)) yield return null;
+            bool ok = vadCloses > before;
+            if (ok) closed++;
+            if (!string.IsNullOrWhiteSpace(soakHeard) && !soakHeard.StartsWith("[")) heard++;
+            Debug.Log($"[GOLIATH ear] SOAK vad {k + 1}/10: \"{lines[k]}\" at peak -58.9 dBFS: {(ok ? "the phrase CLOSED" : "NO phrase")} | heard \"{soakHeard}\"");
+            while (inject.Count > 0) yield return null;
+        }
+        vadSoak = false;
+        soaking = false;
+        Debug.Log($"[GOLIATH ear] SOAK vad {(closed == lines.Length ? "PASSED" : "FAILED")}: {closed}/{lines.Length} phrases closed at -58.9 dBFS peak over a -80 dBFS floor; " +
+                  $"{heard}/{lines.Length} transcribed to words (gate: {startK:F1} x the noise floor, never under {Db(minRms)})");
     }
 
     static void Level(float[] x, float peak)

@@ -117,11 +117,16 @@ public class Grave : MonoBehaviour
         if (state == State.Unplaced)
         {
             RoomScene room = factory.Room;
-            bool ready = room == null || room.Ready || room.NoScan || now - bootAt > 8f;
+            // brief 58: the black hole hangs at hand height on the RIGHT of the play frame, so it waits for the frame
+            bool ready = PlayFrame.Valid || now - bootAt > 15f;
             if (ready && now - bootAt > 3f && recognizer != null && recognizer.Head != null) Place();
             FrameCost.Add(FrameCost.Grave, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             return;
         }
+        // brief 58: the standing hole stays out of the opening's establishing shots
+        bool show = !StoryMode.Opening;
+        if (root != null && root.gameObject.activeSelf != show) root.gameObject.SetActive(show);
+        if (!show) { FrameCost.Add(FrameCost.Grave, System.Diagnostics.Stopwatch.GetTimestamp() - t0); return; }
         float dt = Time.deltaTime;
         Move(now);
         for (int i = 0; i < rings.Length; i++) rings[i].localRotation *= Quaternion.Euler(0f, -RingSpin[i] * Mathf.Rad2Deg * dt, 0f);
@@ -337,7 +342,7 @@ public class Grave : MonoBehaviour
             if (Time.unscaledTime - h.BornAt >= DrawnLifeS + CollapseS) continue;
             if (TakeAt(g, localP, h.Root.position, h.R, h.DiscY, "the DRAWN black hole")) return true;
         }
-        return Open && root != null && TakeAt(g, localP, root.position, R, discY, "the black hole");
+        return Open && root != null && root.gameObject.activeSelf && TakeAt(g, localP, root.position, R, discY, "the black hole");
     }
 
     /// <summary>Brief 51: one hole's capture (the standing and the drawn ones share it): the rendered disc is the rule.</summary>
@@ -411,6 +416,23 @@ public class Grave : MonoBehaviour
         float floor = factory.FloorY;
         Vector3 at = default;
         bool found = false;
+        if (PlayFrame.Valid)
+        {
+            // Brief 58 (the founder: "the blackhole and garlic and cross should be within reach hand level, right now, they
+            // are on the floor"): a level swirl in mid-air on the RIGHT, under hand height, within arm's reach. The capture
+            // rule is unchanged (the rendered disc's plane): a ghost let go over it falls onto the swirl and is taken.
+            at = PlayFrame.At(HoleAhead, HoleSide, HoleUp);
+            discY = at.y;
+            Where = "at hand height on your right";
+            Build(at);
+            state = State.Open;
+            PlayFrame.Rederived -= OnRederived;
+            PlayFrame.Rederived += OnRederived;
+            Debug.Log($"[GOLIATH grave] the BLACK HOLE opens at HAND HEIGHT on the RIGHT at {at.ToString("F3")} ({HoleAhead * 100f:F0} cm ahead, " +
+                      $"{HoleSide * 100f:F0} cm right, hand height {PlayFrame.HandY:F2} {HoleUp * 100f:+0;-0} cm; floor {floor:F2}, " +
+                      $"{at.y - floor:F2} m over it), {Vector3.Distance(eye, at):F2} m from the eye: rendered radius {R * 100f:F1} cm = the capture radius");
+            return;
+        }
         // Brief 35: the bare patch nearest the centre of the gaze; brief 48: 0.6-1.1 m out, within arm's reach
         Vector3 look = head.forward;
         float bestView = float.MaxValue;
@@ -444,6 +466,21 @@ public class Grave : MonoBehaviour
                   $"from the gaze, {Where}: rendered radius {R * 100f:F1} cm = the capture radius (horizon {0.42f * R * 100f:F1} cm), " +
                   $"the disc's plane at y {discY:F3} (floor {floor:F3})");
     }
+
+    const float HoleAhead = 0.50f, HoleSide = 0.18f, HoleUp = -0.15f;
+
+    /// <summary>Brief 58: an OS recenter re-derived the play frame: the hole keeps its place round the player.</summary>
+    void OnRederived()
+    {
+        if (root == null) return;
+        Vector3 was = root.position;
+        Vector3 to = PlayFrame.Carry(was);
+        root.position = to;
+        discY = to.y;
+        Debug.Log($"[GOLIATH recenter] the black hole is carried from {was.ToString("F2")} to {to.ToString("F2")}");
+    }
+
+    void OnDestroy() => PlayFrame.Rederived -= OnRederived;
 
     /// <summary>Flat, bare floor under the whole disc and its shadow: the centre and eight points round 1.25 R.</summary>
     bool Bare(Vector3 c, float floor, out float y)

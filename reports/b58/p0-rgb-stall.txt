@@ -1,0 +1,4 @@
+11-27 18:58:19.766   985  1005 W SyncBossFW: 10140812 [warning] {RGBT}: RGB stall 1/3: xvs +18, spi ok +36, spi txfull +0
+11-27 18:58:20.068   985  1005 W SyncBossFW: 10141114 [warning] {RGBT}: RGB stall 1/3: xvs +18, spi ok +36, spi txfull +0
+11-27 18:58:20.369   985  1005 W SyncBossFW: 10141415 [warning] {RGBT}: RGB stall 1/3: xvs +18, spi ok +36, spi txfull +0
+788
