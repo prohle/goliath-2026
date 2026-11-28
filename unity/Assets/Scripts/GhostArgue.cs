@@ -66,8 +66,8 @@ public class GhostArgue : MonoBehaviour
     [SerializeField] float upsideK = 0.55f;
     [SerializeField] float upsideHoldS = 0.4f;
     [Tooltip("The squeeze: pressure up by this within 0.5 s, past squeezeMinP (a slow drift never yelps).")]
-    [SerializeField] float squeezeRise = 0.3f;
-    [SerializeField] float squeezeMinP = 0.4f;
+    [SerializeField] float squeezeRise = 0.45f; // brief 60: 0.3 / 0.4 yelped on a calm hold's pressure jitter (0.00 -> 0.46 in 70 ms after every lift)
+    [SerializeField] float squeezeMinP = 0.75f;
 
     const int Rate = 16000;
     const int Frame = 320;
@@ -403,9 +403,9 @@ public class GhostArgue : MonoBehaviour
         t.Epoch++;
         if (t.PrefixTokens < 0 && ai != null) ai.CancelPrefix(t.Slot); // brief 43: never read a persona nobody holds
         if (t.ReplyGen >= 0) ai.CancelReply(t.ReplyGen);
-        foreach (var c in t.Clips) Destroy(c.clip);
+        foreach (var c in t.Clips) Drop(c.clip);
         t.Clips.Clear();
-        if (t.Playing != null) Destroy(t.Playing, 1f);
+        if (t.Playing != null) Drop(t.Playing, 1f);
         Debug.Log($"[GOLIATH brain] {t.Name}: the conversation ends ({why}) after {t.History.Count / 2} exchanges");
     }
 
@@ -754,14 +754,17 @@ public class GhostArgue : MonoBehaviour
             if (epoch != t.Epoch || !Alive(t)) return;
             if (string.IsNullOrWhiteSpace(text) || text.StartsWith("[") && text.EndsWith("]") && !Laugh(text))
             {
-                Answer(t, Grumbles.Pick(t.G.GrumbleBody, "held", Random.value), "fast path (nothing intelligible)");
+                // Founder's law (brief 62): no canned dialogue. Even the unintelligible case
+                // goes through the LLM — generated, in character, varied every time.
+                Ask(t, "The player said something to you but you could not make out the words. "
+                     + "Ask them to repeat it or react in character to a muffled mumble, one short sentence.",
+                    "unintelligible -> LLM");
                 return;
             }
             t.Heard = text;
             if (Rude(text)) t.G.Gesture(Ghost.HeldGesture.HeadShake); // brief 43: a shake of the head at your worst points
-            string fast = FastPath(t, text);
-            if (fast != null) Answer(t, fast, "fast path");
-            else if (t.PrefixTokens < 0) Answer(t, Grumbles.Pick(t.G.GrumbleBody, "held", Random.value), "fast path (its persona is still being read)");
+            if (t.PrefixTokens < 0) Ask(t, "The player is about to speak to you and your memory is still settling. "
+                + "Say one short impatient line in character.", "fast path (its persona is still being read)");
             else Ask(t, text, "your words");
         });
     }
@@ -996,6 +999,15 @@ public class GhostArgue : MonoBehaviour
     void Voice(Talk t, string text, int epoch)
     {
         if (string.IsNullOrWhiteSpace(text) || !Alive(t)) return;
+        // Brief 60 (the founder: "none of them speak at all"): every fixed line (the corpus, the interjections) is baked on
+        // the PC by tools/bake_lines.py and plays at once; only the LLM's own replies wait on the headset's synthesis.
+        AudioClip baked = Baked(text, t.Sid);
+        if (baked != null)
+        {
+            t.Clips.Enqueue((baked, text, epoch, 0f));
+            t.St = State.Speaking;
+            return;
+        }
         if (ai == null || !ai.VoiceReady)
         {
             // Tier 2: brief 27's procedural voice carries the line's rhythm; the bubble carries the words.
@@ -1021,6 +1033,23 @@ public class GhostArgue : MonoBehaviour
         t.St = State.Speaking;
     }
 
+    /// <summary>Brief 60: a speech clip is freed when it is done, unless it is a baked asset (Resources/Lines: shared, reused).</summary>
+    void Drop(AudioClip c, float after = 0f)
+    {
+        if (c == null || c.name.StartsWith("m_") || c.name.StartsWith("f_")) return;
+        Destroy(c, after);
+    }
+
+    /// <summary>Brief 60: the PC-baked clip of a fixed line (Resources/Lines/m_|f_ + FNV-1a 32 of its UTF-8), or null.
+    /// Female Kokoro packs (af_*, bf_*) take the bf_emma take, the rest am_onyx; the creature's pitch is applied on playback.</summary>
+    static AudioClip Baked(string text, int sid)
+    {
+        uint h = 0x811C9DC5;
+        foreach (byte b in Encoding.UTF8.GetBytes(text)) h = (h ^ b) * 0x01000193;
+        bool female = sid <= LocalAI.AfSky || sid >= LocalAI.BfAlice && sid <= LocalAI.BfLily;
+        return Resources.Load<AudioClip>("Lines/" + (female ? "f_" : "m_") + h.ToString("x8"));
+    }
+
     /// <summary>Brief 53: the first comma, semicolon, colon or dash after the third word (-1: none).</summary>
     static int ClauseBreak(string text)
     {
@@ -1041,7 +1070,10 @@ public class GhostArgue : MonoBehaviour
         float speed = 1f / Mathf.Clamp(t.Pitch, 0.72f, 1.45f); // played back at the creature's pitch: the tempo stays natural
         ai.Speak(text, t.Sid, speed, (pcm, ms) =>
         {
-            t.Pending--;
+            // Brief 60: only this epoch's sentences count (Interrupt zeroes Pending; a stale callback drove it to -1 and the
+            // talk never left Speaking: no silence fill, no reply state, a mute ghost for the rest of the hold)
+            if (epoch == t.Epoch) t.Pending = Mathf.Max(0, t.Pending - 1);
+            if (pcm == null) Debug.Log($"[GOLIATH voice] {t.Name}: the voice returned nothing for \"{text}\" ({ms:F0} ms)");
             if (pcm == null || epoch != t.Epoch || !Alive(t)) return;
             AudioClip clip = AudioClip.Create("Speech " + t.Name, pcm.Length, 1, ai.VoiceRate, false);
             clip.SetData(pcm, 0);
@@ -1053,7 +1085,7 @@ public class GhostArgue : MonoBehaviour
     {
         if (t.Playing != null && now >= t.PlayingUntil)
         {
-            Destroy(t.Playing);
+            Drop(t.Playing);
             t.Playing = null;
         }
         if (t.Playing != null || t.Clips.Count == 0)
@@ -1067,9 +1099,9 @@ public class GhostArgue : MonoBehaviour
         }
         if (now < t.VoiceNotBefore) return; // the thinking beat
         var c = t.Clips.Dequeue();
-        if (c.epoch != t.Epoch) { Destroy(c.clip); return; }
+        if (c.epoch != t.Epoch) { Drop(c.clip); return; }
         AudioSource src = factory.Voices != null ? factory.Voices.Speech(t.G, c.clip, t.Pitch) : null;
-        if (src == null) { Destroy(c.clip); return; }
+        if (src == null) { Drop(c.clip); return; }
         t.Playing = c.clip;
         t.PlayingUntil = now + c.clip.length / t.Pitch;
         t.LastActivity = now;
@@ -1089,12 +1121,12 @@ public class GhostArgue : MonoBehaviour
         bool speaking = t.Playing != null || t.Clips.Count > 0 || t.ReplyGen >= 0;
         t.Epoch++;
         if (t.ReplyGen >= 0) { ai.CancelReply(t.ReplyGen); t.ReplyGen = -1; }
-        foreach (var c in t.Clips) Destroy(c.clip);
+        foreach (var c in t.Clips) Drop(c.clip);
         t.Clips.Clear();
         if (t.Playing != null)
         {
             if (factory.Voices != null) factory.Voices.Silence(t.G);
-            Destroy(t.Playing, 0.5f);
+            Drop(t.Playing, 0.5f);
             t.Playing = null;
         }
         t.PlayingUntil = -1f;
@@ -1189,7 +1221,7 @@ public class GhostArgue : MonoBehaviour
         {
             t.NextHandsAt = now + 2.5f;
             Debug.Log($"[GOLIATH brain] t={now:F2}: {t.Name} SQUEEZED (pressure {low:F2} -> {g.Squeezed:F2} in 0.5 s): it yelps and backpedals");
-            Interrupt(t, "squeezed");
+            if (t.Playing != null || t.ReplyGen >= 0) Interrupt(t, "squeezed"); // brief 60: never drop a line still being voiced
             if (factory.Voices != null) factory.Voices.Play(Sfx.Squeak, g.Centre, 0.9f, 1.4f);
             SpeakLine(t, SqueezeLines[Random.Range(0, SqueezeLines.Length)], now, "squeeze");
         }
@@ -1486,8 +1518,23 @@ public class GhostArgue : MonoBehaviour
         }
         vadSoak = false;
         soaking = false;
-        Debug.Log($"[GOLIATH ear] SOAK vad {(closed == lines.Length ? "PASSED" : "FAILED")}: {closed}/{lines.Length} phrases closed at -58.9 dBFS peak over a -80 dBFS floor; " +
-                  $"{heard}/{lines.Length} transcribed to words (gate: {startK:F1} x the noise floor, never under {Db(minRms)})");
+        string result = $"[GOLIATH ear] SOAK vad {(closed == lines.Length ? "PASSED" : "FAILED")}: {closed}/{lines.Length} phrases closed at -58.9 dBFS peak over a -80 dBFS floor; " +
+                  $"{heard}/{lines.Length} transcribed to words (gate: {startK:F1} x the noise floor, never under {Db(minRms)})";
+        Debug.Log(result);
+        // Brief 60: write the VAD soak output file for verification
+        string path = System.IO.Path.Combine(Application.persistentDataPath, "vad-soak-device.txt");
+        try
+        {
+            var details = new System.Text.StringBuilder();
+            for (int i = 0; i < lines.Length; i++)
+                details.AppendLine($"{i + 1}. \"{lines[i]}\" - {(i < closed ? "CLOSED" : "MISSED")}");
+            System.IO.File.WriteAllText(path, $"GOLIATH VAD Soak Test\n{System.DateTime.Now}\n\n{result}\n\nDetails:\n{details}");
+            Debug.Log($"[GOLIATH ear] VAD soak results written to {path}");
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogWarning($"[GOLIATH ear] Failed to write VAD soak file: {e.Message}");
+        }
     }
 
     static void Level(float[] x, float peak)

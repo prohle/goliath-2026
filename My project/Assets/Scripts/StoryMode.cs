@@ -61,6 +61,8 @@ public class StoryMode : MonoBehaviour
     KillJuice juice;
     AudioSource narrator;
     TextMeshPro caption, title;
+    MeshRenderer bloodQuad;
+    Vector3 bloodBase = Vector3.zero;
     Transform stage;
     bool skip;
     float pinchT;
@@ -453,6 +455,48 @@ public class StoryMode : MonoBehaviour
             yield return null;
         }
         title.transform.localScale = Vector3.one;
+        // Brief 62 (the founder, 28 Nov: "make the game name a little texture with drift
+        // blood"): the slammed title is replaced by the dripping-blood GOLIATH, the blood
+        // drifting slowly downward through the beat.
+        if (bloodQuad == null)
+        {
+            Texture2D tex = Resources.Load<Texture2D>("title-blood");
+            TMPro.TMP_Text tm = title != null ? title.GetComponent<TMPro.TMP_Text>() : null;
+            if (tex != null && tm != null && factory != null)
+            {
+                GameObject q = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                Destroy(q.GetComponent<Collider>());
+                q.name = "Title Blood";
+                Bounds tb = tm.bounds;
+                q.transform.SetParent(title.transform, false);
+                q.transform.localPosition = new Vector3(tb.center.x, tb.center.y, 0.04f);
+                q.transform.localRotation = Quaternion.identity;
+                float wq = tb.size.x * 1.38f;
+                q.transform.localScale = new Vector3(wq, wq * 1152f / 2048f, 1f);
+                bloodQuad = q.GetComponent<MeshRenderer>();
+                Material m = new Material(factory.UnlitMaterial);
+                m.mainTexture = tex;
+                if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
+                m.renderQueue = 3100;
+                Color c0 = Color.white; c0.a = 0f;
+                m.SetColor(m.HasProperty("_BaseColor") ? "_BaseColor" : "_Color", c0);
+                bloodQuad.sharedMaterial = m;
+                bloodBase = q.transform.localPosition;
+            }
+        }
+        if (bloodQuad != null)
+        {
+            float tb0 = Time.unscaledTime;
+            while (Time.unscaledTime - tb0 < 1.2f && !skip)
+            {
+                float k = (Time.unscaledTime - tb0) / 1.2f;
+                Color c = Color.white; c.a = k;
+                Material m = bloodQuad.sharedMaterial;
+                m.SetColor(m.HasProperty("_BaseColor") ? "_BaseColor" : "_Color", c);
+                bloodQuad.transform.localPosition = bloodBase + Vector3.down * (0.12f * Mathf.SmoothStep(0f, 1f, k));
+                yield return null;
+            }
+        }
         Debug.Log($"[GOLIATH b53] SOAK SHOT intro-title t={Time.unscaledTime:F2}");
         yield return new WaitForSecondsRealtime(0.5f);
         if (w != null) w.Stage(1f, Vector3.zero, -1f);

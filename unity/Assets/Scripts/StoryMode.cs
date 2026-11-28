@@ -61,6 +61,8 @@ public class StoryMode : MonoBehaviour
     KillJuice juice;
     AudioSource narrator;
     TextMeshPro caption, title;
+    MeshRenderer bloodQuad;
+    Vector3 bloodBase = Vector3.zero;
     Transform stage;
     bool skip;
     float pinchT;
@@ -103,7 +105,8 @@ public class StoryMode : MonoBehaviour
         BootIntro = boot;
         Opening = boot;
         if (boot) CombatDirector.Hold = true; // no lure tears into the room in the 2.5 s before the opening takes the eyes
-        Debug.Log(boot ? $"[GOLIATH intro] the boot opens on the intro ({bootWhy}; {(PlayerPrefs.GetInt(SeenKey, 0) == 1 ? "seen before: skippable by a pinch after 1 s" : "FIRST LAUNCH: unskipped")})"
+        // Brief 60: every cold start plays the intro (skippable after 1s) to answer "what need to be done, how many place will this games offer"
+        Debug.Log(boot ? $"[GOLIATH intro] the boot opens on the intro ({bootWhy}; skippable by a pinch after 1 s)"
                        : $"[GOLIATH intro] the boot skips the intro ({bootWhy})");
     }
 
@@ -198,11 +201,11 @@ public class StoryMode : MonoBehaviour
         storyAfter = story;
         Active = story;
         Opening = true;
-        bool seen = PlayerPrefs.GetInt(SeenKey, 0) == 1;
-        skippable = seen;
+        // Brief 60: every cold start is skippable after 1s to let the player jump in
+        skippable = true;
         Debug.Log(story ? $"[GOLIATH story] t={Time.unscaledTime:F2}: STORY MODE begins ({why}): the intro, the cathedral, the Bone Baron"
                         : $"[GOLIATH intro] t={Time.unscaledTime:F2}: THE OPENING begins ({why}): the cathedral, the narrator, the mission, then the player's room; " +
-                          (seen ? "skippable (any pinch, after 1 s)" : "first launch: UNSKIPPED"));
+                          "skippable (any pinch, after 1 s)");
         StartCoroutine(Intro());
     }
 
@@ -368,6 +371,9 @@ public class StoryMode : MonoBehaviour
         if (column != null) StageSink(column);
         Say("intro_08", "Eradicate every ghost in this cathedral, and the dead will rest for good.");
         yield return Wait(7f);
+        // Brief 60 (the founder: "how many place will this games offer?"): the narration says it plainly
+        float places = Say("intro_08b", "This game offers you two places. The cathedral, where the story is. And your own room, where the dead never stop coming.");
+        yield return Wait(places + 0.6f);
         // 9 (52-57 s): GOLIATH slams in
         if (!skip) yield return Title();
         // 10 (57-61 s): grab one
@@ -449,6 +455,48 @@ public class StoryMode : MonoBehaviour
             yield return null;
         }
         title.transform.localScale = Vector3.one;
+        // Brief 62 (the founder, 28 Nov: "make the game name a little texture with drift
+        // blood"): the slammed title is replaced by the dripping-blood GOLIATH, the blood
+        // drifting slowly downward through the beat.
+        if (bloodQuad == null)
+        {
+            Texture2D tex = Resources.Load<Texture2D>("title-blood");
+            TMPro.TMP_Text tm = title != null ? title.GetComponent<TMPro.TMP_Text>() : null;
+            if (tex != null && tm != null && factory != null)
+            {
+                GameObject q = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                Destroy(q.GetComponent<Collider>());
+                q.name = "Title Blood";
+                Bounds tb = tm.bounds;
+                q.transform.SetParent(title.transform, false);
+                q.transform.localPosition = new Vector3(tb.center.x, tb.center.y, 0.04f);
+                q.transform.localRotation = Quaternion.identity;
+                float wq = tb.size.x * 1.38f;
+                q.transform.localScale = new Vector3(wq, wq * 1152f / 2048f, 1f);
+                bloodQuad = q.GetComponent<MeshRenderer>();
+                Material m = new Material(factory.UnlitMaterial);
+                m.mainTexture = tex;
+                if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
+                m.renderQueue = 3100;
+                Color c0 = Color.white; c0.a = 0f;
+                m.SetColor(m.HasProperty("_BaseColor") ? "_BaseColor" : "_Color", c0);
+                bloodQuad.sharedMaterial = m;
+                bloodBase = q.transform.localPosition;
+            }
+        }
+        if (bloodQuad != null)
+        {
+            float tb0 = Time.unscaledTime;
+            while (Time.unscaledTime - tb0 < 1.2f && !skip)
+            {
+                float k = (Time.unscaledTime - tb0) / 1.2f;
+                Color c = Color.white; c.a = k;
+                Material m = bloodQuad.sharedMaterial;
+                m.SetColor(m.HasProperty("_BaseColor") ? "_BaseColor" : "_Color", c);
+                bloodQuad.transform.localPosition = bloodBase + Vector3.down * (0.12f * Mathf.SmoothStep(0f, 1f, k));
+                yield return null;
+            }
+        }
         Debug.Log($"[GOLIATH b53] SOAK SHOT intro-title t={Time.unscaledTime:F2}");
         yield return new WaitForSecondsRealtime(0.5f);
         if (w != null) w.Stage(1f, Vector3.zero, -1f);

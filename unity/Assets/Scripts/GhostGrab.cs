@@ -74,7 +74,7 @@ public class GhostGrab : MonoBehaviour
     [SerializeField] float magnetExtraM = 0.15f;
     [SerializeField] float magnetConeDeg = 40f;
     [SerializeField] float magnetNearM = 0.15f;
-    [SerializeField] float magnetSnapMaxS = 0.26f;
+    [SerializeField] float magnetSnapMaxS = 0.45f;
     [Header("Brief 43: the grasp at the face (the founder: \"i cant grasp it, recalculate grasp ability\")")]
     [Tooltip("A ghost this close to the eye is taken when the pinch covers it AS SEEN: the angle between it and the pinch point " +
              "from the eye, less its own angular radius, under sightConeDeg, whatever the depth of the fingers (short of it, past it, beside it).")]
@@ -97,8 +97,8 @@ public class GhostGrab : MonoBehaviour
     [Tooltip("Brief 31: ...and the curl closed at least this much within squishRateS (a crush, not a settling grip).")]
     [SerializeField] float squishRateM = 0.02f;
     [SerializeField] float squishRateS = 0.25f;
-    [Tooltip("Brief 34: a pinch-squeeze squishes when the gap closes at least this share of the hold's own baseline...")]
-    [SerializeField] float squeezeCloseK = 0.4f;
+    [Tooltip("Brief 34, 60: a pinch-squeeze squishes when the gap closes at least this share of the hold's own baseline...")]
+    [SerializeField] float squeezeCloseK = 0.65f;
     [Tooltip("...within this window (the 60 s soak's drift is an order of magnitude slower)...")]
     [SerializeField] float squeezeWindowS = 0.4f;
     [Tooltip("...landing near full contact: under max(this, 30% of the baseline), for two frames running.")]
@@ -663,7 +663,11 @@ public class GhostGrab : MonoBehaviour
         if (game != null) game.OnGrab(g);
     }
 
-    float PopSep(Ghost g, float sep0) => Mathf.Max(pullApartK * g.HeightM, sep0 + 0.5f * g.HeightM);
+    // Brief 60 (the founder: "while i grasp it and not doing anything, the ghost still got pop"): the second hand's
+    // approach tore an 11 cm ghost after 1.5 cm of drift (tears at sep0 + half of a 3 cm body). A tear now needs the
+    // hands pulled at least pullApartMinM further apart than where the second one took hold: a deliberate pull.
+    const float pullApartMinM = 0.15f;
+    float PopSep(Ghost g, float sep0) => Mathf.Max(pullApartK * g.HeightM, sep0 + Mathf.Max(0.5f * g.HeightM, pullApartMinM));
 
     /// <summary>Every held frame: follow the hand (or both hands), watch for the squish and the tear.</summary>
     void Hold(HandState h, float now, float strength)
@@ -762,7 +766,10 @@ public class GhostGrab : MonoBehaviour
                 KillHeld(g, true);
                 return;
             }
-            bool squeeze = h.GapN > 0 && baseGap >= 0.006f && closedK >= squeezeCloseK && h.ContactFrames >= 2;
+            // Brief 60: the PINCH-SQUEEZE kill is gone. The founder's calm hold of Saint Lazarus Mags died after 5.3 s on
+            // "closed 43% (0.5 cm)": 5 mm of fingertip jitter on a 1.3 cm pinch. A pinch cannot squeeze deeper than its
+            // own jitter, so the squish is the fist (closing the whole hand round it) and nothing else: a calm hold never kills.
+            bool squeeze = false && h.GapN > 0 && baseGap >= 0.006f && closedK >= squeezeCloseK && h.ContactFrames >= 2;
             if (squeeze)
             {
                 Debug.Log($"[GOLIATH squeeze] {Side(h)} t={now:F2}: SQUISH {g.name} by PINCH-SQUEEZE after {heldFor:F1} s held: " +

@@ -30,6 +30,9 @@ public class LocalAI : MonoBehaviour
     public const string Dir = "ai";
     public const string Manifest = "manifest.txt";
     public const string EarModel = "whisper/ggml-tiny.en-q8_0.bin";
+    // Brief 61: swap to Qwen 0.5B for faster response (the 1.5B was too slow on the Quest CPU)
+    public const string BrainModel05B = "llm/qwen2.5-0.5b-instruct-q4_k_m.gguf";
+    public const string BrainModel15B = "llm/qwen2.5-1.5b-instruct-q4_k_m.gguf";
     public const string TtsModel = "tts/en_US-libritts_r-medium.onnx";
     public const string TtsTokens = "tts/tokens.txt";
     public const string TtsEspeak = "tts/espeak-ng-data";
@@ -160,7 +163,12 @@ public class LocalAI : MonoBehaviour
             int sp = line.LastIndexOf(' ');
             if (sp <= 0 || !long.TryParse(line.Substring(sp + 1), out long size)) continue;
             string rel = line.Substring(0, sp);
-            if (rel.StartsWith("llm/") && rel.EndsWith(".gguf")) BrainModel = rel;
+            // Brief 61: prefer 0.5B (faster), fall back to 1.5B
+            if (rel.StartsWith("llm/") && rel.EndsWith(".gguf"))
+            {
+                if (string.IsNullOrEmpty(BrainModel)) BrainModel = rel;
+                if (rel.Contains("0.5b")) BrainModel = rel;
+            }
             string to = Path.Combine(dst, rel);
             if (File.Exists(to) && new FileInfo(to).Length == size)
             {
@@ -288,8 +296,8 @@ public class LocalAI : MonoBehaviour
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             if (gen != replyGen) return;
-            int fed = zf != null ? Native.brain_reply(zf, slot, 1, temperature, 0.95f, 40, 1.15f, maxTokens, seed, nice) : -3;
-            if (fed == -3) fed = Native.brain_reply(z, slot, 0, temperature, 0.95f, 40, 1.15f, maxTokens, seed, nice);
+            int fed = zf != null ? Native.brain_reply(zf, slot, 1, temperature, 0.95f, 40, 1.28f, maxTokens, seed, nice) : -3;
+            if (fed == -3) fed = Native.brain_reply(z, slot, 0, temperature, 0.95f, 40, 1.28f, maxTokens, seed, nice);
             if (fed < 0)
             {
                 Post(() => done(null, fed, 0f, sw.ElapsedMilliseconds, false));
@@ -363,31 +371,55 @@ public class LocalAI : MonoBehaviour
     public int NarratorSid => Kokoro ? NarratorKokoro : NarratorPiper % Mathf.Max(Speakers, 1);
 
     /// <summary>Brief 50's per-theme families, deepest first: a theme's creatures share a family, size picks within it
-    /// (the biggest the deepest). The per-creature pitch and filters still layer on top.</summary>
-    public static readonly Dictionary<string, int[]> ThemePacks = new Dictionary<string, int[]>
+    /// (the biggest the deepest). The per-creature pitch and filters still layer on top.
+    /// Brief 61: separate male/female families for gender-matched voices.</summary>
+    public static readonly Dictionary<string, int[]> ThemePacksMale = new Dictionary<string, int[]>
     {
         { "The Drowned", new[] { AmOnyx, BmGeorge, AmFenrir } },        // a gurgle on the bass packs
         { "The Hanged", new[] { BmLewis, AmEcho, BmDaniel } },          // strangled, hollow
-        { "The Plague-Dead", new[] { BmDaniel, AmEric, BfAlice } },     // feverish, clipped
-        { "The Dismembered", new[] { AmPuck, AmLiam, AfNova } },        // manic
-        { "The Buried Alive", new[] { AmAdam, BmFable, BfIsabella } },  // muffled, desperate
-        { "The Burned", new[] { AmFenrir, AmMichael, AfNova } },        // rasping
+        { "The Plague-Dead", new[] { BmDaniel, AmEric, AmAdam } },      // feverish, clipped
+        { "The Dismembered", new[] { AmPuck, AmLiam, AmEcho } },        // manic
+        { "The Buried Alive", new[] { AmAdam, BmFable, AmMichael } },   // muffled, desperate
+        { "The Burned", new[] { AmFenrir, AmMichael, AmEric } },        // rasping
+        { "The Starved", new[] { AmEcho, AmAdam, AmLiam } },            // hollow, weak
+        { "The Anatomised", new[] { BmFable, AmEcho, AmMichael } },     // clinical
+        { "The Frozen", new[] { AmLiam, AmAdam, BmDaniel } },           // brittle, clear
+        { "The Grand Dead", new[] { BmGeorge, BmLewis, AmOnyx, AmFenrir } }, // the aristocrats
+    };
+
+    public static readonly Dictionary<string, int[]> ThemePacksFemale = new Dictionary<string, int[]>
+    {
+        { "The Drowned", new[] { AfSarah, BfAlice, AfNova } },          // darker female voices
+        { "The Hanged", new[] { BfLily, AfRiver, BfEmma } },            // hollow, strained
+        { "The Plague-Dead", new[] { BfAlice, AfNova, AfSarah } },      // feverish
+        { "The Dismembered", new[] { AfNova, AfSky, AfRiver } },        // manic, broken
+        { "The Buried Alive", new[] { AfSky, BfIsabella, AfNicole } },  // muffled, desperate
+        { "The Burned", new[] { AfSarah, AfNova, AfRiver } },           // rasping
         { "The Starved", new[] { AfSky, AfNicole, BfLily } },           // the breathy, whispering packs
-        { "The Anatomised", new[] { BmFable, AmEcho, AfSarah } },       // clinical
+        { "The Anatomised", new[] { BfEmma, AfSarah, AfRiver } },       // clinical
         { "The Frozen", new[] { BfEmma, AfRiver, BfLily } },            // brittle, clear
-        { "The Grand Dead", new[] { BmGeorge, BmLewis, AmOnyx, AfHeart } }, // the aristocrats
+        { "The Grand Dead", new[] { AfHeart, BfIsabella, BfLily, AfSarah } }, // the aristocrats
     };
 
     /// <summary>The voice for a creature: a Kokoro pack from its theme's family (size picks within it), or the brief 28
-    /// LibriTTS-R speaker on piper.</summary>
+    /// LibriTTS-R speaker on piper. Brief 61: gender-matched (male creatures → male packs, female → female).</summary>
     public int SidFor(Bestiary.Record r, int id)
     {
         if (!Kokoro) return (id * 131 + 17) % Mathf.Max(Speakers, 1);
         if (r != null && r.id == 92) return BmGeorge; // the Bone Baron: the aristocrat
-        int[] fam = r != null && r.theme != null && ThemePacks.TryGetValue(r.theme, out int[] f) ? f : ThemePacks["The Grand Dead"];
+        
+        // Brief 61: select pack family by gender
+        bool female = r != null && r.gender != null && r.gender.ToLowerInvariant().Contains("female");
+        var packDict = female ? ThemePacksFemale : ThemePacksMale;
+        int[] fam = r != null && r.theme != null && packDict.TryGetValue(r.theme, out int[] f) ? f : packDict["The Grand Dead"];
+        
         float size = r != null && r.size > 0f ? r.size : 1f;
         int i = size >= 1.4f ? 0 : size <= 0.8f ? fam.Length - 1 : 1 + (id % Mathf.Max(fam.Length - 2, 1));
-        return Mathf.Clamp(fam[Mathf.Clamp(i, 0, fam.Length - 1)], 0, Mathf.Max(Speakers - 1, 0));
+        int sid = Mathf.Clamp(fam[Mathf.Clamp(i, 0, fam.Length - 1)], 0, Mathf.Max(Speakers - 1, 0));
+        
+        Debug.Log($"[GOLIATH voice] creature {id} ({r?.name ?? "unknown"}, {r?.theme ?? "none"}, gender {r?.gender ?? "unset"}, size {size:F2}): " +
+                  $"voice pack {sid} ({(female ? "female" : "male")} family)");
+        return sid;
     }
 
     /// <summary>Work queued on the brain thread (the ear and the brain) right now.</summary>
