@@ -74,7 +74,7 @@ public class GhostGrab : MonoBehaviour
     [SerializeField] float magnetExtraM = 0.15f;
     [SerializeField] float magnetConeDeg = 40f;
     [SerializeField] float magnetNearM = 0.15f;
-    [SerializeField] float magnetSnapMaxS = 0.26f;
+    [SerializeField] float magnetSnapMaxS = 0.45f;
     [Header("Brief 43: the grasp at the face (the founder: \"i cant grasp it, recalculate grasp ability\")")]
     [Tooltip("A ghost this close to the eye is taken when the pinch covers it AS SEEN: the angle between it and the pinch point " +
              "from the eye, less its own angular radius, under sightConeDeg, whatever the depth of the fingers (short of it, past it, beside it).")]

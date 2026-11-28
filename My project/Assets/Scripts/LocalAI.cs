@@ -296,8 +296,8 @@ public class LocalAI : MonoBehaviour
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             if (gen != replyGen) return;
-            int fed = zf != null ? Native.brain_reply(zf, slot, 1, temperature, 0.95f, 40, 1.15f, maxTokens, seed, nice) : -3;
-            if (fed == -3) fed = Native.brain_reply(z, slot, 0, temperature, 0.95f, 40, 1.15f, maxTokens, seed, nice);
+            int fed = zf != null ? Native.brain_reply(zf, slot, 1, temperature, 0.95f, 40, 1.28f, maxTokens, seed, nice) : -3;
+            if (fed == -3) fed = Native.brain_reply(z, slot, 0, temperature, 0.95f, 40, 1.28f, maxTokens, seed, nice);
             if (fed < 0)
             {
                 Post(() => done(null, fed, 0f, sw.ElapsedMilliseconds, false));

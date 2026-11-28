@@ -754,14 +754,17 @@ public class GhostArgue : MonoBehaviour
             if (epoch != t.Epoch || !Alive(t)) return;
             if (string.IsNullOrWhiteSpace(text) || text.StartsWith("[") && text.EndsWith("]") && !Laugh(text))
             {
-                Answer(t, Grumbles.Pick(t.G.GrumbleBody, "held", Random.value), "fast path (nothing intelligible)");
+                // Founder's law (brief 62): no canned dialogue. Even the unintelligible case
+                // goes through the LLM — generated, in character, varied every time.
+                Ask(t, "The player said something to you but you could not make out the words. "
+                     + "Ask them to repeat it or react in character to a muffled mumble, one short sentence.",
+                    "unintelligible -> LLM");
                 return;
             }
             t.Heard = text;
             if (Rude(text)) t.G.Gesture(Ghost.HeldGesture.HeadShake); // brief 43: a shake of the head at your worst points
-            string fast = FastPath(t, text);
-            if (fast != null) Answer(t, fast, "fast path");
-            else if (t.PrefixTokens < 0) Answer(t, Grumbles.Pick(t.G.GrumbleBody, "held", Random.value), "fast path (its persona is still being read)");
+            if (t.PrefixTokens < 0) Ask(t, "The player is about to speak to you and your memory is still settling. "
+                + "Say one short impatient line in character.", "fast path (its persona is still being read)");
             else Ask(t, text, "your words");
         });
     }

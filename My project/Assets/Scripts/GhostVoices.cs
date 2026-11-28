@@ -25,7 +25,7 @@ public enum Sfx : byte { Chime, Pop, Bang, Dirt, Thump, Boing, Squeak, Snicker, 
 public class GhostVoices : MonoBehaviour
 {
     [Header("Budget (brief 38: the conductor caps the room at 2-3 voices, nearest first)")]
-    [SerializeField] int maxVoices = 3;
+    [SerializeField] int maxVoices = 2;
     [SerializeField] int maxMoans = 2;
     [SerializeField] int maxPleas = 2;
     [SerializeField] int sfxSources = 4;
