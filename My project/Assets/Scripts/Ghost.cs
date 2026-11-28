@@ -1131,6 +1131,15 @@ public class Ghost : MonoBehaviour
             Vector3 l = Quaternion.Inverse(r0) * (worldCentre - transform.position);
             float hgt = Mathf.Max(HeightM, 0.01f);
             l.y = Mathf.Clamp(l.y, 0.04f * hgt, 0.96f * hgt);
+            // Brief 62 (the founder, 28 Nov: "some of them when being grasp they lie horizontal,
+            // that is wrong"): a body lying flat in the world, seized on its top-middle, would
+            // hang lying flat in the hand (the middle-of-axis grab aligns its thin dimension
+            // with gravity). For a mostly-horizontal long axis grabbed mid-band, re-seize the
+            // NEAREST END of the axis instead — the hang then dangles the body lengthwise,
+            // the way a body actually hangs from your fingers. Upright bodies are untouched.
+            Vector3 bodyUpW = r0 * Vector3.up;
+            if (Mathf.Abs(bodyUpW.y) < 0.5f && l.y > 0.3f * hgt && l.y < 0.7f * hgt)
+                l.y = (l.y >= 0.5f ? 0.78f : 0.22f) * hgt;
             Vector2 rad = new Vector2(l.x, l.z);
             float maxR = 0.8f * VisualHalfWidth;
             if (rad.magnitude > maxR) rad = rad.normalized * maxR;
