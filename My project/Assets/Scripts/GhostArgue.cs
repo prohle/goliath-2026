@@ -27,9 +27,11 @@ public class GhostArgue : MonoBehaviour
 {
     [Header("VAD (16 kHz, 20 ms frames)")]
     [Tooltip("Speech when a frame's RMS is over this many times the tracked noise floor...")]
-    [SerializeField] float startK = 2.2f; // brief 58: 3.2 never opened on the Quest mic's quiet capture
+    [SerializeField] float startK = 2.0f; // brief 58: 3.2 never opened on the Quest mic's quiet capture (scripts/check-vad.py)
+    [Tooltip("Brief 58: inside a phrase a frame stays voiced over this many times the floor (hysteresis).")]
+    [SerializeField] float holdK = 1.4f;
     [Tooltip("...and over this absolute RMS.")]
-    [SerializeField] float minRms = 0.00015f; // brief 58: -76 dBFS (was 0.006 = -44 dBFS: the founder's voice peaks near -59 dBFS on this mic)
+    [SerializeField] float minRms = 0.0001f; // brief 58: -80 dBFS (was 0.006 = -44 dBFS: the founder's voice peaks near -59 dBFS on this mic)
     [Tooltip("This much quiet ends the phrase.")]
     [SerializeField] float endSilenceS = 1f;
     [SerializeField] float minVoicedS = 0.25f;
@@ -637,7 +639,7 @@ public class GhostArgue : MonoBehaviour
         }
         float rms = Mathf.Sqrt(sum / Frame);
         bool echo = AnySpeaking(now);
-        float gate = Mathf.Max(noise * startK, minRms);
+        float gate = Mathf.Max(noise * (inPhrase ? holdK : startK), minRms);
         if (echo && !inPhrase) gate = Mathf.Max(gate, echoRms);
         bool voiced = rms > gate;
         // brief 58: the floor also creeps up under a steady voiced level (a fan over the low gate must not hold a phrase open forever)
@@ -657,7 +659,7 @@ public class GhostArgue : MonoBehaviour
             var copy = (float[])frame.Clone();
             preroll.Enqueue(copy);
             while (preroll.Count > Mathf.CeilToInt(prerollS * Rate / Frame)) preroll.Dequeue();
-            if (voicedRun >= 3 && (talks.Count > 0 || vadSoak))
+            if (voicedRun >= 2 && (talks.Count > 0 || vadSoak))
             {
                 inPhrase = true;
                 phrase.Clear();

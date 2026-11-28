@@ -1,0 +1,4 @@
+check-vad: brief-58 gate on 60 s of the -80 dBFS floor alone: 0 false phrase(s)
+check-vad: 10 phrases (1.0, 4.2, 6.4, 0.9, 6.1, 2.6, 1.5, 2.2, 1.3, 3.4 s) at peak -58.9 dBFS over a -80.0 dBFS floor
+check-vad: brief-58 gate (2.0 x floor to open in 40 ms, 1.4 x to hold, min -80 dBFS): 10/10 phrases closed
+check-vad: brief-57 gate (3.2 x floor, min -44 dBFS): 0/10 phrases closed
