@@ -97,8 +97,8 @@ public class GhostGrab : MonoBehaviour
     [Tooltip("Brief 31: ...and the curl closed at least this much within squishRateS (a crush, not a settling grip).")]
     [SerializeField] float squishRateM = 0.02f;
     [SerializeField] float squishRateS = 0.25f;
-    [Tooltip("Brief 34: a pinch-squeeze squishes when the gap closes at least this share of the hold's own baseline...")]
-    [SerializeField] float squeezeCloseK = 0.4f;
+    [Tooltip("Brief 34, 60: a pinch-squeeze squishes when the gap closes at least this share of the hold's own baseline...")]
+    [SerializeField] float squeezeCloseK = 0.65f;
     [Tooltip("...within this window (the 60 s soak's drift is an order of magnitude slower)...")]
     [SerializeField] float squeezeWindowS = 0.4f;
     [Tooltip("...landing near full contact: under max(this, 30% of the baseline), for two frames running.")]

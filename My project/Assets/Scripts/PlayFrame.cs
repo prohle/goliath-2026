@@ -56,12 +56,20 @@ public static class PlayFrame
     public static Vector3 Origin => TS != null ? TS.TransformPoint(eyeTs) : eyeTs;
     public static float FloorY => TS != null ? TS.position.y : 0f;
 
-    /// <summary>Hand height, world y: 0.45 m under the derived eye, never lower than 0.7 m over a floor-level origin.</summary>
+    /// <summary>Hand height, world y: 0.45 m under the CURRENT eye (tracking the player's pose), never lower than 0.7 m over a floor-level origin.</summary>
     public static float HandY
     {
         get
         {
-            float y = Origin.y - HandDropM;
+            // Brief 60: use the CURRENT head height for seated/standing flexibility, not the cached eyeTs
+            Transform head = TS != null ? TS.Find("CenterEyeAnchor") : null;
+            if (head == null)
+            {
+                var cam = Camera.main;
+                head = cam != null ? cam.transform : null;
+            }
+            float eyeY = head != null ? head.position.y : Origin.y;
+            float y = eyeY - HandDropM;
             return floorOrigin ? Mathf.Max(y, FloorY + MinHandOverFloorM) : y;
         }
     }

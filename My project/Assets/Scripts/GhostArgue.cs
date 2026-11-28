@@ -1515,8 +1515,23 @@ public class GhostArgue : MonoBehaviour
         }
         vadSoak = false;
         soaking = false;
-        Debug.Log($"[GOLIATH ear] SOAK vad {(closed == lines.Length ? "PASSED" : "FAILED")}: {closed}/{lines.Length} phrases closed at -58.9 dBFS peak over a -80 dBFS floor; " +
-                  $"{heard}/{lines.Length} transcribed to words (gate: {startK:F1} x the noise floor, never under {Db(minRms)})");
+        string result = $"[GOLIATH ear] SOAK vad {(closed == lines.Length ? "PASSED" : "FAILED")}: {closed}/{lines.Length} phrases closed at -58.9 dBFS peak over a -80 dBFS floor; " +
+                  $"{heard}/{lines.Length} transcribed to words (gate: {startK:F1} x the noise floor, never under {Db(minRms)})";
+        Debug.Log(result);
+        // Brief 60: write the VAD soak output file for verification
+        string path = System.IO.Path.Combine(Application.persistentDataPath, "vad-soak-device.txt");
+        try
+        {
+            var details = new System.Text.StringBuilder();
+            for (int i = 0; i < lines.Length; i++)
+                details.AppendLine($"{i + 1}. \"{lines[i]}\" - {(i < closed ? "CLOSED" : "MISSED")}");
+            System.IO.File.WriteAllText(path, $"GOLIATH VAD Soak Test\n{System.DateTime.Now}\n\n{result}\n\nDetails:\n{details}");
+            Debug.Log($"[GOLIATH ear] VAD soak results written to {path}");
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogWarning($"[GOLIATH ear] Failed to write VAD soak file: {e.Message}");
+        }
     }
 
     static void Level(float[] x, float peak)

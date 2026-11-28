@@ -103,7 +103,8 @@ public class StoryMode : MonoBehaviour
         BootIntro = boot;
         Opening = boot;
         if (boot) CombatDirector.Hold = true; // no lure tears into the room in the 2.5 s before the opening takes the eyes
-        Debug.Log(boot ? $"[GOLIATH intro] the boot opens on the intro ({bootWhy}; {(PlayerPrefs.GetInt(SeenKey, 0) == 1 ? "seen before: skippable by a pinch after 1 s" : "FIRST LAUNCH: unskipped")})"
+        // Brief 60: every cold start plays the intro (skippable after 1s) to answer "what need to be done, how many place will this games offer"
+        Debug.Log(boot ? $"[GOLIATH intro] the boot opens on the intro ({bootWhy}; skippable by a pinch after 1 s)"
                        : $"[GOLIATH intro] the boot skips the intro ({bootWhy})");
     }
 
@@ -198,11 +199,11 @@ public class StoryMode : MonoBehaviour
         storyAfter = story;
         Active = story;
         Opening = true;
-        bool seen = PlayerPrefs.GetInt(SeenKey, 0) == 1;
-        skippable = seen;
+        // Brief 60: every cold start is skippable after 1s to let the player jump in
+        skippable = true;
         Debug.Log(story ? $"[GOLIATH story] t={Time.unscaledTime:F2}: STORY MODE begins ({why}): the intro, the cathedral, the Bone Baron"
                         : $"[GOLIATH intro] t={Time.unscaledTime:F2}: THE OPENING begins ({why}): the cathedral, the narrator, the mission, then the player's room; " +
-                          (seen ? "skippable (any pinch, after 1 s)" : "first launch: UNSKIPPED"));
+                          "skippable (any pinch, after 1 s)");
         StartCoroutine(Intro());
     }
 
