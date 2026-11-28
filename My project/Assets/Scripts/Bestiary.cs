@@ -70,6 +70,8 @@ public static class Bestiary
         public string[] backstory;
         public string confession;
         public string[] taunts;
+        // Brief 61: gender for voice pack selection (male/female)
+        public string gender;
         public bool Featured => featured > 0 && backstory != null && backstory.Length > 0;
         /// <summary>Brief 29: the five mini-bosses are always smug.</summary>
         public bool MiniBoss => id >= 91 && id <= 95;
@@ -154,6 +156,10 @@ public static class Bestiary
             if (f != null && f.creatures != null) records = f.creatures;
             if (f != null && f.specials != null) specials = f.specials;
             if (f != null && f.theme_words != null) themeWords = f.theme_words;
+            
+            // Brief 61: infer gender from names when not set
+            foreach (Record r in records) if (string.IsNullOrEmpty(r.gender)) r.gender = InferGender(r.name);
+            foreach (Record r in specials) if (string.IsNullOrEmpty(r.gender)) r.gender = InferGender(r.name);
         }
         catch (Exception e)
         {
@@ -174,6 +180,23 @@ public static class Bestiary
             while (!op.isDone && Time.realtimeSinceStartup < deadline) { }
             return req.result == UnityWebRequest.Result.Success ? req.downloadHandler.text : null;
         }
+    }
+
+    /// <summary>Brief 61: infer gender from name (female indicators: -a ending, Mother, Sister, Widow, Wife, Lady, Greta, Moll, etc).</summary>
+    static string InferGender(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return "male";
+        string lower = name.ToLowerInvariant();
+        // Female indicators
+        string[] femaleWords = { "mother", "sister", "widow", "wife", "lady", "maiden", "crone", "witch", "miss", "nell", "marit", "greta", "moll" };
+        foreach (string w in femaleWords) if (lower.Contains(w)) return "female";
+        // Male titles
+        string[] maleWords = { "captain", "father", "brother", "sir", "lord", "master", "king", "baron", "hangman", "deserter" };
+        foreach (string w in maleWords) if (lower.Contains(w)) return "male";
+        // -a ending often female in English names
+        if (name.EndsWith("a") || name.EndsWith("ette")) return "female";
+        // Default male (most ghost names are male in the corpus)
+        return "male";
     }
 
     /// <summary>"#rrggbb" to a colour; fallback when missing or malformed.</summary>
