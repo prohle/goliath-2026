@@ -2,7 +2,7 @@
 My project/Assets/Resources/Narration/<key>.wav (16-bit mono, 24 kHz) and prints each line's timing.
 Needs: pip install sherpa-onnx==1.13.8 soundfile numpy; the kokoro-multi-lang-v1_0 archive extracted
 (sherpa-onnx tts-models release, pinned in unity/fetch-ai.ps1). Usage:
-  python tools/bake_narration.py <dir with kokoro-multi-lang-v1_0 or kokoro-int8-multi-lang-v1_0>"""
+  python tools/bake_narration.py <dir with kokoro-multi-lang-v1_0 or kokoro-int8-multi-lang-v1_0> [key,key]"""
 import json, os, sys, time
 import sherpa_onnx as so
 import soundfile as sf
@@ -19,7 +19,9 @@ tts = so.OfflineTts(so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(kokoro=so
 out = os.path.join(root, "My project", "Assets", "Resources", "Narration")
 os.makedirs(out, exist_ok=True)
 lines = json.load(open(os.path.join(root, "data", "narration.json"), encoding="utf-8"))["lines"]
+only = sys.argv[2].split(",") if len(sys.argv) > 2 else None  # brief 60: bake only these keys
 for ln in lines:
+    if only and ln["key"] not in only: continue
     t = time.time()
     a = tts.generate(ln["text"], sid=ln["voice"], speed=ln.get("speed", 1.0))
     sf.write(os.path.join(out, ln["key"] + ".wav"), a.samples, a.sample_rate, subtype="PCM_16")

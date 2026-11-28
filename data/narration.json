@@ -9,6 +9,7 @@
     {"key": "intro_06", "voice": 3, "speed": 0.88, "text": "To them, you are a giant. Your hands are bigger than their graves."},
     {"key": "intro_07", "voice": 3, "speed": 0.9, "text": "Pick them up. Throw them down. Crush them. Tear them apart."},
     {"key": "intro_08", "voice": 3, "speed": 0.88, "text": "Eradicate every ghost in this cathedral, and the dead will rest for good."},
+    {"key": "intro_08b", "voice": 3, "speed": 0.9, "text": "This game offers you two places. The cathedral, where the story is. And your own room, where the dead never stop coming."},
     {"key": "intro_09", "voice": 3, "speed": 0.8, "text": "Goliath."},
     {"key": "intro_10", "voice": 3, "speed": 0.9, "text": "Grab one."},
     {"key": "baron_story", "voice": 3, "speed": 0.9, "text": "Baron Ossory buried three wives alive, for their dowries. His fourth read his diary, and buried him beside them. Nine days in the dark. By the end, he was not alone."},

@@ -368,6 +368,9 @@ public class StoryMode : MonoBehaviour
         if (column != null) StageSink(column);
         Say("intro_08", "Eradicate every ghost in this cathedral, and the dead will rest for good.");
         yield return Wait(7f);
+        // Brief 60 (the founder: "how many place will this games offer?"): the narration says it plainly
+        float places = Say("intro_08b", "This game offers you two places. The cathedral, where the story is. And your own room, where the dead never stop coming.");
+        yield return Wait(places + 0.6f);
         // 9 (52-57 s): GOLIATH slams in
         if (!skip) yield return Title();
         // 10 (57-61 s): grab one
