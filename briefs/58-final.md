@@ -19,6 +19,19 @@ PLUS:
   game's "main direction" the moment the headset is on. Log every recenter/derivation
   (`[GOLIATH recenter]`).
 
+**The fixed spatial layout (the founder's spec, verbatim: "the gear and all related items
+should always anchor to the left of the person, cross on the right, and onion on the left,
+the blackhole should be on the right of the player within arm length reach, all the time,
+regardless so the view is not distorted when they take off the headset, do not change
+spatial"):**
+- **LEFT of the player:** the gear and all related items (the menu, the sliders) AND the
+  garlic ("onion") rack.
+- **RIGHT of the player:** the cross rack AND the black hole — always within arm's reach.
+- Every anchor is fixed in the tracking-space frame (the recenter system above): taking the
+  headset off, turning it, re-donning — nothing moves. Spatial layout never changes during
+  play. The player can still relocate items BY HAND (the movable rule), but nothing drifts on
+  its own, ever.
+
 ## 2. Whatever 57 leaves open
 
 When 57's report lands, any unfinished item from its scope becomes this brief's item 2 —
