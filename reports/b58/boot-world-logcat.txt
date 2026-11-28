@@ -1,0 +1,24 @@
+11-27 21:32:26.098  7882  7914 I Unity   : [GOLIATH boot] engine up at t=4.92 s: loading the scene (focused True, 3 cores, 7756 MB)
+11-27 21:32:26.172  7882  7914 I Unity   : [GOLIATH boot] scene live at t=5.00 s: Goliath, focused True
+11-27 21:32:26.177  7882  7914 I Unity   : [GOLIATH mode] t=4.53: the mode setting WORLD -> WORLD (-e goliath_mode world) (unchanged)
+11-27 21:32:26.534  7882  7914 I Unity   : [GOLIATH objective] t=4.53: THE DEAD ARE COMING G현 0 in sight
+11-27 21:32:26.538  7882  7914 I Unity   : [GOLIATH boot] state t=5.4 s: focused True (ever True), user present True, head tracked False, play frame not yet, world mode False, camera SolidColor RGBA(0.00, 0.00, 0.00, 0.00), passthrough ON
+11-27 21:32:26.538  7882  7914 I Unity   : [GOLIATH boot] first frame at t=5.36 s (0.37 s after the scene)
+11-27 21:32:27.833  7882  7914 I Unity   : [GOLIATH objective] t=6.67: THE DEAD ARE COMING G현 1 in sight
+11-27 21:32:28.106  7882  7914 I Unity   : [GOLIATH audio] t=6.88: HEAL #1: the output stream rebuilt (the boot (one unconditional rebuild: a stream opened while PLAY_AUDIO was 'ignore' never un-mutes)): Reset ok in 57 ms, 24000 Hz; os PLAY_AUDIO allow, system volume 10/15
+11-27 21:32:29.217  7882  7914 I Unity   : [GOLIATH mode] t=8.05: the launch applies the saved mode WORLD (no intro this launch)
+11-27 21:32:29.339  7882  7914 I Unity   : [GOLIATH boot] first lure Ghost 010 Sister Undertow spawned 8.16 s after launch, whole and grabbable at 8.36 s (3.00 m ahead; the room was world then, nothing waited on it)
+11-27 21:32:29.638  7882  7914 I Unity   : [GOLIATH objective] t=8.48: THE DEAD ARE COMING G현 2 in sight
+11-27 21:32:31.190  7882  7914 I Unity   : [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 0, route the headset's built-in speakers (t=10; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -6.4 dB, STOPPED; heals 1 (last t=7: the boot (one unconditional rebuild: a stream opened while PLAY_AUDIO was 'ignore' never un-mutes)); mix frames 118784)
+11-27 21:32:31.431  7882  7914 I Unity   : [GOLIATH objective] t=10.27: THE DEAD ARE COMING G현 3 in sight
+11-27 21:32:31.543  7882  7914 I Unity   : [GOLIATH boot] state t=10.4 s: focused True (ever True), user present True, head tracked False, play frame not yet, world mode True, camera SolidColor RGBA(0.07, 0.08, 0.10, 1.00), passthrough ON
+11-27 21:32:32.468  7882  7914 I Unity   : [GOLIATH boot] head tracking back at t=11.29 s
+11-27 21:32:32.972  7882  7914 I Unity   : [GOLIATH recenter] derivation 1 (the first trustworthy head pose (6.6 s after boot)) at t=11.80 s: reference forward -13 deg in the tracking space (world (-0.22, 0.00, 0.98)), eye (0.09, 1.82, -0.02) tracking-space, 1.82 m over the floor-level origin, hand height y 1.37; left anchor (-0.28, 1.37, 0.26), right anchor (0.30, 1.37, 0.40)
+11-27 21:32:33.010  7882  7914 I Unity   : [GOLIATH grave] the BLACK HOLE opens at HAND HEIGHT on the RIGHT at (0.156, 1.215, 0.506) (50 cm ahead, 18 cm right, hand height 1.37 -15 cm; floor 0.00, 1.22 m over it), 0.80 m from the eye: rendered radius 16.5 cm = the capture radius
+11-27 21:32:33.011  7882  7914 I Unity   : [GOLIATH gear] the cog is anchored at hand height on the LEFT of the play frame (36 cm ahead, 30 cm left, y 1.43 = hand height 1.37 + 6 cm, frame derived True) at (-0.28, 1.43, 0.26), 0.62 m from the eye; poke it with a fingertip, or pinch-hold its rim to move it
+11-27 21:32:33.016  7882  7914 I Unity   : [GOLIATH ward] the RACKS stand at hand height: the garlic's on the LEFT under the gear at (-0.26, 1.32, 0.27) (0.68 m from the eye), the cross's on the RIGHT at (0.35, 1.32, 0.39) (0.69 m from the eye), floor y 0.00; take one and a fresh one replaces it
+11-27 21:32:33.215  7882  7914 I Unity   : [GOLIATH objective] t=12.05: THE DEAD ARE COMING G현 4 in sight
+11-27 21:32:36.548  7882  7914 I Unity   : [GOLIATH boot] state t=15.4 s: focused True (ever True), user present True, head tracked True, play frame derived, world mode True, camera SolidColor RGBA(0.07, 0.08, 0.10, 1.00), passthrough ON
+11-27 21:32:41.196  7882  7914 I Unity   : [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 0, route the headset's built-in speakers (t=20; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -20.3 dB, STOPPED; heals 1 (last t=7: the boot (one unconditional rebuild: a stream opened while PLAY_AUDIO was 'ignore' never un-mutes)); mix frames 359424)
+11-27 21:32:41.548  7882  7914 I Unity   : [GOLIATH boot] state t=20.4 s: focused True (ever True), user present True, head tracked True, play frame derived, world mode True, camera SolidColor RGBA(0.07, 0.08, 0.10, 1.00), passthrough ON
+11-27 21:32:46.548  7882  7914 I Unity   : [GOLIATH boot] state t=25.4 s: focused True (ever True), user present True, head tracked True, play frame derived, world mode True, camera SolidColor RGBA(0.07, 0.08, 0.10, 1.00), passthrough ON
