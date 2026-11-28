@@ -1,74 +1,77 @@
-# Brief 58 — THE FINAL SPEC (consolidated; everything from the founder's last sessions in ONE dispatch)
+# Brief 58 — THE FINAL SPEC v2: the dead-black boot FIRST; hand-level anchors; everything else
 
-**claude-opus-5.5.** The founder's rule: no more round trips — everything remaining lands in
-this one pass. Runs after brief 57 reports. Absorb whatever 57's report leaves open,
-PLUS:
+**claude-opus-5.5.** Re-aimed mid-project by the runner. The previous 58 dispatch was halted;
+this replaces it. Priority order is absolute — the credits and the ship date (2 Dec internal)
+leave room for ONE working build. Fix in this order and STOP when the budget's edge nears:
+P0 → the layout → the conversation → close out with evidence.
 
-## 1. Orientation pinning (the founder, 27 Nov, verbatim)
+## P0. THE DEAD-BLACK BOOT (fix FIRST; nothing else matters on a black screen)
 
-> regardless of user put headset on or off, their view is pinned and orientation is always
-> forward. right now after the user take it off, it turns and user is no longer part of the
-> main direction movement and view
+The currently-installed build (57's) boots into the silent dead state again, the same one
+brief 54 cured once: **zero Unity log lines from the running process** (no boot sequence, no
+`[GOLIATH]` anything) and **both eyes render absolute 0/255 black** — measured from a metacam
+capture, not assumed. The founder's session: "it is pitch black."
 
-- The game's reference forward (HUD placement, the Director's front arc, spawn sectors, the
-  objective UI, the troop's approach lane) derives from the TRACKING SPACE orientation — the
-  stable system frame — NEVER from the raw head pose. Taking the headset off and it turning
-  must not rotate the game's forward.
-- On re-don (proximity on), if the system recentered, follow the recenter event and re-derive
-  forward; if it did not, the frame is unchanged. Either way the wearer is always facing the
-  game's "main direction" the moment the headset is on. Log every recenter/derivation
-  (`[GOLIATH recenter]`).
+- Whatever 57 introduced that resurrected the silent death — find it by bisecting 57's
+  changes (the boot sting, GoliathMusic, the mode-save path, the HUD rework are the new
+  suspects; 54's root-cause notes are in its report) — and fix it.
+- **The loud-boot invariant holds forever:** the engine logs its boot within seconds, the
+  HUD/objective line appears, and the scene renders in BOTH modes. Boot with the saved
+  ghost-world mode (the cathedral path) AND the room mode — both must come up visible.
+- **Your verification is mandatory and untrusted until photographed:** before you install,
+  capture metacam screenshots of BOTH modes' boots yourself, pull them, and open them —
+  confirm pixels, not logs. The founder tests nothing until the runner has seen the same.
 
-**The fixed spatial layout (the founder's spec, verbatim: "the gear and all related items
-should always anchor to the left of the person, cross on the right, and onion on the left,
-the blackhole should be on the right of the player within arm length reach, all the time,
-regardless so the view is not distorted when they take off the headset, do not change
-spatial"):**
-- **LEFT of the player:** the gear and all related items (the menu, the sliders) AND the
-  garlic ("onion") rack.
-- **RIGHT of the player:** the cross rack AND the black hole — always within arm's reach.
-- Every anchor is fixed in the tracking-space frame (the recenter system above): taking the
-  headset off, turning it, re-donning — nothing moves. Spatial layout never changes during
-  play. The player can still relocate items BY HAND (the movable rule), but nothing drifts on
-  its own, ever.
+## 1. Hand-level anchors (the founder, verbatim: "the blackhole and garlic and cross should
+be within reach hand level, right now, they are on the floor")
 
-## 2. Whatever 57 leaves open
+- **LEFT, at hand height:** the gear and all its items, AND the garlic rack.
+- **RIGHT, at hand height:** the cross rack AND the black hole.
+- All within arm's reach, all pinned to the tracking-space frame (the orientation-pinning
+  spec below): headset off, turned, re-donned — nothing moves. The player may still relocate
+  items BY HAND. Nothing spawns on the floor, ever again.
 
-When 57's report lands, any unfinished item from its scope becomes this brief's item 2 —
-expected candidates from the founder's evidence: the −inf silent-mix bus, the VAD phrase
-gate (mic hears −58.9 dBFS but closes 0 phrases), the boot sting, the music bed, the volume
-sliders, flick damage, the bubble 20/20, mode pinning, the remaining-count + telegraphs, the
-Director summoning the troop. Fix each with 57's own evidence, not new guesses.
+## 2. Orientation pinning
 
-## 3. The founder's queued reports (if not already in 57's shipped work)
+The game's reference forward (HUD, Director front arc, spawn sectors, troop lane) derives
+from the tracking-space frame — never the raw head pose; recenter events re-derive it on
+re-don. `[GOLIATH recenter]` logs every derivation. No take-off/don cycle ever rotates the
+game around the player.
 
-- Ward contact effects must visibly fire (garlic touch = flee + wisps; cross touch = banish).
-- One pinch = one ghost; a handful only from a deliberate level palm-scoop through a cluster.
-- Smug-ghost ungraspability must READ (louder shimmer + a taunt on a failed grab) so it never
-  feels like a grab bug.
-- The intro's stray floor black hole sits low in view (56's note) — move it out of the
-  establishing shots.
-- **Several odd-bodied creatures cannot be grasped (the founder: "there are a few of thems i
-  cant grasp" — first named: the headless one, 033 Headless Hendrick):** headless, limbless,
-  flat and mound-shaped bodies break every grasp path that assumes head-to-ankle proportions.
-  Audit ALL of them against the RENDERER'S ACTUAL BOUNDS (36's rule, evidently not applied
-  everywhere): the DistanceTo axis, the magnet assist target, the visual-bounds capture.
-  Regression-test with the five oddest body shapes in the bestiary (headless, torso-only, the
-  flat specimen, the ash pile, the wide mound) — 20/20 synthetic captures on EACH, and the
-  founder's next session grabs every one first-try.
-- **The conversation still does not respond in real time (the founder: "still i can't talk to
-  them at all... they dont respond in real time"):** this is section 2's VAD gate + mix bus
-  work — the loop must visibly close on the founder's device: their speech at −60 dBFS
-  closes phrases, whisper transcribes, the reply streams to the bubble AND speaks. If the
-  on-device gates cannot be made to close reliably, implement and report the tier-3 fallback
-  (28's spec: whisper+llama+kokoro on the PC over local Wi-Fi — still no cloud; the founder
-  signs off) BEFORE the film date so the argument beat is guaranteed on camera.
+## 3. The conversation must respond in real time (the founder: "it does not speak, none of
+them does... they dont respond in real time")
+
+The stack is proven loaded on-device (57's logs: Qwen loaded, mic open and hearing at
+−58.9 dBFS, whisper + kokoro armed, 0 conversations closed). Open the two gates:
+
+- **The VAD gate:** normal speech at −60 dBFS must close phrases — loosen the energy
+  threshold/duration until the founder's voice transcribes (prove with a played-recording
+  soak: phrases close 10/10).
+- **The −inf silent mix:** the probe read digital silence while frames flowed — find the dead
+  bus (57's audio-health lines are the evidence trail) and repair the chain: sting → music →
+  SFX → voices all audible at sane levels (the sting was slightly hot — tame it).
+- **Film insurance:** if the on-device gates cannot be made to close reliably, implement
+  brief 28's tier-3 (whisper+llama+kokoro on the PC over local Wi-Fi — still no cloud) and
+  SAY SO in the report; the runner updates the Devpost wording to "fully local." The
+  argument beat is guaranteed on camera either way.
+
+## 4. The close-out list (fix only what the budget allows after P0–3)
+
+- Odd-bodied grasps (Hendrick et al.): every grasp path against the renderer's real bounds;
+  20/20 on the five oddest shapes.
+- One pinch = one ghost; handfuls only from a deliberate palm-scoop.
+- Ward contact effects visibly fire (garlic = flee + wisps; cross = banish); smug
+  ungraspability reads as design (shimmer + taunt).
+- Flick = damage + stagger, never a no-op (57 scope, verify).
+- The bubble draw 20/20; the troop guaranteed (57's forced-return, verify).
+- The intro's stray floor black hole out of the establishing shots.
 
 ## Verify
 
 Hard rules: the founder keeps the headset quiet (force-stop + prox restore; never force-stop
-their live session); install exactly ONCE, as the FINAL action.
-Deliverables: the recenter log, the re-derived-forward proof (a screenshot after a
-take-off/turn/don cycle showing the HUD and objective correctly forward), and item-by-item
-closure of section 2/3 with 57's evidence. One brief per turn — then the build FREEZES for
-the film, permanently.
+their live session); install exactly ONCE, as the FINAL action — and only after YOUR OWN
+pulled-and-opened screenshots show both modes rendering.
+Deliverables: the two boot screenshots (opened, confirmed), the loud-boot log, the layout
+photo (hand-level anchors in view), the VAD soak 10/10, the conversation loop WAV, and the
+close-out list's statuses. One brief per turn — then the project FREEZES: what ships is what
+films.
