@@ -44,3 +44,16 @@ The shipped build must pass the founder's checklist, in this order of severity:
 **Operating rules:** batch, don't dribble — every dispatch lands a complete, installable build
 with photo/audio proof. The founder tests finished builds only. If a turn stalls or over-runs
 its scope, cut to the highest tier that works and deliver. The deadline is the spec.
+
+**HARDWARE HARD RULES (the founder's order, 27 Nov — "never do it again"):**
+- **The proximity override is BANNED.** Nothing may ever make the headset "act permanently
+  worn" — no forced-wake hacks, no guardian pause left on, no prox_close. The actual goal of
+  that work was the user's POV (the tracking-space orientation pinning) — fix the POV, never
+  the awake-state.
+- **The app never wastes the player's power.** The game pauses and stops consuming the
+  moment the headset is off (the proximity pause is the mechanism); no unattended soaks, no
+  background burn, nothing running when nobody plays.
+- Any verification that needs the device is short, self-terminating, and restores every
+  state it touched — sensor, guardian, app — before it ends, including on failure or USB
+  drop. The first action on any reconnect is the restores. A drained headset is a P0
+  incident and is reported to the founder.
