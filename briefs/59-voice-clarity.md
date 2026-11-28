@@ -5,11 +5,26 @@
 > the voice is not clear at all, not crystal clear, learn from
 > "C:\Users\leyen\projects\05-media", hear mira, rowan, and luna voice setting, make it count
 
-Reference: the founder's voice project at `C:\Users\leyen\projects\05-media` — LISTEN to the
-mira/rowan/luna voice outputs/settings there (audio files and configs ONLY; never read or
-print its `.env` or any secret) and calibrate GOLIATH's voices to that clarity bar. What
-they have that we lack: presence, dryness, intelligibility. What we have that muddies ours:
-the per-creature DSP chain.
+Reference: the founder's voice project at `C:\Users\leyen\projects\05-media` — the settings
+below are EXTRACTED from `assets/voice-auditions/luna/generate*.py` (read; the `.env` was
+never touched). They are the law for GOLIATH's voices:
+
+**The founder's Kokoro settings (from 05-media, verbatim values):**
+- **Engine:** kokoro-onnx v1.0 (`kokoro-v1.0.onnx` + `voices-v1.bin`) — the same engine we
+  already run through sherpa-onnx.
+- **The ghost/narrator voice pack: `af_aoede`** (via get_voice_style); the alternate anchor
+  pack: **`af_heart`**.
+- **Speed 0.86** for the calm ghost register (their luna ghost takes); the take spread
+  0.92–1.10 for variety (0.92 field-guide, 0.98 base, 1.10 spark) — map GOLIATH's themes
+  across that range: the Grand Dead and the narrator at 0.86–0.92, standard ghosts 0.98,
+  the small fast ones up to 1.10.
+- **Loudness, the founder's way:** RMS-normalize each utterance to **0.12** (their ghost
+  takes use 0.12, the commercial takes 0.10), peak-capped at **0.97**, PCM_16.
+- **Sentence-by-sentence synthesis with real pauses:** 0.38 s between sentences, 0.85 s
+  between paragraphs — the pacing is IN the generation, not post-processed.
+- **NO other DSP.** Their scripts apply no filters, no pitch-warping, no reverb — that is
+  the entire clarity secret. GOLIATH's signature chain (throat lowpass, body highpass,
+  rattle, wobble) is REMOVED; the voice packs and the speed map ARE the character system.
 
 ## The intro narration: the founder's premium pipeline (CONFIRMED licensed)
 
