@@ -1,0 +1,145 @@
+# Brief 57 soak extracts (Quest 3 2G97C5ZJ2V049W, 27 Nov 2026). Full Unity logs were captured in /tmp and filtered here.
+
+== heal repro (launch while asleep -> wake: muted appOps; sleep 6 s -> HEAL -> new player mutedState:none) ==
+[woken] PLAY_AUDIO allow :: piid:1055 state:started mutedState:appOps
+[after-heal] PLAY_AUDIO allow :: piid:1143 state:started mutedState:none
+
+== run 1: -e goliath_intro reset -e goliath_b57 1 -e goliath_rec 80 (tail only: the logcat ring rotated before capture began) ==
+11-27 18:46:47.008 I/Unity   (28000): [GOLIATH troop] t=217.38: THE TROOP: 8 of The Plague-Dead in 4 ranks of 2, out of one tear 8.6 m away (0 deg off the gaze, 50 cm tall), marching at 0.30 m/s to a halt 1.3 m from the giant (24 s of drums); rank gap 22 cm
+11-27 18:46:47.009 I/Unity   (28000): [GOLIATH telegraph] t=217.38: "A troop of 8 marches down the nave" for 3.3 s
+11-27 18:47:34.918 I/Unity   (28000): [GOLIATH telegraph] t=265.30: "A lull. Two stalk you." for 3.3 s
+11-27 18:47:46.921 I/Unity   (28000): [GOLIATH telegraph] t=277.30: "Archers in the aisles — keep moving" for 3.3 s
+11-27 18:48:15.552 I/Unity   (28000): [GOLIATH b57] no troop in 60 s of the Director's own picks: forcing one to prove the column fits this room
+11-27 18:48:15.552 I/Unity   (28000): [GOLIATH troop] t=305.93: THE TROOP: 9 of The Dismembered in 5 ranks of 2, out of one tear 8.6 m away (0 deg off the gaze, 50 cm tall), marching at 0.30 m/s to a halt 1.3 m from the giant (24 s of drums); rank gap 22 cm
+11-27 18:48:15.553 I/Unity   (28000): [GOLIATH telegraph] t=305.93: "A troop of 9 marches down the nave" for 3.3 s
+11-27 18:48:24.062 I/Unity   (28000): [GOLIATH b57] SOAK SHOT troop now: 9 troopers alive in the column, objective "ERADICATE THE DEAD — 11 remain
+11-27 18:48:24.062 I/Unity   (28000): [GOLIATH b57] troop PASSED: 4 troop scene(s) this session, 9 marching now; remaining 11
+11-27 18:48:24.063 I/Unity   (28000): [GOLIATH b57] SOAK done t=314.44; play goes on
+11-27 18:48:55.276 I/Unity   (28000): [GOLIATH telegraph] t=345.65: "A lull. Two stalk you." for 3.3 s
+11-27 18:49:07.275 I/Unity   (28000): [GOLIATH troop] t=357.65: THE TROOP: 8 of The Hanged in 4 ranks of 2, out of one tear 8.6 m away (0 deg off the gaze, 50 cm tall), marching at 0.30 m/s to a halt 1.3 m from the giant (24 s of drums); rank gap 22 cm
+11-27 18:49:07.276 I/Unity   (28000): [GOLIATH telegraph] t=357.65: "A troop of 8 marches down the nave" for 3.3 s
+
+== run 2: -e goliath_intro 0 -e goliath_b57 1 ==
+11-27 18:49:26.240 I/Unity   (29915): [GOLIATH mode] t=7.70: the launch applies the saved mode WORLD (no intro this launch)
+11-27 18:49:26.756 I/Unity   (29915): [GOLIATH audio] t=8.20: BOOT STING (the launch (no intro this time)): one deep bell toll (hum 98 Hz, nominal 392 Hz, ~9 s), about -1 dBFS before MASTER 100%; os PLAY_AUDIO allow, system volume 10/15. If the player hears nothing now, the headset's own output is at fault (system volu
+11-27 18:49:26.821 I/Unity   (29915): [GOLIATH b57] SOAK start t=8.28: mode WORLD (setting WORLD), volumes 1.00/0.60/0.70
+11-27 18:49:26.822 I/Unity   (29915): [GOLIATH b57] SOAK SHOT music-cathedral now: the bed in the ghost world
+11-27 18:49:28.555 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 3, route the headset's built-in speakers (t=10; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -3.6 dB, playing; heals 0 (last none); mix frames 120832)
+11-27 18:49:34.886 I/Unity   (29915): [GOLIATH troop] t=16.34: the longest clear line is 0.0 m (a full march needs 2.5 m): the column comes anyway, 1.6 m out of a tear on the room's edge, halting 0.8 m from the giant
+11-27 18:49:34.886 I/Unity   (29915): [GOLIATH troop] t=16.34: THE TROOP: 10 of The Dismembered in 5 ranks of 2, out of one tear 1.6 m away (0 deg off the gaze, 50 cm tall), marching at 0.30 m/s to a halt 0.8 m from the giant (3 s of drums); rank gap 22 cm
+11-27 18:49:34.887 I/Unity   (29915): [GOLIATH director] t=16.34: SCENE 1 TROOP (the Tease's ghost is gone; the troop opens the show): quota 10, cap 12, at most 80 s, phase Crossfire
+11-27 18:49:34.887 I/Unity   (29915): [GOLIATH telegraph] t=16.34: "A troop of 10 marches straight ahead" for 3.3 s
+11-27 18:49:38.564 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 5, route the headset's built-in speakers (t=20; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed room peak -25.7 dB, playing; heals 0 (last none); mix frames 360448)
+11-27 18:49:41.301 I/Unity   (29915): [GOLIATH director] state [since_kill=12s head=7deg/s (active) alive=4 verbs=none hits_taken_30s=0 kills_20s=0 last=troop] -> chose volley: archers from the range, they need to be hit (llm, on-device llm/qwen2.5-1.5b-instruct-q4_k_m.gguf, 14 tokens, first 1271 ms, total 2742 ms; 1 o
+11-27 18:49:42.894 I/Unity   (29915): [GOLIATH b57] SOAK SHOT music-room now: the bed after the switch
+11-27 18:49:48.575 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 1, route the headset's built-in speakers (t=30; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -32.1 dB, playing; heals 0 (last none); mix frames 601088)
+11-27 18:49:51.939 I/Unity   (29915): [GOLIATH director] t=33.40: SCENE 2 VOLLEY (llm: archers from the range, they need to be hit): quota 4, cap 4, at most 45 s, phase Crossfire
+11-27 18:49:51.940 I/Unity   (29915): [GOLIATH telegraph] t=33.40: "Archers in the aisles — keep moving" for 3.3 s
+11-27 18:49:58.573 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 2, route the headset's built-in speakers (t=40; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -24.1 dB, playing; heals 0 (last none); mix frames 840704)
+11-27 18:50:00.948 I/Unity   (29915): [GOLIATH director] state [since_kill=32s head=0deg/s (idle) alive=2 verbs=none hits_taken_30s=0 kills_20s=0 last=volley] -> chose volley: 32 s since last volley, archers ready (llm, on-device llm/qwen2.5-1.5b-instruct-q4_k_m.gguf, 14 tokens, first 1204 ms, total 2383 ms; 2 of 2 dec
+11-27 18:50:08.573 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 1, route the headset's built-in speakers (t=50; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -20.1 dB, playing; heals 0 (last none); mix frames 1080320)
+11-27 18:50:18.572 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 1, route the headset's built-in speakers (t=60; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -20.1 dB, playing; heals 0 (last none); mix frames 1320960)
+11-27 18:50:20.548 I/Unity   (29915): [GOLIATH director] state [since_kill=52s head=0deg/s (idle) alive=4 verbs=none hits_taken_30s=1 kills_20s=0 last=volley] -> chose volley: archers are shooting from range (llm, on-device llm/qwen2.5-1.5b-instruct-q4_k_m.gguf, 9 tokens, first 1217 ms, total 1983 ms; 3 of 3 decisions 
+11-27 18:50:28.575 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 2, route the headset's built-in speakers (t=70; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -25.7 dB, playing; heals 0 (last none); mix frames 1560576)
+11-27 18:50:38.572 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 1, route the headset's built-in speakers (t=80; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -22.2 dB, playing; heals 0 (last none); mix frames 1801216)
+11-27 18:50:40.648 I/Unity   (29915): [GOLIATH director] state [since_kill=72s head=0deg/s (idle) alive=4 verbs=none hits_taken_30s=1 kills_20s=0 last=volley] -> chose volley: six archers rush, they're moving now (llm, on-device llm/qwen2.5-1.5b-instruct-q4_k_m.gguf, 12 tokens, first 1204 ms, total 2078 ms; 4 of 4 deci
+11-27 18:50:41.938 I/Unity   (29915): [GOLIATH director] state [since_kill=75s head=0deg/s (idle) alive=4 verbs=none hits_taken_30s=1 kills_20s=0 last=volley] -> chose troop: bored (75 s without a kill): spectacle (rules: the LLM repeated the last scene)
+11-27 18:50:41.938 I/Unity   (29915): [GOLIATH troop] t=83.40: THE TROOP: 9 of The Burned in 5 ranks of 2, out of one tear 8.6 m away (0 deg off the gaze, 50 cm tall), marching at 0.30 m/s to a halt 1.3 m from the giant (24 s of drums); rank gap 22 cm
+11-27 18:50:41.939 I/Unity   (29915): [GOLIATH director] t=83.40: SCENE 3 TROOP (rules: bored (75 s without a kill): spectacle): quota 9, cap 11, at most 80 s, phase Crossfire
+11-27 18:50:41.939 I/Unity   (29915): [GOLIATH telegraph] t=83.40: "A troop of 9 marches down the nave" for 3.3 s
+11-27 18:50:44.982 I/Unity   (29915): [GOLIATH flick] SOAK 1/10: Ghost 059 Lightning Lars flicked: hp 2 -> 1, knocked 16.3 cm OK
+11-27 18:50:45.948 I/Unity   (29915): [GOLIATH flick] SOAK 2/10: a ghost flicked: hp 1 -> dead, knocked 0.0 cm OK
+11-27 18:50:46.915 I/Unity   (29915): [GOLIATH flick] SOAK 3/10: Ghost 060 Kiln Kate flicked: hp 3 -> 2, knocked 5.2 cm OK
+11-27 18:50:47.881 I/Unity   (29915): [GOLIATH flick] SOAK 4/10: Ghost 073 The Flayed Man flicked: hp 3 -> 2, knocked 15.5 cm OK
+11-27 18:50:48.571 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 6, route the headset's built-in speakers (t=90; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -25.1 dB, playing; heals 0 (last none); mix frames 2040832)
+11-27 18:50:48.848 I/Unity   (29915): [GOLIATH flick] SOAK 5/10: a ghost flicked: hp 1 -> dead, knocked 0.0 cm OK
+11-27 18:50:49.814 I/Unity   (29915): [GOLIATH flick] SOAK 6/10: Ghost 099 The Gallows Tree flicked: hp 5 -> 4, knocked 14.1 cm OK
+11-27 18:50:50.781 I/Unity   (29915): [GOLIATH flick] SOAK 7/10: Ghost 013 Crow-Picked Abel flicked: hp 2 -> 1, knocked 3.2 cm OK
+11-27 18:50:51.748 I/Unity   (29915): [GOLIATH flick] SOAK 8/10: Ghost 026 Rat-King Rolf flicked: hp 2 -> 1, knocked 16.6 cm OK
+11-27 18:50:52.714 I/Unity   (29915): [GOLIATH flick] SOAK 9/10: Ghost 040 Peg-Dot flicked: hp 2 -> 1, knocked 4.3 cm OK
+11-27 18:50:53.681 I/Unity   (29915): [GOLIATH flick] SOAK 10/10: a ghost flicked: hp 1 -> dead, knocked 0.0 cm OK
+11-27 18:50:54.292 I/Unity   (29915): [GOLIATH flick] SOAK PASSED: 10/10 flicks hurt their ghost (10 flicks, 3 of them kills, since launch)
+11-27 18:50:57.537 I/Unity   (29915): [GOLIATH trap] SOAK circle 1/20 round Ghost 073 The Flayed Man: committed mid-circle (grab suppressed), SEALED
+11-27 18:50:58.571 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 5, route the headset's built-in speakers (t=100; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -19.2 dB, playing; heals 0 (last none); mix frames 2280448)
+11-27 18:50:59.369 I/Unity   (29915): [GOLIATH trap] SOAK circle 2/20 round Ghost 013 Crow-Picked Abel: committed mid-circle (grab suppressed), SEALED
+11-27 18:51:00.714 I/Unity   (29915): [GOLIATH director] state [since_kill=5s head=0deg/s (active) alive=9 verbs=flick,flick,flick hits_taken_30s=0 kills_20s=3 last=troop] -> chose volley: archers at range, they must move (llm, on-device llm/qwen2.5-1.5b-instruct-q4_k_m.gguf, 11 tokens, first 1306 ms, total 2145 ms; 5 
+11-27 18:51:01.159 I/Unity   (29915): [GOLIATH trap] SOAK circle 3/20 round Ghost 046 Bog Bess: committed mid-circle (grab suppressed), closed but FIZZLED
+11-27 18:51:03.115 I/Unity   (29915): [GOLIATH trap] SOAK circle 4/20 round Ghost 046 Bog Bess: committed mid-circle (grab suppressed), closed but FIZZLED
+11-27 18:51:04.893 I/Unity   (29915): [GOLIATH trap] SOAK circle 5/20 round Ghost 046 Bog Bess: committed mid-circle (grab suppressed), closed but FIZZLED
+11-27 18:51:06.738 I/Unity   (29915): [GOLIATH trap] SOAK circle 6/20 round Ghost 046 Bog Bess: committed mid-circle (grab suppressed), closed but FIZZLED
+11-27 18:51:08.572 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 5, route the headset's built-in speakers (t=110; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -21.9 dB, playing; heals 0 (last none); mix frames 2521088)
+11-27 18:51:08.682 I/Unity   (29915): [GOLIATH trap] SOAK circle 7/20 round Ghost 101 Hag Grizelda: committed mid-circle (grab suppressed), closed but FIZZLED
+11-27 18:51:10.582 I/Unity   (29915): [GOLIATH trap] SOAK circle 8/20 round Ghost 046 Bog Bess: committed mid-circle (grab suppressed), closed but FIZZLED
+11-27 18:51:10.871 I/Unity   (29915): [GOLIATH director] t=112.33: SCENE 4 VOLLEY (llm: archers at range, they must move): quota 4, cap 4, at most 45 s, phase Crossfire
+11-27 18:51:10.872 I/Unity   (29915): [GOLIATH telegraph] t=112.33: "Archers in the aisles — keep moving" for 3.3 s
+11-27 18:51:12.394 I/Unity   (29915): [GOLIATH trap] SOAK circle 9/20 round Ghost 046 Bog Bess: committed mid-circle (grab suppressed), closed but FIZZLED
+11-27 18:51:14.661 I/Unity   (29915): [GOLIATH trap] SOAK circle 10/20 round Ghost 101 Hag Grizelda: committed mid-circle (grab suppressed), did NOT close
+11-27 18:51:16.538 I/Unity   (29915): [GOLIATH trap] SOAK circle 11/20 round Ghost 046 Bog Bess: committed mid-circle (grab suppressed), closed but FIZZLED
+11-27 18:51:18.583 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 2, route the headset's built-in speakers (t=120; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -16.0 dB, playing; heals 0 (last none); mix frames 2760704)
+11-27 18:51:18.804 I/Unity   (29915): [GOLIATH trap] SOAK circle 12/20 round Ghost 101 Hag Grizelda: committed mid-circle (grab suppressed), did NOT close
+11-27 18:51:20.582 I/Unity   (29915): [GOLIATH trap] SOAK circle 13/20 round Ghost 046 Bog Bess: committed mid-circle (grab suppressed), closed but FIZZLED
+11-27 18:51:20.950 I/Unity   (29915): [GOLIATH director] state [since_kill=13s head=0deg/s (active) alive=4 verbs=crush,crush,flick,flick hits_taken_30s=0 kills_20s=5 last=volley] -> chose smugduel: one smug ghost must be roasted first (llm, on-device llm/qwen2.5-1.5b-instruct-q4_k_m.gguf, 13 tokens, first 1427 ms, tot
+11-27 18:51:22.328 I/Unity   (29915): [GOLIATH trap] SOAK circle 14/20 round Ghost 046 Bog Bess: committed mid-circle (grab suppressed), closed but FIZZLED
+11-27 18:51:24.106 I/Unity   (29915): [GOLIATH trap] SOAK circle 15/20 round Ghost 046 Bog Bess: committed mid-circle (grab suppressed), closed but FIZZLED
+11-27 18:51:28.585 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 1, route the headset's built-in speakers (t=130; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -25.2 dB, playing; heals 0 (last none); mix frames 3001344)
+11-27 18:51:31.095 I/Unity   (29915): [GOLIATH trap] SOAK circle 16/20 round Ghost 101 Hag Grizelda: committed mid-circle (grab suppressed), closed but FIZZLED
+11-27 18:51:32.995 I/Unity   (29915): [GOLIATH trap] SOAK circle 17/20 round Ghost 101 Hag Grizelda: committed mid-circle (grab suppressed), closed but FIZZLED
+11-27 18:51:34.884 I/Unity   (29915): [GOLIATH trap] SOAK circle 18/20 round Ghost 101 Hag Grizelda: committed mid-circle (grab suppressed), closed but FIZZLED
+11-27 18:51:38.173 I/Unity   (29915): [GOLIATH trap] SOAK circle 19/20 round Ghost 101 Hag Grizelda: committed mid-circle (grab suppressed), did NOT close
+11-27 18:51:38.584 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 1, route the headset's built-in speakers (t=140; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -21.6 dB, playing; heals 0 (last none); mix frames 3240960)
+11-27 18:51:40.672 I/Unity   (29915): [GOLIATH director] state [since_kill=33s head=0deg/s (idle) alive=4 verbs=crush,crush hits_taken_30s=3 kills_20s=0 last=volley] -> chose volley: archers shooting, keep them moving (llm, on-device llm/qwen2.5-1.5b-instruct-q4_k_m.gguf, 10 tokens, first 1318 ms, total 2091 ms; 7 of 8
+11-27 18:51:40.739 I/Unity   (29915): [GOLIATH trap] SOAK circle 20/20 round Ghost 101 Hag Grizelda: committed mid-circle (grab suppressed), closed but FIZZLED
+11-27 18:51:48.585 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 1, route the headset's built-in speakers (t=150; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -24.0 dB, playing; heals 0 (last none); mix frames 3480576)
+11-27 18:51:51.339 I/Unity   (29915): [GOLIATH trap] SOAK bubble FAILED: 2/20 circles SEALED, 20/20 committed mid-circle (the grab suppressed); fast jabs: 0/20 committed, 0/20 cast (both must be 0); 0 real grabs suppressed by a drawing hand since launch
+11-27 18:51:56.472 I/Unity   (29915): [GOLIATH gear] SOAK cog 20/20 (each: a poke opens the panel, a second closes it)
+11-27 18:51:57.638 I/Unity   (29915): [GOLIATH gear] SOAK SHOT menu now: /storage/emulated/0/Android/data/com.intentionalstudio.goliath/files/b48-menu.png (panel at (0.46, 0.42, 0.93), a fingertip hovering GHOST SIZE)
+11-27 18:51:58.582 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 5, route the headset's built-in speakers (t=160; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -25.6 dB, playing; heals 0 (last none); mix frames 3721216)
+11-27 18:51:59.880 I/Unity   (29915): [GOLIATH gear] SOAK Rescan play area 20/20
+11-27 18:52:00.789 I/Unity   (29915): [GOLIATH director] state [since_kill=53s head=0deg/s (idle) alive=4 verbs=none hits_taken_30s=4 kills_20s=0 last=volley] -> chose volley: ghosts rush in, they move fast (llm, on-device llm/qwen2.5-1.5b-instruct-q4_k_m.gguf, 10 tokens, first 1250 ms, total 2215 ms; 8 of 9 decisions 
+11-27 18:52:00.936 I/Unity   (29915): [GOLIATH director] state [since_kill=55s head=0deg/s (idle) alive=0 verbs=none hits_taken_30s=4 kills_20s=0 last=volley] -> chose breather: pressured (4 hits, 0 alive): a breather (rules: the LLM repeated the last scene)
+11-27 18:52:00.936 I/Unity   (29915): [GOLIATH director] t=162.40: SCENE 5 BREATHER (rules: pressured (4 hits, 0 alive): a breather): quota 2, cap 2, at most 12 s, phase Breather
+11-27 18:52:00.937 I/Unity   (29915): [GOLIATH telegraph] t=162.40: "A lull. Two stalk you." for 3.3 s
+11-27 18:52:02.153 I/Unity   (29915): [GOLIATH gear] SOAK Mode MR 20/20
+11-27 18:52:04.406 I/Unity   (29915): [GOLIATH gear] SOAK Mode WORLD 20/20
+11-27 18:52:06.628 I/Unity   (29915): [GOLIATH gear] SOAK Hand look REAL 20/20
+11-27 18:52:08.595 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 5, route the headset's built-in speakers (t=170; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -28.5 dB, playing; heals 0 (last none); mix frames 3961856)
+11-27 18:52:08.850 I/Unity   (29915): [GOLIATH gear] SOAK Hand look GHOST 20/20
+11-27 18:52:11.073 I/Unity   (29915): [GOLIATH gear] SOAK Hand look OFF 20/20
+11-27 18:52:12.937 I/Unity   (29915): [GOLIATH director] state [since_kill=67s head=0deg/s (idle) alive=2 verbs=none hits_taken_30s=3 kills_20s=0 last=breather] -> chose troop: pressured (3 hits, 2 alive): a breather (never the same scene twice) (rules: no fresh LLM pick)
+11-27 18:52:12.938 I/Unity   (29915): [GOLIATH troop] t=174.40: THE TROOP: 10 of The Burned in 5 ranks of 2, out of one tear 8.6 m away (0 deg off the gaze, 109 cm tall), marching at 0.30 m/s to a halt 1.3 m from the giant (24 s of drums); rank gap 64 cm
+11-27 18:52:12.938 I/Unity   (29915): [GOLIATH director] t=174.40: SCENE 6 TROOP (rules: pressured (3 hits, 2 alive): a breather (never the same scene twice)): quota 10, cap 12, at most 80 s, phase Crossfire
+11-27 18:52:12.939 I/Unity   (29915): [GOLIATH telegraph] t=174.40: "A troop of 10 marches down the nave" for 3.3 s
+11-27 18:52:14.183 I/Unity   (29915): [GOLIATH gear] SOAK Ghost size 20/20 (dragged to 0.15, 0.50, 0.85 in turn)
+11-27 18:52:17.304 I/Unity   (29915): [GOLIATH gear] SOAK How fast 20/20 (dragged to 0.15, 0.50, 0.85 in turn)
+11-27 18:52:18.604 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 5, route the headset's built-in speakers (t=180; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -23.2 dB, playing; heals 0 (last none); mix frames 4201472)
+11-27 18:52:20.414 I/Unity   (29915): [GOLIATH gear] SOAK How talkative 20/20 (dragged to 0.15, 0.50, 0.85 in turn)
+11-27 18:52:20.714 I/Unity   (29915): [GOLIATH director] state [since_kill=73s head=0deg/s (idle) alive=6 verbs=none hits_taken_30s=1 kills_20s=0 last=troop] -> chose volley: six archers rush, make them move (llm, on-device llm/qwen2.5-1.5b-instruct-q4_k_m.gguf, 11 tokens, first 1241 ms, total 2125 ms; 9 of 12 decision
+11-27 18:52:23.547 I/Unity   (29915): [GOLIATH gear] SOAK Master volume 20/20 (dragged to 0.15, 0.50, 0.85 in turn)
+11-27 18:52:26.658 I/Unity   (29915): [GOLIATH gear] SOAK Music volume 20/20 (dragged to 0.15, 0.50, 0.85 in turn)
+11-27 18:52:28.604 I/Unity   (29915): [GOLIATH audio] master 0.50, music 0.50, voices 0.50, active 5, route the headset's built-in speakers (t=190; os PLAY_AUDIO allow, system volume 10/15; listener volume 0.50; bed cathedral peak -25.4 dB, playing; heals 0 (last none); mix frames 4441088)
+11-27 18:52:29.769 I/Unity   (29915): [GOLIATH gear] SOAK Voices volume 20/20 (dragged to 0.15, 0.50, 0.85 in turn)
+11-27 18:52:29.769 I/Unity   (29915): [GOLIATH gear] SOAK menu PASSED 13/13 controls took 20/20 pushes
+11-27 18:52:29.772 I/Unity   (29915): [GOLIATH gear] SOAK restored: size 11->11 cm, speed 1.0->1x, talkative 1.0->1, mode WORLD as found, hand look Real, volumes 1.00/0.60/0.70
+11-27 18:52:38.604 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 4, route the headset's built-in speakers (t=200; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -25.4 dB, playing; heals 0 (last none); mix frames 4681728)
+11-27 18:52:40.712 I/Unity   (29915): [GOLIATH director] state [since_kill=93s head=0deg/s (idle) alive=12 verbs=none hits_taken_30s=1 kills_20s=0 last=troop] -> chose volley: archers from range, they move (llm, on-device llm/qwen2.5-1.5b-instruct-q4_k_m.gguf, 10 tokens, first 1296 ms, total 2118 ms; 10 of 13 decisions
+11-27 18:52:48.616 I/Unity   (29915): [GOLIATH audio] master 1.00, music 0.60, voices 0.70, active 1, route the headset's built-in speakers (t=210; os PLAY_AUDIO allow, system volume 10/15; listener volume 1.00; bed cathedral peak -23.0 dB, playing; heals 0 (last none); mix frames 4921344)
+
+== run 3: -e goliath_b43 1 (mic from the speaker) ==
+11-27 18:53:41.863 I/Unity   (31028): [GOLIATH b43] SOAK face reaches FAILED: 17/20 face-height ghosts 15-30 cm from the head captured first try (4 by the sight rule), slowest into the grip 100 ms
+11-27 18:53:57.889 I/Unity   (31028): [GOLIATH b43] SOAK hold PASSED: Ghost 051 Cinder Sam alive True; startle step 1.6 deg/frame (one beat); held still: largest rotation step 0.00 deg/frame (no flick under 1.5), scale off its rest by 0.00% (size true under 1%); calm panic 0.00 (never escalates: und
+11-27 18:54:16.116 I/Unity   (31028): [GOLIATH b43] SOAK mic: Cinder Sam held, mic OPEN after 1 attempt(s)
+11-27 18:54:23.626 I/Unity   (31028): [GOLIATH b43] SOAK mic: the recording plays out of the headset speaker: "Hey little ghost, what is your name?" (2.11 s, peak -0.4 dBFS, 2D)
+11-27 18:54:31.749 I/Unity   (31028): [GOLIATH b43] SOAK mic: the mic did NOT frame "Hey little ghost, what is your name?" (noise floor -80.0 dBFS, mic peak -92.9 dBFS)
+11-27 18:54:44.884 I/Unity   (31028): [GOLIATH b43] SOAK mic: the recording plays out of the headset speaker: "Why were you standing on my floor?" (2.08 s, peak -0.4 dBFS, 2D)
+11-27 18:54:52.960 I/Unity   (31028): [GOLIATH b43] SOAK mic: the mic did NOT frame "Why were you standing on my floor?" (noise floor -80.0 dBFS, mic peak -92.1 dBFS)
+11-27 18:54:57.559 I/Unity   (31028): [GOLIATH b43] SOAK mic: the recording plays out of the headset speaker: "You are a liar and you smell!" (1.96 s, peak -0.4 dBFS, 2D)
+11-27 18:55:05.523 I/Unity   (31028): [GOLIATH b43] SOAK mic: the mic did NOT frame "You are a liar and you smell!" (noise floor -80.0 dBFS, mic peak -94.5 dBFS)
+11-27 18:55:06.121 I/Unity   (31028): [GOLIATH b43] SOAK mic FAILED: 0/3 played phrases captured by the real mic, transcribed and answered; tier 1 (whisper + llama + kokoro, on-device)
+
+== runs 4-5: -e goliath_argue 1 (scripted chain) ==
+11-27 18:56:37.523 I/Unity   (31785): [GOLIATH brain] SOAK: tier 1 (whisper + llama + kokoro, on-device) up 3.7 s after the soak began
+11-27 18:57:19.109 I/Unity   (31785): [GOLIATH brain] SOAK FAILED: no held ghost started a conversation
+11-27 18:58:04.716 I/Unity   (31785): [GOLIATH voice] RECORDED the app's mix: /storage/emulated/0/Android/data/com.intentionalstudio.goliath/files/goliath-ear-20261127-185804.wav (90 s, peak -0.2 dB, rms -23.4 dB)
+11-27 18:58:30.187 I/Unity   (32448): [GOLIATH brain] SOAK: tier 1 (whisper + llama + kokoro, on-device) up 3.6 s after the soak began
+11-27 18:59:11.788 I/Unity   (32448): [GOLIATH brain] SOAK FAILED: no held ghost started a conversation
+11-27 19:00:07.529 I/Unity   (32448): [GOLIATH voice] RECORDED the app's mix: /storage/emulated/0/Android/data/com.intentionalstudio.goliath/files/goliath-ear-20261127-190006.wav (100 s, peak -0.2 dB, rms -23.8 dB)
