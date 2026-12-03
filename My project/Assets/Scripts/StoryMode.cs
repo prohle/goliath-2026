@@ -76,6 +76,13 @@ public class StoryMode : MonoBehaviour
     int taunt, hitLine;
     bool baronHeld, baronCracked;
     OVRHand[] hands;
+    // brief 78 (the founder, 3 Dec: "when the game starts, there is no intro"): an NRE at launch killed BeginLater
+    // mid-Start and the opening never played — a silent death no one saw. openingDue + beginLaterAlive let the
+    // Update watchdog restart a dead opening coroutine the moment the head is trackable, so the intro can never
+    // silently die again.
+    bool openingDue;
+    bool beginLaterAlive;
+    float watchdogAt = -10f; // brief 78: the restart cooldown (a crash-on-start retry must not spam every frame)
 
     void Awake()
     {
@@ -165,9 +172,14 @@ public class StoryMode : MonoBehaviour
         {
             Opening = true;
             CombatDirector.Hold = true;
+            openingDue = true;
             StartCoroutine(BeginLater(soak ? "the b53 soak" : "goliath_story", true));
         }
-        else if (BootIntro) StartCoroutine(BeginLater(bootWhy, false));
+        else if (BootIntro)
+        {
+            openingDue = true;
+            StartCoroutine(BeginLater(bootWhy, false));
+        }
         else
         {
             if (game != null) game.ArmPrompt(0f, "no intro this launch (" + bootWhy + ")");
@@ -187,11 +199,14 @@ public class StoryMode : MonoBehaviour
 
     IEnumerator BeginLater(string why, bool story)
     {
+        beginLaterAlive = true;
         // passthrough/XR and the head pose first (the eye buffers exist, the head is tracked)
         while ((factory == null || factory.HeadTransform == null || Time.timeSinceLevelLoad < 2.5f) && Time.timeSinceLevelLoad < 20f) yield return null;
         if (factory == null || factory.HeadTransform == null)
         {
             // never a dead boot: no head pose in 20 s, so no opening; the room and the prompt instead
+            beginLaterAlive = false;
+            openingDue = false;
             Opening = false;
             Active = false;
             CombatDirector.Hold = false;
@@ -209,6 +224,8 @@ public class StoryMode : MonoBehaviour
             yield return null;
         }
         if (waitLogged) Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: the player is here: the opening begins");
+        beginLaterAlive = false;
+        openingDue = false;
         Begin(why, story);
     }
 
@@ -317,6 +334,15 @@ public class StoryMode : MonoBehaviour
     void Update()
     {
         if (narrator != null) narrator.volume = Mathf.Clamp01(GoliathAudio.Voices / 0.7f); // brief 57: the VOICES slider (0.7 = full)
+        // brief 78: the opening's watchdog — an NRE at launch once killed BeginLater and no intro ever played.
+        // If the opening is still owed, its coroutine is dead and the head is trackable, restart it (the wait
+        // for the player is BeginLater's own; the fallback's deliberate drop clears openingDue, so no loop).
+        if (openingDue && !beginLaterAlive && beat == Beat.Off && factory != null && factory.HeadTransform != null && Time.unscaledTime - watchdogAt >= 2f)
+        {
+            watchdogAt = Time.unscaledTime;
+            Debug.LogWarning($"[GOLIATH intro] t={Time.unscaledTime:F2}: WATCHDOG: the opening's coroutine died with the intro still owed — BeginLater restarts");
+            StartCoroutine(BeginLater("the watchdog (brief 78)", storyAfter));
+        }
         if (caption != null)
         {
             float a = Time.unscaledTime - captionAt;

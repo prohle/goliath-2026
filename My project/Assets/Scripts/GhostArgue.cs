@@ -638,7 +638,10 @@ public class GhostArgue : MonoBehaviour
             granted = UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Microphone);
 #endif
             // brief 46: zeros (or nothing) while the soak's check isn't swallowing the samples = a dead capture
-            bool dead = !soaking && (micSamples == 0 || micPeak < 1e-5f);
+            // Brief 78: never count the pause's silence — the headset-off/backgrounded mic is muted by the OS
+            // (RECORD_AUDIO is foreground-only), and counting those windows made the b76 privacy prompt open the
+            // Settings panel over the player's face the moment they put the headset on (3 Dec session).
+            bool dead = !soaking && !GameManager.Paused && Application.isFocused && (micSamples == 0 || micPeak < 1e-5f);
             deadWindows = dead ? deadWindows + 1 : 0;
             Debug.Log($"[GOLIATH ear] mic live: {micSamples} samples in the last 5 s, peak {Db(micPeak)}, noise floor {Db(noise)}, " +
                       $"RECORD_AUDIO {(granted ? "granted" : "NOT granted")}, recording {Microphone.IsRecording(null)}, reopens {micRestarts}, " +
