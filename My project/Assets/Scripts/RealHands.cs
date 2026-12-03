@@ -14,9 +14,10 @@ public enum HandLook { Real, Ghost, Off }
 /// - GHOST: the existing white-rimmed glove (GhostHands, GOLIATH/Ghost Hand), unchanged.
 /// - OFF: no hand drawn (the tracking still drives the game).
 /// Default: GHOST in the passthrough room, REAL in the ghost world, unless the player chose a look (SetLook).
-/// Visual only: OVRHand, OVRSkeleton, the grab, slap and spells never read this. REAL and OFF take the OVRMeshRenderer
-/// off its own loop (it would swap the glove back in for the system gesture) and drive the skin's visibility from
-/// OVRHand's tracking confidence here, the same rule the OVRMeshRenderer uses.
+/// Visual only: OVRHand, OVRSkeleton, the grab, slap and spells never read this. Brief 70 (the founder: "the hands
+/// are disappearing sometimes especially when hold on to a ghost, make the hand appears at all time"): BOTH drawn
+/// looks take the OVRMeshRenderer off its own loop (its confidence toggle hid the skin mid-hold) and drive the
+/// skin's visibility from OVRHand.IsDataValid here — valid pose is drawn, high confidence is not required.
 /// Add to the Goliath root next to GhostHands.
 /// </summary>
 public class RealHands : MonoBehaviour
@@ -123,7 +124,11 @@ public class RealHands : MonoBehaviour
             case HandLook.Ghost:
             {
                 Material g = GhostHands.Glove;
-                h.MeshRenderer.enabled = true; // its own loop again: confidence toggle and the glove for the system gesture
+                // brief 70 (the founder: "the hands are disappearing sometimes especially when hold on to a ghost,
+                // make the hand appears at all time"): the OVRMeshRenderer's own loop hid the skin whenever the
+                // tracking confidence dipped (fingers wrapped round a ghost occlude themselves). It is off its
+                // own loop now, like REAL; Update below shows the skin whenever the pose is valid at all.
+                h.MeshRenderer.enabled = false;
                 if (g != null)
                 {
                     h.MeshRenderer.SetMaterial(g);
@@ -162,11 +167,13 @@ public class RealHands : MonoBehaviour
                 Discover();
             }
         }
-        if (Look != HandLook.Real) return;
+        if (Look == HandLook.Off) return;
         foreach (H h in hands)
         {
-            if (!h.HaveApplied || h.Applied != HandLook.Real || h.Skin == null || h.Hand == null) continue;
-            bool show = h.Hand.IsDataValid && h.Hand.IsDataHighConfidence;
+            // brief 70: the hand is drawn whenever the pose is valid (low confidence still tracks — the old
+            // high-confidence gate is what made hands vanish mid-hold), in every drawn look.
+            if (!h.HaveApplied || h.Applied != Look || h.Skin == null || h.Hand == null) continue;
+            bool show = h.Hand.IsDataValid;
             if (h.Skin.enabled != show) h.Skin.enabled = show;
         }
     }

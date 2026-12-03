@@ -564,8 +564,11 @@ public class Spells : MonoBehaviour
     // ---- tornado ----------------------------------------------------------------------------------------------
     float HeldHeight(SpellHand h) => Mathf.Lerp(0.12f, 0.45f, Mathf.Clamp01(h.ChargeT / tornadoMaxChargeS));
 
-    static float FlightHeight(float k) => Mathf.Lerp(0.9f, 2.3f, k);
-    static float FlightTopRadius(float k) => Mathf.Lerp(0.25f, 0.6f, k);
+    // brief 76 (the founder, 2 Dec: "the size of the tornado thrown is the same size grown on the player's hand"):
+    // the thrown funnel must DWARF the palm-grown one — a thrown spell grows into a room-scale vortex (was
+    // 0.9-2.3 m tall, 25-60 cm top, 0.8-1.7 m suck: barely taller than the hand-held 45 cm).
+    static float FlightHeight(float k) => Mathf.Lerp(1.2f, 2.6f, k);
+    static float FlightTopRadius(float k) => Mathf.Lerp(0.35f, 0.9f, k);
 
     void DrawTornadoHeld(SpellHand h, SpellPose p, float now, Vector3 right, Vector3 up)
     {
@@ -634,7 +637,7 @@ public class Spells : MonoBehaviour
         if (factory.Voices != null) factory.Voices.Play(Sfx.Whoosh, tPos, 1f, 0.6f);
     }
 
-    float SuckRadius() => Mathf.Lerp(0.8f, 1.7f, tK);
+    float SuckRadius() => Mathf.Lerp(1.0f, 2.2f, tK); // brief 76: the thrown tornado pulls a room-scale radius (was 0.8-1.7 m)
 
     void FlyTornado(float now, float dt, Vector3 right, Vector3 up)
     {

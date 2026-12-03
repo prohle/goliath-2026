@@ -4,18 +4,25 @@ using UnityEngine;
 /// Brief 23: legs, not gliding. The creature glbs are one rig-less mesh each, so the rig is guessed
 /// from build_creatures.py's proportions (hips at 0.47 of the height, knees 0.25, ankles 0.06, shoulders
 /// 0.765) and the mesh itself (leg spacing from the knee band, shoulder width from the chest band), then
-/// skinned at runtime: 10 bones (body, per side thigh/shin/foot, per side arm, the head), soft weights
-/// across the hip, knee, ankle and neck bands so the joints bend instead of tearing. Brief 26: the head
+/// skinned at runtime: 12 bones (body, per side thigh/shin/foot, per side arm/forearm, the head), soft weights
+/// across the hip, knee, ankle, elbow and neck bands so the joints bend instead of tearing. Brief 26: the head
 /// bone (pivot on the neck at neckK of the height) turns the head toward the player's eyes. One skinned copy per glb, shared.
+/// Brief 69: per-side forearm bones (elbow at ElbowK of the height, proportions after the Universal
+/// Animation Library's human skeleton, upper arm and forearm about equal length) so the ghosts' arms
+/// bend at the elbow instead of swinging as one stick.
 /// Built once per glb on first spawn; null when the mesh is not CPU-readable (the ghost then keeps the
 /// old bob-and-lean).
 /// </summary>
 public sealed class WalkRig
 {
-    public const int BoneCount = 10;
-    public const int Body = 0, ThighA = 1, ShinA = 2, FootA = 3, ThighB = 4, ShinB = 5, FootB = 6, ArmA = 7, ArmB = 8, Head = 9;
+    public const int BoneCount = 12;
+    public const int Body = 0, ThighA = 1, ShinA = 2, FootA = 3, ThighB = 4, ShinB = 5, FootB = 6, ArmA = 7, ArmB = 8, Head = 9,
+                     ForearmA = 10, ForearmB = 11;
 
     const float HipK = 0.47f, KneeK = 0.25f, AnkleK = 0.06f, ShoulderK = 0.765f;
+    // Brief 69: the elbow band. The UAL human skeleton puts the elbow about midway down the hanging arm;
+    // with the shoulder at 0.765 and hands reaching to ~0.30 of the height, the elbow lands near 0.60.
+    const float ElbowK = 0.60f;
     // Brief 26: the neck band. Above neckHi the vertex follows the head fully; the blend over the band
     // twists the neck instead of shearing the collar.
     const float NeckLoK = 0.78f, NeckHiK = 0.85f, NeckPivotK = 0.80f;
@@ -42,6 +49,7 @@ public sealed class WalkRig
         float kneeY = KneeK * h;
         float ankleY = Mathf.Min(Mathf.Max(AnkleK * h, b.min.y + 0.04f * h), kneeY - 0.06f * h);
         float shoulderY = ShoulderK * h;
+        float elbowY = ElbowK * h;
 
         // Leg spacing: mean |x| across the knee band (the leg rings, or a robe's hem).
         float sum = 0f, chest = 0f;
@@ -66,6 +74,8 @@ public sealed class WalkRig
         rig.Pivot[FootB] = new Vector3(legX, ankleY, 0f);
         rig.Pivot[ArmA] = new Vector3(-shoulderX, shoulderY, 0f);
         rig.Pivot[ArmB] = new Vector3(shoulderX, shoulderY, 0f);
+        rig.Pivot[ForearmA] = new Vector3(-shoulderX, elbowY, 0f);
+        rig.Pivot[ForearmB] = new Vector3(shoulderX, elbowY, 0f);
         rig.Pivot[Head] = new Vector3(0f, NeckPivotK * h, 0f);
         rig.ThighLen = hipY - kneeY;
         rig.ShinLen = kneeY - ankleY;
@@ -74,8 +84,8 @@ public sealed class WalkRig
         rig.ShinRest = Vector3.down;
 
         var weights = new BoneWeight[v.Length];
-        int[] bi = new int[6];
-        float[] wi = new float[6];
+        int[] bi = new int[7];
+        float[] wi = new float[7];
         for (int i = 0; i < v.Length; i++)
         {
             float x = v[i].x, y = v[i].y, ax = Mathf.Abs(x);
@@ -83,6 +93,9 @@ public sealed class WalkRig
             // Arms: outside the torso, between the hands' reach and the shoulder.
             float arm = Smooth(0.64f * chest, 0.76f * chest, ax) *
                         Smooth(0.28f * h, 0.34f * h, y) * (1f - Smooth(0.79f * h, 0.86f * h, y));
+            // Brief 69: the arm's weight splits at the elbow band — above it follows the upper-arm bone,
+            // below it the forearm (and the hand), so the elbow folds instead of the arm swinging as a stick.
+            float fore = 1f - Smooth(elbowY - 0.04f * h, elbowY + 0.04f * h, y);
             // Legs: below the hip band, not the strip between the legs (a robe's middle stays put).
             float leg = (1f - Smooth(hipY - 0.05f * h, hipY + 0.02f * h, y)) * Smooth(0.2f * legX, 0.7f * legX, ax);
             leg *= 1f - arm;
@@ -97,8 +110,9 @@ public sealed class WalkRig
             bi[1] = a ? ThighA : ThighB; wi[1] = wThigh;
             bi[2] = a ? ShinA : ShinB; wi[2] = wShin;
             bi[3] = a ? FootA : FootB; wi[3] = wFoot;
-            bi[4] = a ? ArmA : ArmB; wi[4] = arm;
+            bi[4] = a ? ArmA : ArmB; wi[4] = arm * (1f - fore);
             bi[5] = Head; wi[5] = head;
+            bi[6] = a ? ForearmA : ForearmB; wi[6] = arm * fore;
             weights[i] = Pack(bi, wi);
         }
 
@@ -178,6 +192,8 @@ public sealed class WalkLegs
         t[WalkRig.FootB] = Make("FootB", t[WalkRig.ShinB], rig.Pivot[WalkRig.FootB] - rig.Pivot[WalkRig.ShinB]);
         t[WalkRig.ArmA] = Make("ArmA", body, rig.Pivot[WalkRig.ArmA]);
         t[WalkRig.ArmB] = Make("ArmB", body, rig.Pivot[WalkRig.ArmB]);
+        t[WalkRig.ForearmA] = Make("ForearmA", t[WalkRig.ArmA], rig.Pivot[WalkRig.ForearmA] - rig.Pivot[WalkRig.ArmA]);
+        t[WalkRig.ForearmB] = Make("ForearmB", t[WalkRig.ArmB], rig.Pivot[WalkRig.ForearmB] - rig.Pivot[WalkRig.ArmB]);
         t[WalkRig.Head] = Make("Head", body, rig.Pivot[WalkRig.Head]);
     }
 
@@ -250,45 +266,63 @@ public sealed class WalkLegs
         float swing = g.ArmSwingDeg * Mathf.Cos(2f * Mathf.PI * u); // arm A back while leg A is forward
         t[WalkRig.ArmA].localRotation = Quaternion.Euler(swing, 0f, 0f);
         t[WalkRig.ArmB].localRotation = Quaternion.Euler(-swing, 0f, 0f);
+        // Brief 69: the forearm lags the upper arm and keeps a gentle constant fold (a real arm never
+        // hangs as one straight stick).
+        t[WalkRig.ForearmA].localRotation = Quaternion.Euler(-0.5f * swing - 10f, 0f, 0f);
+        t[WalkRig.ForearmB].localRotation = Quaternion.Euler(0.5f * swing - 10f, 0f, 0f);
     }
 
     /// <summary>Brief 30: a lure waving. Arm B (the creature's right) raised liftDeg from hanging, a little
-    /// toward the player, swept sideways by sweep (-1..1) x swingDeg; arm A hangs still.</summary>
+    /// toward the player, swept sideways by sweep (-1..1) x swingDeg; arm A hangs still. Brief 69: the
+    /// forearm flicks with the sweep, bending at the elbow like a wrist-led wave.</summary>
     public void Wave(float sweep, float liftDeg, float swingDeg)
     {
         t[WalkRig.ArmB].localRotation = Quaternion.AngleAxis(swingDeg * sweep, Vector3.forward) *
                                         Quaternion.AngleAxis(-liftDeg, Vector3.right);
         t[WalkRig.ArmA].localRotation = Quaternion.identity;
+        t[WalkRig.ForearmB].localRotation = Quaternion.AngleAxis(swingDeg * 0.6f * sweep, Vector3.forward) *
+                                            Quaternion.AngleAxis(-liftDeg * 0.4f, Vector3.right);
+        t[WalkRig.ForearmA].localRotation = Quaternion.Euler(-10f, 0f, 0f);
     }
 
-    /// <summary>Brief 27: fleeing a ward: both arms thrown up over the head, trembling.</summary>
+    /// <summary>Brief 27: fleeing a ward: both arms thrown up over the head, trembling. Brief 69: the
+    /// forearms fold inward, hands near the head.</summary>
     public void ArmsUp(float timeS, float liftDeg)
     {
         float j = 6f * Mathf.Sin(timeS * 37f);
         t[WalkRig.ArmA].localRotation = Quaternion.Euler(-liftDeg + j, 0f, -18f);
         t[WalkRig.ArmB].localRotation = Quaternion.Euler(-liftDeg - j, 0f, 18f);
+        t[WalkRig.ForearmA].localRotation = Quaternion.Euler(-30f + j * 0.5f, 0f, 22f);
+        t[WalkRig.ForearmB].localRotation = Quaternion.Euler(-30f - j * 0.5f, 0f, -22f);
     }
 
     /// <summary>Brief 34, the climb haul: the leading arm reaches up the face (k 1) and pulls down (k 0); the
-    /// other arm hangs on, bent, taking the weight.</summary>
+    /// other arm hangs on, bent, taking the weight. Brief 69: the lead forearm extends to grab then folds
+    /// to pull; the hanging forearm stays bent.</summary>
     public void Haul(int lead, float k)
     {
         float reach = Mathf.Lerp(-40f, -125f, k);
         float hold = Mathf.Lerp(-100f, -60f, k);
         t[lead == 0 ? WalkRig.ArmA : WalkRig.ArmB].localRotation = Quaternion.Euler(reach, 0f, lead == 0 ? -12f : 12f);
         t[lead == 0 ? WalkRig.ArmB : WalkRig.ArmA].localRotation = Quaternion.Euler(hold, 0f, lead == 0 ? 8f : -8f);
+        t[lead == 0 ? WalkRig.ForearmA : WalkRig.ForearmB].localRotation = Quaternion.Euler(Mathf.Lerp(-70f, -8f, k), 0f, 0f);
+        t[lead == 0 ? WalkRig.ForearmB : WalkRig.ForearmA].localRotation = Quaternion.Euler(-80f, 0f, 0f);
     }
 
     /// <summary>Brief 34, the archer's draw (k 0..1): the bow arm straight out at the player, the string arm
-    /// drawn back across the chest.</summary>
+    /// drawn back across the chest. Brief 69: the string elbow bends as the draw comes back; the bow arm's
+    /// forearm stays nearly straight.</summary>
     public void Aim(float k)
     {
         t[WalkRig.ArmA].localRotation = Quaternion.Euler(-88f * Mathf.Min(1f, k * 2f), 0f, -6f);
         t[WalkRig.ArmB].localRotation = Quaternion.Euler(-80f * Mathf.Min(1f, k * 2f), 0f, 20f + 30f * k);
+        t[WalkRig.ForearmA].localRotation = Quaternion.Euler(-8f, 0f, 0f);
+        t[WalkRig.ForearmB].localRotation = Quaternion.Euler(-85f * k, 0f, 0f);
     }
 
     /// <summary>Brief 43, the scruff hold: every limb set from Ghost.HeldShape (degrees; x negative = forward/up,
-    /// knees positive = bent; side: the limb swung sideways about z). The feet hang relaxed, toes a little down.</summary>
+    /// knees positive = bent; side: the limb swung sideways about z). The feet hang relaxed, toes a little down.
+    /// Brief 69: the forearms curl a little with the upper arms.</summary>
     public void Dangle(float hipA, float kneeA, float hipB, float kneeB, float armA, float armB, float sideA, float sideB, float legSide)
     {
         t[WalkRig.ThighA].localRotation = Quaternion.Euler(hipA, 0f, legSide);
@@ -299,9 +333,12 @@ public sealed class WalkLegs
         t[WalkRig.FootB].localRotation = Quaternion.Euler(14f, 0f, 0f);
         t[WalkRig.ArmA].localRotation = Quaternion.Euler(armA, 0f, sideA);
         t[WalkRig.ArmB].localRotation = Quaternion.Euler(armB, 0f, sideB);
+        t[WalkRig.ForearmA].localRotation = Quaternion.Euler(Mathf.Clamp(-armA * 0.35f, -35f, 35f), 0f, 0f);
+        t[WalkRig.ForearmB].localRotation = Quaternion.Euler(Mathf.Clamp(-armB * 0.35f, -35f, 35f), 0f, 0f);
     }
 
-    /// <summary>Held, flying or climbing: the legs kick in counter-phase, the knees pump, the arms paw.</summary>
+    /// <summary>Held, flying or climbing: the legs kick in counter-phase, the knees pump, the arms paw.
+    /// Brief 69: the elbows paw in counter-phase too.</summary>
     public void Flail(float timeS, float hz, float hipDeg, float kneeDeg, float armDeg)
     {
         float w = 2f * Mathf.PI * hz * timeS;
@@ -313,8 +350,11 @@ public sealed class WalkLegs
         t[WalkRig.FootA].localRotation = Quaternion.identity;
         t[WalkRig.FootB].localRotation = Quaternion.identity;
         float a = Mathf.Sin(w * 1.3f + 1f);
+        float e = Mathf.Sin(w * 1.3f + 2.2f);
         t[WalkRig.ArmA].localRotation = Quaternion.Euler(-armDeg * (0.6f + 0.4f * a), 0f, -armDeg * 0.3f * a);
         t[WalkRig.ArmB].localRotation = Quaternion.Euler(-armDeg * (0.6f - 0.4f * a), 0f, armDeg * 0.3f * a);
+        t[WalkRig.ForearmA].localRotation = Quaternion.Euler(-armDeg * 0.5f * (0.5f + 0.5f * e), 0f, 0f);
+        t[WalkRig.ForearmB].localRotation = Quaternion.Euler(-armDeg * 0.5f * (0.5f - 0.5f * e), 0f, 0f);
     }
 
     /// <summary>Two-bone IK: the knee in the plane of hip, target and pole, bending toward the pole.</summary>

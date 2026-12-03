@@ -129,6 +129,8 @@ public class WaveManager : MonoBehaviour
     bool lastFromRoom;
     Mulberry32 rnd = new Mulberry32(1);
     int cursor; // next bestiary index, 0-based
+    /// <summary>Brief 64 (Ten Nights): while set, every bestiary pick comes from this theme's block of ten (the night's horde).</summary>
+    public string ThemeLock;
     int size;
     int spawned;
     int alive;
@@ -388,15 +390,18 @@ public class WaveManager : MonoBehaviour
         }
     }
 
-    /// <summary>The next bestiary record (the cursor walks on) that passes ok, within 12 steps; else the next one.</summary>
+    /// <summary>The next bestiary record (the cursor walks on) that passes ok, within 12 steps; else the next one.
+    /// Brief 64: while ThemeLock is set the night's block is tried first (12 steps on-theme), then any theme that passes.</summary>
     Bestiary.Record NextWhere(Func<Bestiary.Record, bool> ok)
     {
         Bestiary.Record[] all = Bestiary.Records;
         if (all.Length == 0) return null;
-        for (int tries = 0; tries < 12; tries++)
+        bool themed = !string.IsNullOrEmpty(ThemeLock);
+        for (int tries = 0; tries < (themed ? 24 : 12); tries++)
         {
             Bestiary.Record rec = all[cursor % all.Length];
             cursor = (cursor + 1) % all.Length;
+            if (themed && tries < 12 && rec.theme != ThemeLock) continue;
             if (ok(rec)) return rec;
         }
         return all[cursor % all.Length];
@@ -1245,6 +1250,32 @@ public class WaveManager : MonoBehaviour
     }
 
     Transform horde() => factory.Horde;
+
+    /// <summary>Brief 75 (the founder, 2 Dec: "there is no ghost right now, nothing is going on, where is the intro"):
+    /// the first lure can NEVER fail to appear — a dead-ahead air point 2.2 m out at eye height, no room query at
+    /// all. The lane planner can refuse every lane in an odd room; the game's "Grab one." moment must still happen.</summary>
+    public Plan PlanLureDeadAhead(Bestiary.Record rec, bool crawl, Func<float> r)
+    {
+        Vector3 head = factory.HeadLocal;
+        Vector3 fwd = factory.FrameForwardLocal; fwd.y = 0f;
+        fwd = fwd.sqrMagnitude > 1e-6f ? fwd.normalized : Vector3.forward;
+        float floor = factory.FloorY;
+        const float d = 2.2f;
+        float alt = Mathf.Clamp(head.y - floor - 0.3f, 0.9f, 1.7f);
+        Vector3 p = new Vector3(head.x + fwd.x * d, floor + alt, head.z + fwd.z * d);
+        Plan plan = new Plan { Kind = "air", P = p, TearAt = p - Vector3.up * 0.1f, Alt = alt };
+        plan.Rec = rec;
+        plan.Crawl = crawl;
+        plan.Witch = false;
+        plan.Yaw = 0f;
+        plan.Wanted = d;
+        plan.RoomM = d;
+        plan.Dist = d;
+        plan.SizeK = rec != null && rec.size > 0f ? rec.size : 1f;
+        plan.Who = rec != null ? $"Ghost {rec.id:000} {rec.name}" : "Ghost";
+        plan.Linger = wallLingerS * (1f + r());
+        return plan;
+    }
 
     Plan TryKind(string kind, Bestiary.Record rec, bool crawl, bool witch, Vector3 head, Vector3 dir, float yaw, float lo, float hi,
                  float minM, float wanted, float wantMax, float roomM, float floor, float chest, Func<float> r)

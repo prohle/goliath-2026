@@ -1,5 +1,0 @@
-C:/Users/leyen/projects/prize-hunter/goliath-2026/My project/.utmp/RelWithDebInfo/103i3b70/arm64-v8a/CMakeFiles/edit_cache.dir
-C:/Users/leyen/projects/prize-hunter/goliath-2026/My project/.utmp/RelWithDebInfo/103i3b70/arm64-v8a/CMakeFiles/rebuild_cache.dir
-C:/Users/leyen/projects/prize-hunter/goliath-2026/My project/.utmp/RelWithDebInfo/103i3b70/arm64-v8a/GameActivity/CMakeFiles/game.dir
-C:/Users/leyen/projects/prize-hunter/goliath-2026/My project/.utmp/RelWithDebInfo/103i3b70/arm64-v8a/GameActivity/CMakeFiles/edit_cache.dir
-C:/Users/leyen/projects/prize-hunter/goliath-2026/My project/.utmp/RelWithDebInfo/103i3b70/arm64-v8a/GameActivity/CMakeFiles/rebuild_cache.dir

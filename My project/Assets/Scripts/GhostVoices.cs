@@ -108,6 +108,7 @@ public class GhostVoices : MonoBehaviour
         public AudioHighPassFilter Hp;       // brief 38: the ghost's body (thin child, full giant)
         public AudioDistortionFilter Rasp;   // brief 38: its rattle / vocal fry
         public AudioChorusFilter Wobble;     // brief 38: its wobble and breath
+        public AudioEchoFilter Echo;         // brief 70: the resonance — the cave it speaks from
         public float SigLowpassHz = 22000f;
         public Ghost G;
         public VoiceKind Kind;
@@ -164,7 +165,11 @@ public class GhostVoices : MonoBehaviour
             rasp.enabled = false;
             var wob = go.AddComponent<AudioChorusFilter>();
             wob.enabled = false;
-            slots.Add(new Slot { Src = s, Lp = lp, Hp = hp, Rasp = rasp, Wobble = wob, EndAt = -1f });
+            // brief 70 (the founder: "the voice is not scary enough, does not sound like ghosts, resonating"):
+            // every voice slot carries an echo — the ghost's speech RESONATES off walls that are not there.
+            var echo = go.AddComponent<AudioEchoFilter>();
+            echo.enabled = false;
+            slots.Add(new Slot { Src = s, Lp = lp, Hp = hp, Rasp = rasp, Wobble = wob, Echo = echo, EndAt = -1f });
         }
         for (int i = 0; i < sfxSources; i++)
         {
@@ -257,7 +262,7 @@ public class GhostVoices : MonoBehaviour
     }
 
     const float SpeechPrio = 9.5f; // over every cry, under nothing but its own last words
-    const float SpeechGain = 1f;
+    const float SpeechGain = 1.6f; // brief 65 (the founder: "i still dont hear the voice of the replying monster"): replies ride at full volume (1.6 x the 0.7 voice master clamps to 1.0)
 
     void Spatial(AudioSource s)
     {
@@ -668,6 +673,15 @@ public class GhostVoices : MonoBehaviour
         s.Wobble.delay = 6f + 22f * sig.Breath;
         s.Wobble.rate = sig.WobbleHz * (0.9f + 0.2f * Random.value);
         s.Wobble.depth = sig.Wobble;
+        // brief 70 (the founder: "the voice is not scary enough, does not sound like ghosts, resonating"): the
+        // resonance — the theme's Reverb drives a cave echo (delay is the cave's depth, wet mix the stone's ring);
+        // every creature keeps at least a little of it, so the dry speech also comes from the dark.
+        float rev = sig.Theme >= 0 && sig.Theme < Timbres.Length ? Mathf.Max(Timbres[sig.Theme].Reverb, 0.25f) : 0.3f;
+        s.Echo.enabled = true;
+        s.Echo.delay = 130f + 170f * rev;
+        s.Echo.decayRatio = 0.45f + 0.2f * rev;
+        s.Echo.wetMix = 0.28f + 0.22f * rev;
+        s.Echo.dryMix = 1f;
         s.Src.pitch = pitch;
         s.Src.volume = Mathf.Clamp01(KindGain[(int)kind] * master);
         s.Src.minDistance = KindNearM[(int)kind] * Mathf.Max(1f, roomK); // brief 36: a big room carries farther, a small one never quieter

@@ -119,6 +119,11 @@ public class Wards : MonoBehaviour
                 }
             }
             else if (w.Stinking) Push(w, now);
+            else if (w.Planted && w.KindOf == Ward.Kind.Cross && now >= w.NextBurst) // brief 68: the planted cross flares on a timer
+            {
+                w.NextBurst = now + CrossEveryS;
+                Burst(w, Vector3.zero, "planted");
+            }
         }
         if (rack != null && rack.gameObject.activeSelf == StoryMode.Opening) rack.gameObject.SetActive(!StoryMode.Opening);
         if (rack2 != null && rack2.gameObject.activeSelf == StoryMode.Opening) rack2.gameObject.SetActive(!StoryMode.Opening);
@@ -269,7 +274,7 @@ public class Wards : MonoBehaviour
         for (int i = 0; i < wards.Count; i++)
         {
             Ward w = wards[i];
-            if (w == null || w.InRack || w.IsHeld || w.Spent) continue;
+            if (w == null || w.InRack || w.IsHeld || w.Spent || w.Planted) continue; // brief 68: a planted ward is wanted, never retired
             loose++;
             if (oldest == null || w.LooseSince < oldest.LooseSince) oldest = w;
         }
@@ -282,6 +287,20 @@ public class Wards : MonoBehaviour
     {
         Vector3 hand = velocity;
         velocity = w.Let(velocity); // brief 55: the hold's own swing peak when the release sample lags it
+        // brief 68: a gentle let-go PLANTS it (drag, hold or pinch to move): it keeps warding where it lies — the
+        // garlic stinks on, the cross flares every few seconds — until it is pinched again and moved. A real swing
+        // still throws and spends it like always.
+        if (velocity.magnitude <= 0.9f)
+        {
+            Vector3 p = w.transform.position;
+            float ground = factory.GroundBelow(p + Vector3.up * 0.05f);
+            bool onSurface = p.y - ground <= 0.30f;
+            w.Plant(onSurface ? new Vector3(p.x, ground, p.z) : p, onSurface);
+            w.NextBurst = Time.unscaledTime + CrossEveryS;
+            Debug.Log($"[GOLIATH ward] t={Time.unscaledTime:F2}: the {w.Name} is PLANTED {(onSurface ? "on the surface" : "mid-air")} at {w.transform.position.ToString("F2")} " +
+                      $"(a gentle {velocity.magnitude:F2} m/s let-go): it keeps warding — pinch it again to move it");
+            return;
+        }
         Debug.Log($"[GOLIATH ward] t={Time.unscaledTime:F2}: the {w.Name} is {(velocity.magnitude > 1f ? "THROWN" : "let go")} at {velocity.magnitude:F2} m/s " +
                   $"along {velocity.normalized.ToString("F2")} (release sample {hand.magnitude:F2} m/s) " +
                   $"({pushed.Count} ghosts pushed while held, none killed): " + (w.KindOf == Ward.Kind.Garlic ? "it will stink where it lands" : "it will burst where it lands"));
@@ -641,8 +660,14 @@ public class Ward : MonoBehaviour
     public bool Spent { get; private set; }
     /// <summary>Brief 51: crumbled away; Wards destroys it.</summary>
     public bool Gone { get; private set; }
-    /// <summary>Brief 51: a thrown garlic stinking where it landed.</summary>
-    public bool Stinking => stinkUntil > Time.unscaledTime;
+    /// <summary>Brief 68 (the founder, 2 Dec: "allow user to reposition the garlic, cross, and blackhole via drag
+    /// pull, hold or pinch to move"): a gentle let-go PLANTS the ward where it lies — it keeps warding (the garlic
+    /// stinks on, the cross flares on a timer) until it is pinched again and moved. Never crumbles.</summary>
+    public bool Planted { get; private set; }
+    /// <summary>Brief 68: a planted cross's next burst time (Wards drives the cadence).</summary>
+    public float NextBurst { get; set; } = -1f;
+    /// <summary>Brief 51: a thrown garlic stinking where it landed. Brief 68: a PLANTED garlic stinks on forever.</summary>
+    public bool Stinking => (Planted && KindOf == Kind.Garlic) || stinkUntil > Time.unscaledTime;
     public float LooseSince { get; private set; }
     float stinkUntil = -1f, crumbleAt = -1f, crumbleS = 1f;
     float flashAt = -1f, flashR = 1f;
@@ -708,10 +733,26 @@ public class Ward : MonoBehaviour
     public void Take()
     {
         IsHeld = true;
+        Planted = false; // brief 68: picked up again — its spot is given up, carry it where you want it
         Falling = false;
         vel = Vector3.zero;
         stinkUntil = -1f;
         LooseSince = Time.unscaledTime;
+    }
+
+    /// <summary>Brief 68: planted where let go (a gentle release, not a throw): the garlic stinks on, the cross
+    /// flares every few seconds, until it is pinched again and moved. On a surface if one lies within 30 cm below,
+    /// else floating where it was set (a ward of the air).</summary>
+    public void Plant(Vector3 at, bool onSurface)
+    {
+        Planted = true;
+        IsHeld = false;
+        Falling = false;
+        vel = Vector3.zero;
+        stinkUntil = -1f;
+        gameObject.SetActive(true);
+        if (onSurface) Rest(at, yaw);
+        else transform.SetPositionAndRotation(at, Quaternion.Euler(0f, yaw, 0f));
     }
 
     /// <summary>Brief 51: in its rack slot: upright, still, glowing softly (the cross stands on its foot).</summary>

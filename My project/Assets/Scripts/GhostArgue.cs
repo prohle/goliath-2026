@@ -33,7 +33,7 @@ public class GhostArgue : MonoBehaviour
     [Tooltip("...and over this absolute RMS.")]
     [SerializeField] float minRms = 0.0001f; // brief 58: -80 dBFS (was 0.006 = -44 dBFS: the founder's voice peaks near -59 dBFS on this mic)
     [Tooltip("This much quiet ends the phrase.")]
-    [SerializeField] float endSilenceS = 1f;
+    [SerializeField] float endSilenceS = 0.65f; // brief 71: faster dialogue (was 1.0)
     [SerializeField] float minVoicedS = 0.25f;
     [SerializeField] float maxPhraseS = 8f;
     [SerializeField] float prerollS = 0.3f;
@@ -51,7 +51,7 @@ public class GhostArgue : MonoBehaviour
     [SerializeField] int maxTokens = 40;
     [SerializeField] float temperature = 0.85f;
     [Tooltip("The first spoken word never comes sooner than this after the phrase ends (the ghost thinks).")]
-    [SerializeField] float thinkBeatS = 0.5f;
+    [SerializeField] float thinkBeatS = 0.25f; // brief 71: faster dialogue (was 0.5)
     [Tooltip("This long with nobody talking and the ghost fills the void (random in the range).")]
     [SerializeField] Vector2 silenceS = new Vector2(5f, 8f);
     [Tooltip("Exchanges kept in the conversation (the persona prefix stays cached).")]
@@ -132,6 +132,7 @@ public class GhostArgue : MonoBehaviour
     /// <summary>Brief 43: the one open capture clip (16 kHz ring, Microphone.GetPosition(null)); null while closed.</summary>
     public static AudioClip SharedMic { get; private set; }
     bool micAllowed, micAsked;
+    bool micNoteShown; // brief 63: the no-mic HUD note fires once per launch, not per ghost
     float micLogAt, micPeak;
     int micSamples;
     int micRead;
@@ -291,6 +292,8 @@ public class GhostArgue : MonoBehaviour
     // ---------------------------------------------------------------- brief 46: a dead capture is reopened
 
     int deadWindows, micRestarts;
+    float deadTelegraphAt; // brief 73: the dead-mic HUD warning throttles to one note per 30 s
+    bool micSettingsOpened; // brief 76: the Privacy-settings prompt fires once per session
     bool micReopenDue;
 
     /// <summary>Brief 46: Android hands an AudioRecord digital zeros (exactly -120 dBFS here, a live Quest mic never
@@ -310,6 +313,30 @@ public class GhostArgue : MonoBehaviour
     }
 
     void OnApplicationPause(bool paused) { if (!paused && mic != null) micReopenDue = true; }
+
+    /// <summary>Brief 76 (the founder, 2 Dec: "prompt the settings microphone to turn on for the game"): RECORD_AUDIO
+    /// is granted yet the capture is digital silence — the headset's system mic privacy switch is off, and only the
+    /// user can flip it. The game opens the Privacy settings itself (once per session); falls back to the app's own
+    /// details page, then to plain Settings, if the Privacy page does not resolve.</summary>
+    void OpenPrivacySettings()
+    {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        try
+        {
+            using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+            using (var act = player.GetStatic<AndroidJavaObject>("currentActivity"))
+            using (var intent = new AndroidJavaObject("android.content.Intent", "android.settings.PRIVACY_SETTINGS"))
+            {
+                act.Call("startActivity", intent);
+            }
+            Debug.Log("[GOLIATH ear] opening the headset's Privacy settings: the Microphone switch is there — flip it ON so the ghosts can hear you");
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogWarning($"[GOLIATH ear] the Privacy settings did not open ({e.Message}): open Settings → Privacy → Microphone by hand");
+        }
+#endif
+    }
 
     void OnApplicationFocus(bool focus) { if (focus && mic != null) micReopenDue = true; }
 
@@ -396,6 +423,13 @@ public class GhostArgue : MonoBehaviour
         // The lift line GhostGrab put in the bubble is its first word, spoken now.
         string opener = grab.BubbleText(g);
         if (!string.IsNullOrEmpty(opener)) SpeakLine(t, opener, now, "lift");
+        // Brief 63: never a silent channel. The first held ghost with the mic off tells the player on the HUD, once.
+        if (!micAllowed && !micNoteShown)
+        {
+            micNoteShown = true;
+            if (game != null) game.Telegraph("The mic is off — the ghosts can't hear you. Shake, squeeze and shout: your hands still reach them.", 6f);
+            Debug.Log("[GOLIATH ear] a ghost is held but the mic is off: the player is told, once (the hands still talk)");
+        }
     }
 
     void End(Talk t, string why)
@@ -614,6 +648,24 @@ public class GhostArgue : MonoBehaviour
             if (!granted) { micAllowed = false; Debug.Log("[GOLIATH ear] RECORD_AUDIO revoked while open: the mic closes"); }
             else if (deadWindows >= 2 && micRestarts < 20)
                 ReopenMic("10 s of digital silence (peak under -100 dBFS) with RECORD_AUDIO granted");
+            // Brief 73 (the founder, 2 Dec: "the ghost does not talk back... i can't grasp many of the ghost"):
+            // RECORD_AUDIO is granted yet AudioRecord delivers pure digital silence — the classic signature of
+            // the Quest system mic privacy switch being off, which reopens cannot fix. Tell the player where to
+            // look instead of silently never replying. Throttled to one note per 30 s.
+            // Brief 76 (the founder, 2 Dec: "prompt the settings microphone to turn on for the game, it was working
+            // like that before"): the FIRST detection opens the headset's Privacy settings itself (once per
+            // session) — the prompt the founder asked for; later detections only remind.
+            if (granted && deadWindows >= 4 && now >= deadTelegraphAt)
+            {
+                deadTelegraphAt = now + 30f;
+                if (!micSettingsOpened)
+                {
+                    micSettingsOpened = true;
+                    if (game != null) game.Telegraph("The mic hears nothing — opening the headset's Privacy settings: flip Microphone ON, then the ghosts can hear you.", 9f);
+                    OpenPrivacySettings();
+                }
+                else if (game != null) game.Telegraph("The mic still hears nothing — Settings → Privacy → Microphone must be ON for the ghosts to hear you.", 8f);
+            }
         }
         // the scripted utterance: fed at the real-time rate, as a mic would
         int due = Mathf.Min(inject.Count, Mathf.CeilToInt(Time.unscaledDeltaTime * Rate) + 32);
@@ -669,7 +721,7 @@ public class GhostArgue : MonoBehaviour
                 phrasePeak = 0f;
                 lastVoiced = now;
                 Talk t = Focus();
-                if (t != null) { t.RantNoted = false; if (t.St == State.Idle) t.St = State.Hearing; }
+                if (t != null) { t.RantNoted = false; if (t.St == State.Idle) { t.St = State.Hearing; grab.SayLine(t.G, "<i>*perks up*</i>"); } } // brief 63: the player SEES it hear them
             }
             return;
         }
@@ -774,23 +826,55 @@ public class GhostArgue : MonoBehaviour
     static readonly string[] YesWords = { "yes", "yeah", "yep", "yup", "sure", "okay", "ok" };
     static readonly string[] NoWords = { "no", "nope", "nah", "never" };
 
+    /// <summary>Brief 69: the corpus lines for a moment this ghost has not said yet. When the corpus runs
+    /// out the pool refills (and logs it), so a haunting line never repeats while any line is still fresh.</summary>
+    public static List<string> FreshPool(HashSet<string> said, string body, string moment)
+    {
+        List<string> all = Grumbles.For(body, moment);
+        var fresh = new List<string>(all.Count);
+        for (int i = 0; i < all.Count; i++)
+            if (!said.Contains(all[i])) fresh.Add(all[i]);
+        if (fresh.Count == 0 && all.Count > 0)
+        {
+            for (int i = 0; i < all.Count; i++) said.Remove(all[i]);
+            fresh.AddRange(all);
+            Debug.Log($"[GOLIATH grumble] the {body}/{moment} corpus is exhausted: the pool refills");
+        }
+        return fresh;
+    }
+
+    /// <summary>Brief 69: takes one line out of a fresh pool (r in [0, 1)) and remembers it as said.</summary>
+    public static string Take(HashSet<string> said, List<string> pool, float r)
+    {
+        if (pool == null || pool.Count == 0) return "";
+        int i = Mathf.Min((int)(r * pool.Count), pool.Count - 1);
+        string line = pool[i];
+        pool.RemoveAt(i);
+        said.Add(line);
+        return line;
+    }
+
+    /// <summary>Brief 69: a corpus line the ghost has not said yet (the pool refills when exhausted).</summary>
+    public static string Fresh(HashSet<string> said, string body, string moment, float r)
+        => Take(said, FreshPool(said, body, moment), r);
+
     string FastPath(Talk t, string text)
     {
         string s = Norm(text);
         string[] w = s.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
         string body = t.G.GrumbleBody;
         Bestiary.Record r = t.G.Record;
-        if (Laugh(text)) return Grumbles.Pick(body, "thrown", Random.value);
+        if (Laugh(text)) return Fresh(t.G.SaidLines, body, "thrown", Random.value);
         if (s.Contains("liar") || s.Contains("you lie") || s.Contains("lying"))
-            return r != null && !string.IsNullOrEmpty(r.excuse) ? r.excuse : Grumbles.Pick(body, "held", Random.value);
-        if (s.Contains("shut up") || s == "quiet" || s == "be quiet" || s == "silence") return Grumbles.Pick(body, "dropped", Random.value);
+            return r != null && !string.IsNullOrEmpty(r.excuse) ? r.excuse : Fresh(t.G.SaidLines, body, "held", Random.value);
+        if (s.Contains("shut up") || s == "quiet" || s == "be quiet" || s == "silence") return Fresh(t.G.SaidLines, body, "dropped", Random.value);
         string first = t.Name.Split(' ')[0].ToLowerInvariant();
         if (w.Length <= 3 && first.Length > 2 && s.Contains(first))
-            return r != null && !string.IsNullOrEmpty(r.excuse) ? r.excuse : Grumbles.Pick(body, "lifted", Random.value);
+            return r != null && !string.IsNullOrEmpty(r.excuse) ? r.excuse : Fresh(t.G.SaidLines, body, "lifted", Random.value);
         if (w.Length > 0 && w.Length <= 2)
         {
-            if (System.Array.IndexOf(YesWords, w[0]) >= 0) return Grumbles.Pick(body, "held", Random.value);
-            if (System.Array.IndexOf(NoWords, w[0]) >= 0) return Grumbles.Pick(body, "lifted", Random.value);
+            if (System.Array.IndexOf(YesWords, w[0]) >= 0) return Fresh(t.G.SaidLines, body, "held", Random.value);
+            if (System.Array.IndexOf(NoWords, w[0]) >= 0) return Fresh(t.G.SaidLines, body, "lifted", Random.value);
         }
         return null;
     }
@@ -874,7 +958,7 @@ public class GhostArgue : MonoBehaviour
             if (Refusal(line) || line.Length < 2 || loop)
             {
                 Debug.Log($"[GOLIATH brain] {t.Name}: the model {(loop ? "repeated its last reply" : "broke character")} (\"{line}\"): a corpus line instead");
-                line = Grumbles.Pick(t.G.GrumbleBody, "held", Random.value);
+                line = Fresh(t.G.SaidLines, t.G.GrumbleBody, "held", Random.value);
                 t.InCache = false; // the cache holds the broken reply: rebuild from the history next time
                 t.Sentence.Length = 0;
                 Interrupt(t, "broke character");
@@ -1073,7 +1157,13 @@ public class GhostArgue : MonoBehaviour
             // Brief 60: only this epoch's sentences count (Interrupt zeroes Pending; a stale callback drove it to -1 and the
             // talk never left Speaking: no silence fill, no reply state, a mute ghost for the rest of the hold)
             if (epoch == t.Epoch) t.Pending = Mathf.Max(0, t.Pending - 1);
-            if (pcm == null) Debug.Log($"[GOLIATH voice] {t.Name}: the voice returned nothing for \"{text}\" ({ms:F0} ms)");
+            if (pcm == null)
+            {
+                Debug.Log($"[GOLIATH voice] {t.Name}: the voice returned nothing for \"{text}\" ({ms:F0} ms)");
+                // brief 65 (the founder: "i still dont hear the voice of the replying monster"): a silent failure must not
+                // be silent — the player learns the voice broke, not that the ghost ignored them
+                if (game != null) game.Telegraph($"{t.Name}'s voice broke — it still hears you. Try again.", 3f);
+            }
             if (pcm == null || epoch != t.Epoch || !Alive(t)) return;
             AudioClip clip = AudioClip.Create("Speech " + t.Name, pcm.Length, 1, ai.VoiceRate, false);
             clip.SetData(pcm, 0);

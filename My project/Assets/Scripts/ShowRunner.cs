@@ -83,10 +83,15 @@ public class ShowRunner : MonoBehaviour
         return Scene.Troop;
     }
 
-    /// <summary>The next scene: the story's, else the LLM's latest pick, else the rules on the state right now.</summary>
+    /// <summary>The next scene: the story's, then the night's demand (brief 64: a boss duel outranks the LLM), else the LLM's latest pick, else the rules on the state right now.</summary>
     public Scene Next(out string why)
     {
         if (StoryMode.Active && StoryMode.Instance != null) return StoryMode.Instance.NextScene(out why);
+        if (NightsManager.Instance != null && NightsManager.Instance.RequestScene(out Scene demanded, out why))
+        {
+            last = demanded;
+            return demanded;
+        }
         Scene s;
         if (havePick && pick != last)
         {

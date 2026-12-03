@@ -17,6 +17,7 @@ $ErrorActionPreference = "Stop"
 if (-not (Test-Path $Apk)) { throw "APK not found: $Apk" }
 
 Write-Host "== devices =="
+& cmd /c "`"$adb`" start-server 2^>nul" | Out-Null # warm the daemon where PowerShell can't turn its stderr note fatal
 & $adb devices -l
 $state = (& $adb -s $Device get-state 2>$null)
 if ($state -ne "device") { throw "Quest $Device not in 'device' state (got '$state'). Wake/unlock the headset, accept USB debugging, and ensure Developer Mode is on. If 'unauthorized', accept the prompt inside the headset." }

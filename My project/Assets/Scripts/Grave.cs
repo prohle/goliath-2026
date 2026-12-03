@@ -321,11 +321,14 @@ public class Grave : MonoBehaviour
         return gap < 0.025f || (h.Ovr != null && h.Ovr.GetFingerPinchStrength(OVRHand.HandFinger.Index) > 0.8f);
     }
 
+    /// <summary>Brief 68 (the founder, 2 Dec: "reposition the blackhole via drag pull, hold or pinch to move"): pinch
+    /// ANYWHERE on the swirl — within its rendered radius, at its height — instead of the old 5 cm rim band nobody
+    /// could find. The hold-and-drag rule (0.4 s, never while a ghost is held) is unchanged.</summary>
     bool OnRim(Vector3 p)
     {
         float dx = p.x - root.position.x, dz = p.z - root.position.z;
         float r = Mathf.Sqrt(dx * dx + dz * dz);
-        return Mathf.Abs(r - R) <= 0.05f && p.y - discY <= 0.08f;
+        return r <= R + 0.05f && Mathf.Abs(p.y - discY) <= 0.10f;
     }
 
     // ------------------------------------------------------------------ the take
@@ -423,13 +426,13 @@ public class Grave : MonoBehaviour
             // rule is unchanged (the rendered disc's plane): a ghost let go over it falls onto the swirl and is taken.
             at = PlayFrame.At(HoleAhead, HoleSide, HoleUp);
             discY = at.y;
-            Where = "at hand height on your right";
+            Where = "at hand height, dead ahead"; // brief 68: the user's middle, not off to the right
             Build(at);
             state = State.Open;
             PlayFrame.Rederived -= OnRederived;
             PlayFrame.Rederived += OnRederived;
-            Debug.Log($"[GOLIATH grave] the BLACK HOLE opens at HAND HEIGHT on the RIGHT at {at.ToString("F3")} ({HoleAhead * 100f:F0} cm ahead, " +
-                      $"{HoleSide * 100f:F0} cm right, hand height {PlayFrame.HandY:F2} {HoleUp * 100f:+0;-0} cm; floor {floor:F2}, " +
+            Debug.Log($"[GOLIATH grave] the BLACK HOLE opens at HAND HEIGHT dead ahead at {at.ToString("F3")} ({HoleAhead * 100f:F0} cm ahead, " +
+                      $"hand height {PlayFrame.HandY:F2} {HoleUp * 100f:+0;-0} cm; floor {floor:F2}, " +
                       $"{at.y - floor:F2} m over it), {Vector3.Distance(eye, at):F2} m from the eye: rendered radius {R * 100f:F1} cm = the capture radius");
             return;
         }
@@ -467,7 +470,7 @@ public class Grave : MonoBehaviour
                   $"the disc's plane at y {discY:F3} (floor {floor:F3})");
     }
 
-    const float HoleAhead = 0.50f, HoleSide = 0.18f, HoleUp = -0.15f;
+    const float HoleAhead = 0.50f, HoleSide = 0f, HoleUp = -0.15f; // brief 68: dead ahead, the user's middle (was 18 cm right)
 
     /// <summary>Brief 58: an OS recenter re-derived the play frame: the hole keeps its place round the player.</summary>
     void OnRederived()

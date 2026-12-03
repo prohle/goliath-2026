@@ -21,9 +21,13 @@ public class SmugRoast : MonoBehaviour
     [SerializeField] float shoutMinRms = 0.08f;
     [SerializeField] float shoutFloorK = 5f;
     [SerializeField] float shoutHoldS = 0.12f;
-    [SerializeField] float flinchS = 2f;
-    [SerializeField] float stareDeg = 7f;
-    [SerializeField] float stareS = 2.5f;
+    // brief 70 (the founder: "i can't grasp/ squish some ghosts"): the flinch window grew from 2 s to 3.5 s and
+    // the stare crack from 2.5 s to 1.6 s — the crack path is discoverable and reachable, the whiff explains it.
+    // brief 73 (the founder, 2 Dec: "i can't grasp many of the ghost"): the mic privacy toggle can kill the shout
+    // path entirely, so the stare must carry it — a wider cone (7->10 deg) and a shorter hold (1.6->1.0 s).
+    [SerializeField] float flinchS = 3.5f;
+    [SerializeField] float stareDeg = 10f;
+    [SerializeField] float stareS = 1.0f;
     [SerializeField] float bubblePx = 22f;
 
     class Bubble

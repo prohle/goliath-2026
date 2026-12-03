@@ -111,8 +111,10 @@ public class GhostGear : MonoBehaviour
     Material cogMat;
     Texture2D ringTex;
     Ctl cSize, cSpeed, cTalk, cScan, cMR, cWorld, cReal, cGhost, cOff, cStory;
-    Ctl cMaster, cMusic, cVoices; // brief 57: the VOLUME section
+    Ctl cMaster, cMusic, cVoices, cExit; // brief 57: the VOLUME section; brief 69: EXIT under it
     const float VolX = 0.335f;    // the VOLUME board's centre, to the right of the main board
+    /// <summary>Brief 69: EXIT is armed at this time; a second press within three seconds quits.</summary>
+    float exitArmAt = -1f;
     bool open, built, placed, userMoved, soaking;
     float lastTouch, nextDiscovery, spin, cogFlashAt = -1e9f, nextRefresh;
     Vector3 cogAt;
@@ -243,10 +245,13 @@ public class GhostGear : MonoBehaviour
         cVoices = AddSlider("Voices volume", "VOICES {0:0}%", -0.026f, () => GoliathAudio.Voices, t => GoliathAudio.SetVoices(t, "the gear's VOICES slider"), VolX);
         volNote = juice.MakeText("Gear Volume Note", panel, HelpInk, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
         OnTop(volNote);
-        volNote.transform.localPosition = new Vector3(VolX, -0.1f, -0.004f);
-        volNote.rectTransform.sizeDelta = new Vector2(0.3f, 0.08f);
+        volNote.transform.localPosition = new Vector3(VolX, -0.078f, -0.004f);
+        volNote.rectTransform.sizeDelta = new Vector2(0.3f, 0.04f);
         volNote.textWrappingMode = TextWrappingModes.Normal;
         volNote.text = "silent? raise the headset's own volume";
+        // Brief 69: EXIT (the founder: "ensure on the gear user can exit the game option is available").
+        // Two presses: the first arms it (SURE?), the second within three seconds quits.
+        cExit = AddButton("Exit game", "EXIT", VolX, -0.145f, 0.066f, () => DoExit());
 
         // Brief 51: the help card over the panel: the kill menu, always there when the gear is open
         GameObject hb = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -364,6 +369,24 @@ public class GhostGear : MonoBehaviour
         if (RealHands.Instance != null) RealHands.Instance.SetLook(look, "the gear's hand-look switch");
     }
 
+    /// <summary>Brief 69 (the founder: "ensure on the gear user can exit the game option is available"):
+    /// the first press arms EXIT (the cap reads SURE?); pressing again within three seconds leaves the cathedral.</summary>
+    void DoExit()
+    {
+        float now = Time.unscaledTime;
+        if (exitArmAt >= 0f && now - exitArmAt <= 3f)
+        {
+            Debug.Log($"[GOLIATH gear] t={now:F2}: EXIT confirmed{(soaking ? " (soak: NOT quitting)" : " — leaving the cathedral")}");
+            exitArmAt = -1f;
+            if (cExit != null && cExit.Label != null) cExit.Label.text = "EXIT";
+            if (!soaking) Application.Quit();
+            return;
+        }
+        exitArmAt = now;
+        if (cExit != null && cExit.Label != null) cExit.Label.text = "SURE?";
+        Debug.Log($"[GOLIATH gear] t={now:F2}: EXIT armed — press again within 3 s to leave the game");
+    }
+
     // ---------------------------------------------------------------- the cog
 
     /// <summary>Brief 58: the cog's place in the play frame (PlayFrame: tracking-space pinned, hand height): LEFT,
@@ -463,6 +486,12 @@ public class GhostGear : MonoBehaviour
             Build();
         }
         float now = Time.unscaledTime;
+        // brief 69: the armed EXIT disarms after three seconds
+        if (exitArmAt >= 0f && now - exitArmAt > 3f)
+        {
+            exitArmAt = -1f;
+            if (cExit != null && cExit.Label != null) cExit.Label.text = "EXIT";
+        }
         if (now >= nextDiscovery)
         {
             Discover();

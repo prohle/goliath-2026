@@ -61,8 +61,12 @@ public class StoryMode : MonoBehaviour
     KillJuice juice;
     AudioSource narrator;
     TextMeshPro caption, title;
+    Vector3 captionBase; // brief 68: the crawl's jitter orbits this
+    static readonly Color CaptionBone = new Color(0.93f, 0.9f, 0.82f);
+    static readonly Color CaptionBlood = new Color(0.80f, 0.22f, 0.18f);
     MeshRenderer bloodQuad;
     Vector3 bloodBase = Vector3.zero;
+    bool bloodHold; // brief 68: the blood name holds through the whole opening (it used to fade out after 2.5 s)
     Transform stage;
     bool skip;
     float pinchT;
@@ -121,6 +125,15 @@ public class StoryMode : MonoBehaviour
         narrator.spatialBlend = 0f; // the narrator is not in the room
         narrator.volume = 1f;
         narrator.priority = 0;
+        narrator.pitch = NarratorPitch; // brief 65: deeper, slower, scarier
+        // Brief 73 (the founder, 2 Dec: "the sound intro is very low... the voice is not scary enough, does not
+        // sound like ghosts, resonating"): the voice of the cathedral RESONATES — a slapback echo under every
+        // narrator line, same recipe as the 2D narrator in NightsManager (brief 70).
+        var echo = gameObject.AddComponent<AudioEchoFilter>();
+        echo.delay = 260f;
+        echo.decayRatio = 0.5f;
+        echo.wetMix = 0.3f;
+        echo.dryMix = 1f;
         if (director != null)
         {
             director.SceneGhost += OnSceneGhost;
@@ -186,6 +199,16 @@ public class StoryMode : MonoBehaviour
             if (game != null) game.ArmPrompt(0f, "the opening was dropped (no head pose)");
             yield break;
         }
+        // Brief 74 (the founder, 2 Dec: "game should not intro or play without player... where is the intro"):
+        // the opening waits for the player — while the headset is off (proximity pause) the intro holds at zero,
+        // so the name, the narration and the story play FOR the person wearing it, never to an empty room.
+        bool waitLogged = false;
+        while (GameManager.Paused)
+        {
+            if (!waitLogged) { waitLogged = true; Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: the opening HOLDS: no player wearing the headset (proximity pause)"); }
+            yield return null;
+        }
+        if (waitLogged) Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: the player is here: the opening begins");
         Begin(why, story);
     }
 
@@ -211,10 +234,28 @@ public class StoryMode : MonoBehaviour
 
     // ---------------------------------------------------------------- the opening
 
+    // Brief 65 (the founder, 1 Dec: "the reading to intro the game should be scary and 5 times louder"): every baked
+    // narration line runs through a x5 soft saturator once (tanh: louder without square-wave hash) and the narrator's
+    // voice is pitched down 15% — deeper, slower, menacing. The cache keeps one loud copy per baked clip.
+    static readonly System.Collections.Generic.Dictionary<AudioClip, AudioClip> loudCache = new System.Collections.Generic.Dictionary<AudioClip, AudioClip>();
+    const float NarratorPitch = 0.85f;
+
+    static AudioClip Loud(AudioClip c)
+    {
+        if (loudCache.TryGetValue(c, out AudioClip l)) return l;        var d = new float[c.samples * c.channels];
+        c.GetData(d, 0);
+        for (int i = 0; i < d.Length; i++) d[i] = (float)System.Math.Tanh(d[i] * 5f);
+        l = AudioClip.Create(c.name + " loud", c.samples, c.channels, c.frequency, false);
+        l.SetData(d, 0);
+        loudCache[c] = l;
+        return l;
+    }
+
     AudioClip Line(string key)
     {
         var c = Resources.Load<AudioClip>("Narration/" + key);
         if (c == null) Debug.LogWarning($"[GOLIATH story] narration {key} missing (run tools/bake_narration.py): captions only");
+        else c = Loud(c);
         return c;
     }
 
@@ -222,16 +263,18 @@ public class StoryMode : MonoBehaviour
     {
         if (skip && beat == Beat.Intro) return 0f; // brief 56: a skipped intro says nothing more
         AudioClip c = Line(key);
-        if (c != null) narrator.PlayOneShot(c, 1f);
+        if (c != null) narrator.PlayOneShot(c, 3f); // brief 73 (the founder, 2 Dec: "the sound intro is very low"): the intro voice 3x louder
+        // brief 65: pitch shifts the PLAYBACK duration; c.length is the unshifted clip
+        float dur = c != null ? c.length / Mathf.Max(narrator != null ? narrator.pitch : NarratorPitch, 0.1f) : 3f;
         if (caption != null)
         {
             caption.text = text;
             caption.alpha = 0f;
         }
         captionAt = Time.unscaledTime;
-        captionFor = c != null ? c.length + 1.2f : 3.5f;
-        Debug.Log($"[GOLIATH story] t={Time.unscaledTime:F2}: narrator (kokoro af_heart{(c != null ? $", {c.length:F1} s" : ", NO CLIP")}): \"{text}\"");
-        return c != null ? c.length : 3f;
+        captionFor = c != null ? dur + 1.2f : 3.5f; // the caption outlives the line by a breath
+        Debug.Log($"[GOLIATH story] t={Time.unscaledTime:F2}: narrator (kokoro af_heart{(c != null ? $", {dur:F1} s" : ", NO CLIP")}): \"{text}\"");
+        return dur;
     }
 
     float captionAt = -100f, captionFor;
@@ -245,14 +288,18 @@ public class StoryMode : MonoBehaviour
         if (fwd.sqrMagnitude < 1e-4f) fwd = Vector3.forward;
         stage.position = eye.position;
         stage.rotation = Quaternion.LookRotation(fwd, Vector3.up);
-        caption = juice.MakeText("Story Caption", stage, new Color(0.93f, 0.9f, 0.82f, 1f), TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
+        caption = juice.MakeText("Story Caption", stage, CaptionBone, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
         caption.transform.localPosition = new Vector3(0f, -0.32f, 2.2f);
+        captionBase = caption.transform.localPosition;
         caption.rectTransform.sizeDelta = new Vector2(1.7f, 0.42f);
         caption.textWrappingMode = TextWrappingModes.Normal;
         caption.enableAutoSizing = true;
         caption.fontSizeMin = 0.1f;
         caption.fontSizeMax = 1.4f; // ~14 cm capitals at 2.2 m
-        caption.fontStyle = FontStyles.Normal;
+        // brief 68 (the founder, 2 Dec: "the font to introduce at the beginning is not creepy, no decoration, no
+        // animation"): slanted, letter-struck, quivering, flickering, breathing between bone and blood
+        caption.fontStyle = FontStyles.Italic;
+        caption.characterSpacing = 6f;
         caption.outlineWidth = 0.18f;
         caption.outlineColor = new Color32(0, 0, 0, 220);
         title = juice.MakeText("Story Title", stage, new Color(0.86f, 0.12f, 0.08f, 1f), TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
@@ -274,17 +321,31 @@ public class StoryMode : MonoBehaviour
         {
             float a = Time.unscaledTime - captionAt;
             caption.alpha = a < 0.4f ? a / 0.4f : a > captionFor ? Mathf.Clamp01(1f - (a - captionFor) / 0.6f) : 1f;
+            // brief 68: the crawl — the words quiver and breathe like something written in the dark
+            if (caption.alpha > 0.01f)
+            {
+                float tu = Time.unscaledTime;
+                caption.alpha *= 0.88f + 0.12f * Mathf.Sin(tu * 9.7f) * Mathf.Sin(tu * 2.3f);
+                caption.transform.localPosition = captionBase + new Vector3(Mathf.Sin(tu * 11.3f) * 0.0018f, Mathf.Sin(tu * 13.7f) * 0.0018f, 0f);
+                caption.color = Color.Lerp(CaptionBone, CaptionBlood, 0.5f + 0.5f * Mathf.Sin(tu * 0.9f));
+            }
+        }
+        // brief 68: the blood name's drip, looping while it holds (a slow run down, then it wells up again)
+        if (bloodHold && bloodQuad != null && bloodQuad.gameObject.activeSelf)
+        {
+            float cyc = (Time.unscaledTime % 4f) / 4f;
+            bloodQuad.transform.localPosition = bloodBase + Vector3.down * (0.15f * Mathf.SmoothStep(0f, 1f, cyc));
         }
         if (beat == Beat.Intro && skippable && Time.unscaledTime > introAt + 1f && Pinching())
         {
             pinchT += Time.unscaledDeltaTime;
-            if (pinchT > 0.25f && !skip)
+            if (pinchT > 1.0f && !skip)
             {
                 skip = true;
                 if (narrator != null) narrator.Stop(); // brief 56: a skip cuts the narrator (the old skip fired every remaining line at once)
                 if (caption != null) caption.text = "";
-                if (title != null) title.text = "";
-                Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: the intro is SKIPPED (a pinch, 0.25 s) after {Time.unscaledTime - introAt:F1} s");
+                if (title != null && title.text != "GOLIATH") title.text = ""; // brief 63: the name stays even on a skip
+                Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: the intro is SKIPPED (both hands pinching, 1 s) after {Time.unscaledTime - introAt:F1} s");
             }
         }
         else pinchT = 0f;
@@ -294,9 +355,11 @@ public class StoryMode : MonoBehaviour
     bool Pinching()
     {
         if (hands == null || hands.Length == 0) hands = FindObjectsByType<OVRHand>(FindObjectsSortMode.None);
+        int n = 0;
         foreach (OVRHand h in hands)
-            if (h != null && h.IsTracked && h.GetFingerIsPinching(OVRHand.HandFinger.Index)) return true;
-        return false;
+            if (h != null && h.IsTracked && h.GetFingerIsPinching(OVRHand.HandFinger.Index)) n++;
+        // Brief 63: a skip is DELIBERATE — both hands pinching at once (a single instinctive grab no longer kills the title)
+        return n >= 2;
     }
 
     float introAt;
@@ -324,6 +387,9 @@ public class StoryMode : MonoBehaviour
         BuildStage();
         GameManager.StoryObjective = "";
         Vector3 altar = new Vector3(0f, 1.2f, 19.7f);
+        // Brief 63 (the founder, 1 Dec: "i dont see the intro with goliath name coming out"): the name is the FIRST
+        // thing, slammed in the first five seconds — it was the 52-second mark, deleted by any pinch. The story follows.
+        yield return TitleFirst();
         // 1 (0-6 s): black; the fog total; one altar candle
         if (w != null) w.Stage(6f, altar, 0.6f);
         Debug.Log($"[GOLIATH b53] SOAK SHOT intro-black t={Time.unscaledTime:F2}");
@@ -335,6 +401,7 @@ public class StoryMode : MonoBehaviour
         StartCoroutine(Dolly(w, 2f, 16f));
         while (Time.unscaledTime - t0 < 7f && !skip)
         {
+            if (GameManager.Paused) { t0 += Time.unscaledDeltaTime; yield return null; continue; } // brief 74: headset off holds the beat
             float k = (Time.unscaledTime - t0) / 7f;
             if (w != null) w.Stage(6f, altar, Mathf.Lerp(0.6f, 26f, k * k));
             yield return null;
@@ -344,6 +411,7 @@ public class StoryMode : MonoBehaviour
         Say("intro_03", "Tonight, they came back. Drowned. Hanged. Burned. Buried. Starved.");
         while (Time.unscaledTime - t0 < 7f && !skip)
         {
+            if (GameManager.Paused) { t0 += Time.unscaledDeltaTime; yield return null; continue; } // brief 74
             float k = Mathf.SmoothStep(0f, 1f, (Time.unscaledTime - t0) / 7f);
             if (w != null) w.Stage(Mathf.Lerp(6f, 1f, k), altar, -1f);
             yield return null;
@@ -380,6 +448,14 @@ public class StoryMode : MonoBehaviour
         Say("intro_10", "Grab one.");
         yield return Wait(3f);
         if (title != null) title.text = "";
+        bloodHold = false; // brief 68: the hold is over; the card clears with the intro
+        if (bloodQuad != null) // brief 63: never a half-faded blood card left hanging over the room
+        {
+            Color bc = Color.white; bc.a = 0f;
+            Material bm = bloodQuad.sharedMaterial;
+            bm.SetColor(bm.HasProperty("_BaseColor") ? "_BaseColor" : "_Color", bc);
+            bloodQuad.transform.localPosition = bloodBase;
+        }
         if (caption != null && skip) caption.text = "";
         bool skipped = skip;
         // brief 55: the intro's drift stays where it carried the player (it used to snap the hall 2 m back here)
@@ -427,6 +503,7 @@ public class StoryMode : MonoBehaviour
         float t0 = Time.unscaledTime;
         while (Time.unscaledTime - t0 < seconds && !skip)
         {
+            if (GameManager.Paused) { t0 += Time.unscaledDeltaTime; yield return null; continue; } // brief 74: headset off holds the dolly
             w.Dolly(metres * Mathf.SmoothStep(0f, 1f, (Time.unscaledTime - t0) / seconds));
             yield return null;
         }
@@ -439,7 +516,8 @@ public class StoryMode : MonoBehaviour
         Say("intro_09", "Goliath.");
         if (caption != null) caption.text = "";
         title.text = "GOLIATH";
-        title.alpha = 1f;
+        title.alpha = 0f; // brief 65: the plain font only measures the blood card's bounds; the blood is the title
+        bloodHold = false; // the slam re-animates the card from scratch (brief 68)
         if (factory.Voices != null)
         {
             factory.Voices.Play(Sfx.Thump, title.transform.position, 1f, 0.32f); // the sub-bass slam
@@ -447,68 +525,149 @@ public class StoryMode : MonoBehaviour
         }
         WorldMode w = WorldMode.Instance;
         if (w != null) w.Stage(1.8f, Vector3.zero, -1f); // every candle gusts
+        // Brief 62 (the founder, 28 Nov: "make the game name a little texture with drift
+        // blood"): the slam is the dripping-blood GOLIATH, the blood drifting slowly downward through the beat.
+        EnsureBloodQuad();
+        if (bloodQuad == null) title.alpha = 1f; // no blood texture: the plain slam still lands
         float t0 = Time.unscaledTime;
         while (Time.unscaledTime - t0 < 0.18f)
         {
+            if (GameManager.Paused) { t0 += Time.unscaledDeltaTime; yield return null; continue; } // brief 74
             float k = (Time.unscaledTime - t0) / 0.18f;
             title.transform.localScale = Vector3.one * Mathf.Lerp(3f, 1f, k * k);
-            yield return null;
-        }
-        title.transform.localScale = Vector3.one;
-        // Brief 62 (the founder, 28 Nov: "make the game name a little texture with drift
-        // blood"): the slammed title is replaced by the dripping-blood GOLIATH, the blood
-        // drifting slowly downward through the beat.
-        if (bloodQuad == null)
-        {
-            Texture2D tex = Resources.Load<Texture2D>("title-blood");
-            TMPro.TMP_Text tm = title != null ? title.GetComponent<TMPro.TMP_Text>() : null;
-            if (tex != null && tm != null && factory != null)
+            if (bloodQuad != null)
             {
-                GameObject q = GameObject.CreatePrimitive(PrimitiveType.Quad);
-                Destroy(q.GetComponent<Collider>());
-                q.name = "Title Blood";
-                Bounds tb = tm.bounds;
-                q.transform.SetParent(title.transform, false);
-                q.transform.localPosition = new Vector3(tb.center.x, tb.center.y, 0.04f);
-                q.transform.localRotation = Quaternion.identity;
-                float wq = tb.size.x * 1.38f;
-                q.transform.localScale = new Vector3(wq, wq * 1152f / 2048f, 1f);
-                bloodQuad = q.GetComponent<MeshRenderer>();
-                Material m = new Material(factory.UnlitMaterial);
-                m.mainTexture = tex;
-                if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
-                m.renderQueue = 3100;
-                Color c0 = Color.white; c0.a = 0f;
-                m.SetColor(m.HasProperty("_BaseColor") ? "_BaseColor" : "_Color", c0);
-                bloodQuad.sharedMaterial = m;
-                bloodBase = q.transform.localPosition;
-            }
-        }
-        if (bloodQuad != null)
-        {
-            float tb0 = Time.unscaledTime;
-            while (Time.unscaledTime - tb0 < 1.2f && !skip)
-            {
-                float k = (Time.unscaledTime - tb0) / 1.2f;
                 Color c = Color.white; c.a = k;
                 Material m = bloodQuad.sharedMaterial;
                 m.SetColor(m.HasProperty("_BaseColor") ? "_BaseColor" : "_Color", c);
-                bloodQuad.transform.localPosition = bloodBase + Vector3.down * (0.12f * Mathf.SmoothStep(0f, 1f, k));
-                yield return null;
             }
+            yield return null;
+        }
+        title.transform.localScale = Vector3.one;
+        if (bloodQuad != null)
+        {
+            Material m = bloodQuad.sharedMaterial;
+            m.SetColor(m.HasProperty("_BaseColor") ? "_BaseColor" : "_Color", Color.white);
         }
         Debug.Log($"[GOLIATH b53] SOAK SHOT intro-title t={Time.unscaledTime:F2}");
         yield return new WaitForSecondsRealtime(0.5f);
         if (w != null) w.Stage(1f, Vector3.zero, -1f);
-        yield return Wait(4f);
-        t0 = Time.unscaledTime;
-        while (Time.unscaledTime - t0 < 0.8f)
+        float th0 = Time.unscaledTime;
+        while (Time.unscaledTime - th0 < 4f && !skip) // the hold: the blood drifts down, skippable like every beat
         {
-            title.alpha = 1f - (Time.unscaledTime - t0) / 0.8f;
+            if (GameManager.Paused) { th0 += Time.unscaledDeltaTime; yield return null; continue; } // brief 74
+            if (bloodQuad != null)
+                bloodQuad.transform.localPosition = bloodBase + Vector3.down * (0.12f * Mathf.SmoothStep(0f, 1f, (Time.unscaledTime - th0) / 4f));
             yield return null;
         }
-        title.text = "THE CATHEDRAL";
-        title.alpha = 0.85f;
+        // Brief 68 (the founder, 2 Dec: "the beautiful bloody Goliath game name is no longer present, the boring The
+        // Cathedral in normal font is shown"): the blood name never yields to a plain-font card — it HOLDS, dripping
+        // in a loop, until the intro's end clears it. The plain-font THE CATHEDRAL card is gone for good.
+        bloodHold = true;
+        if (bloodQuad == null) { title.text = "GOLIATH"; title.alpha = 1f; } // no blood texture: the plain name holds too
+        else { title.text = ""; title.alpha = 1f; }
+    }
+
+    /// <summary>Brief 63: the drifting-blood GOLIATH card over the slammed title (shared by the opening and closing slams).</summary>
+    void EnsureBloodQuad()
+    {
+        if (bloodQuad != null) return;
+        Texture2D tex = Resources.Load<Texture2D>("title-blood");
+        TMPro.TMP_Text tm = title != null ? title.GetComponent<TMPro.TMP_Text>() : null;
+        if (tex == null) { Debug.LogWarning("[GOLIATH b63] title-blood texture NOT FOUND in Resources: the plain font shows (brief 68 diagnostics)"); return; }
+        if (tm == null || factory == null) { Debug.LogWarning($"[GOLIATH b63] the blood card cannot build (tm {(tm == null ? "null" : "ok")}, factory {(factory == null ? "null" : "ok")}): the plain font shows"); return; }
+        GameObject q = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        Destroy(q.GetComponent<Collider>());
+        q.name = "Title Blood";
+        // Brief 73 (the founder, 2 Dec: "the game name (bloody font) is not seen at all... it was very big and
+        // beautiful... recover the name of the game during intro"): tm.bounds read the same frame the text is set
+        // (and at alpha 0) can be zero or stale -> a zero-scale invisible quad, and since title.text="" nothing
+        // shows at all. Force the mesh update first; if the bounds still refuse to measure, DON'T build the card
+        // (bloodQuad stays null) so the TitleFirst/Title fallback shows the plain name rather than nothing.
+        tm.ForceMeshUpdate();
+        Bounds tb = tm.bounds;
+        if (tb.size.x < 0.01f)
+        {
+            Destroy(q);
+            Debug.LogWarning($"[GOLIATH b73] the title bounds refuse to measure ({tb.size.x:F3} m): the plain-font name shows this time (the card will retry next slam)");
+            return;
+        }
+        q.transform.SetParent(title.transform, false);
+        q.transform.localPosition = new Vector3(tb.center.x, tb.center.y, 0.04f);
+        q.transform.localRotation = Quaternion.identity;
+        float wq = tb.size.x * 1.38f;
+        q.transform.localScale = new Vector3(wq, wq * 1152f / 2048f, 1f);
+        bloodQuad = q.GetComponent<MeshRenderer>();
+        Material m = new Material(factory.UnlitMaterial);
+        m.mainTexture = tex;
+        if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
+        m.renderQueue = 3100;
+        Color c0 = Color.white; c0.a = 0f;
+        m.SetColor(m.HasProperty("_BaseColor") ? "_BaseColor" : "_Color", c0);
+        bloodQuad.sharedMaterial = m;
+        bloodBase = q.transform.localPosition;
+        Debug.Log($"[GOLIATH b63] the blood card is BUILT over the slammed title ({wq:F2} m wide, renderQueue 3100)");
+    }
+
+    /// <summary>Brief 63 (the founder, 1 Dec: "i dont see the intro with goliath name coming out"): THE NAME FIRST.
+    /// GOLIATH slams in the first five seconds of every opening, blood card and all, before a single story beat;
+    /// a skip afterwards can never cost the player the title. ~5 s, skippable like every beat.</summary>
+    /// <summary>Brief 63 (the founder, 1 Dec: "i dont see the intro with goliath name coming out"): THE NAME FIRST.
+    /// Brief 65 (the founder, 1 Dec: "remove the simple font Goliath at the beginning only keep the bloody title"):
+    /// the plain font never shows — the text block stays invisible and only measures the blood card's bounds; the
+    /// dripping-blood GOLIATH is what slams. ~5 s, skippable like every beat; a skip can never cost the player the title.</summary>
+    IEnumerator TitleFirst()
+    {
+        if (title == null) yield break;
+        WorldMode w = WorldMode.Instance;
+        title.text = "GOLIATH";
+        title.alpha = 0f; // the plain font is only the blood card's ruler (its bounds size the quad)
+        if (factory.Voices != null)
+        {
+            factory.Voices.Play(Sfx.Thump, title.transform.position, 1f, 0.32f); // the sub-bass slam
+            factory.Voices.Play(Sfx.Bang, title.transform.position, 0.6f, 0.5f);
+        }
+        if (w != null) w.Stage(1.8f, Vector3.zero, -1f); // every candle gusts
+        EnsureBloodQuad();
+        if (bloodQuad == null) title.alpha = 1f; // no blood texture: the plain slam still lands, the name is never lost
+        float t0 = Time.unscaledTime;
+        while (Time.unscaledTime - t0 < 0.18f && !skip)
+        {
+            if (GameManager.Paused) { t0 += Time.unscaledDeltaTime; yield return null; continue; } // brief 74: headset off holds the slam
+            float k = (Time.unscaledTime - t0) / 0.18f;
+            title.transform.localScale = Vector3.one * Mathf.Lerp(3f, 1f, k * k); // the card rides the title's transform: the slam scales it
+            if (bloodQuad != null)
+            {
+                Color c = Color.white; c.a = k; // the blood fades in WITH the slam, not after it
+                Material m = bloodQuad.sharedMaterial;
+                m.SetColor(m.HasProperty("_BaseColor") ? "_BaseColor" : "_Color", c);
+            }
+            yield return null;
+        }
+        title.transform.localScale = Vector3.one;
+        if (bloodQuad != null)
+        {
+            Color c = Color.white; c.a = skip ? bloodQuad.sharedMaterial.GetColor(bloodQuad.sharedMaterial.HasProperty("_BaseColor") ? "_BaseColor" : "_Color").a : 1f;
+            Material m = bloodQuad.sharedMaterial;
+            if (!skip) m.SetColor(m.HasProperty("_BaseColor") ? "_BaseColor" : "_Color", c); // a mid-slam skip keeps the card where it is
+        }
+        Debug.Log($"[GOLIATH b63] SOAK SHOT intro-title-first t={Time.unscaledTime:F2}");
+        float th0 = Time.unscaledTime; // the name holds, the blood drifting slowly down through the beat (brief 62's drift)
+        while (Time.unscaledTime - th0 < 1.6f && !skip)
+        {
+            if (GameManager.Paused) { th0 += Time.unscaledDeltaTime; yield return null; continue; } // brief 74
+            if (bloodQuad != null)
+                bloodQuad.transform.localPosition = bloodBase + Vector3.down * (0.12f * Mathf.SmoothStep(0f, 1f, (Time.unscaledTime - th0) / 1.6f));
+            yield return null;
+        }
+        // Brief 68 (the founder, 2 Dec: "the beautiful bloody Goliath game name is no longer present"): the blood
+        // STAYS UP for the whole opening, dripping in a loop — it used to fade out after 2.5 s. The closing slam
+        // re-uses the card; the intro's end clears it.
+        bloodHold = true;
+        title.text = "";
+        title.alpha = 1f;
+        if (w != null) w.Stage(1f, Vector3.zero, -1f);
+        Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: the name slammed first and HOLDS, dripping (brief 65/68); the story beats play under it");
     }
 
     /// <summary>The intro's column: six of the dead file out of a tear down the nave and halt 2.5 m out, watching.</summary>

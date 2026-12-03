@@ -12,3 +12,8 @@ My project/Assets/StreamingAssets/ai.meta
 My project/Assets/Plugins/Android/arm64-v8a/libsherpa-onnx-c-api.so*
 My project/Assets/Plugins/Android/arm64-v8a/libonnxruntime.so*
 *.gguf
+
+# Build caches and local diagnostics — never committed
+_local/
+My project/.utmp/
+My project/Assets/Samples/Samples~/

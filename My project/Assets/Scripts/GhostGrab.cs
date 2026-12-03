@@ -52,6 +52,8 @@ public class GhostGrab : MonoBehaviour
     [Tooltip("Brief 36, the magnetic assist: a fresh pinch snaps a free ghost whose visual bounds are within half its visual width + assistPadM " +
              "(an 11 cm ghost ~6 cm wide snaps from 6 cm off its surface, a 16 cm-wide crawler from 11 cm).")]
     [SerializeField] float assistPadM = 0.03f;
+    [Tooltip("Brief 70 (the founder: \"i can't grasp some ghosts\"): however slim a ghost is, the assist never shrinks under this.")]
+    [SerializeField] float assistFloorM = 0.05f;
     [Tooltip("Brief 31: the assist only works this long after the pinch closes (a held-shut pinch drifting past a ghost uses the plain radius).")]
     [SerializeField] float assistWindowS = 0.25f;
 
@@ -230,6 +232,8 @@ public class GhostGrab : MonoBehaviour
     KillJuice juice;
     FlickRecognizer recognizer;
     GameManager game;
+    /// <summary>Brief 70: the smug-hint telegraph is throttled (it explains WHY the grab whiffed).</summary>
+    float nextSmugHintAt = -1f;
     GhostGear gear;
     TrapCircle trap; // brief 57: a committed circle on a hand suppresses its grab
     Wards wards;
@@ -238,7 +242,7 @@ public class GhostGrab : MonoBehaviour
 
     float GrabRadiusM => grabReachM;
     /// <summary>Brief 36: the assist reach from this ghost's visual bounds: half its visual width + assistPadM.</summary>
-    float AssistM(Ghost g) => g.VisualHalfWidth + assistPadM;
+    float AssistM(Ghost g) => Mathf.Max(g.VisualHalfWidth + assistPadM, assistFloorM); // brief 70: every ghost grabbable
 
     void Awake()
     {
@@ -283,11 +287,12 @@ public class GhostGrab : MonoBehaviour
         return false;
     }
 
-    /// <summary>Brief 28: the line in g's bubble now ("" when none).</summary>
+    /// <summary>Brief 28: the line in g's bubble now ("" when none). Brief 71: the bubble never draws, so
+    /// activeSelf no longer gates the read — the line lives in the text field for the voice to speak.</summary>
     public string BubbleText(Ghost g)
     {
         for (int i = 0; i < hands.Count; i++)
-            if (hands[i].Held == g && hands[i].Bubble != null && hands[i].Bubble.gameObject.activeSelf) return hands[i].Bubble.text;
+            if (hands[i].Held == g && hands[i].Bubble != null) return hands[i].Bubble.text;
         return "";
     }
 
@@ -488,6 +493,13 @@ public class GhostGrab : MonoBehaviour
                 smugNear.Rebuff();
                 if (factory.Roast != null) factory.Roast.Taunt(smugNear);
                 h.Whiffed = smugNear;
+                // brief 70 (the founder: "i can't grasp/ squish some ghosts"): the whiff explains WHY, throttled
+                if (Time.unscaledTime >= nextSmugHintAt && game != null)
+                {
+                    nextSmugHintAt = Time.unscaledTime + 15f;
+                    game.Telegraph("SMUG — your hands pass through it. STARE it down or SHOUT, then grab it fast.", 4f);
+                    Debug.Log($"[GOLIATH grab] t={Time.unscaledTime:F2}: smug hint shown (whiff on {smugNear.name})");
+                }
             }
         }
         else if (h.Pinching && strength < releaseStrength && gap > proximityReleaseM && !closing)
@@ -655,10 +667,10 @@ public class GhostGrab : MonoBehaviour
         TakeHandful(h, g, now);
         factory.GuardOpaque(g, "grab"); // brief 38: the founder sees it ON LIFT: the paint state at the grab
         factory.DumpPaint(g, "grab");
-        h.Lines = Grumbles.For(g.GrumbleBody, "held");
+        h.Lines = GhostArgue.FreshPool(g.SaidLines, g.GrumbleBody, "held"); // brief 69: only the lines it has not said yet
         h.Line = h.Lines.Count > 0 ? UnityEngine.Random.Range(0, h.Lines.Count) : 0;
         h.NextLineAt = now + lineEveryS;
-        ShowBubble(h, Grumbles.Pick(g.GrumbleBody, "lifted", UnityEngine.Random.value));
+        ShowBubble(h, GhostArgue.Fresh(g.SaidLines, g.GrumbleBody, "lifted", UnityEngine.Random.value));
         Speak(h);
         if (game != null) game.OnGrab(g);
     }
@@ -718,7 +730,7 @@ public class GhostGrab : MonoBehaviour
             Debug.Log($"[GOLIATH grab] {Side(h)} t={now:F2}: holding {g.name} {heldFor:F1} s, gap {h.Gap * 100f:F1} cm " +
                       $"(baseline {baseGap * 100f:F1}, drift {h.GapMin * 100f:F1}-{h.GapMax * 100f:F1}, closed {closedK * 100f:F0}% of it in {squeezeWindowS:F1} s; " +
                       $"pops at {squeezeCloseK * 100f:F0}% fast to {contact * 100f:F1} cm), pressure {pressure:F2} (peak {h.PeakP:F2}, felt {felt:F2}, panic {g.PanicK:F2}, swing {g.SwingDeg:F0} deg), " +
-                      $"curl {h.CurlNow * 100f:F1} cm (at grab {h.CurlAtGrab * 100f:F1}; a fist under {squishCurlM * 100f:F0} and -{squishCurlDropM * 100f:F1} squishes at any speed), " +
+                      $"curl {h.CurlNow * 100f:F1} cm (at grab {h.CurlAtGrab * 100f:F1}; a fist under {(squishCurlM + 0.5f * g.HeightM) * 100f:F0} and -{Mathf.Max(squishCurlDropM, 0.12f * h.CurlAtGrab) * 100f:F1} squishes at any speed), " +
                       $"strength {strength:F2}, tension {g.Tension:F2}");
             factory.GuardOpaque(g, "hold");
             factory.DumpPaint(g, $"hold {heldFor:F1} s"); // brief 38: alongside the hold telemetry
@@ -755,13 +767,18 @@ public class GhostGrab : MonoBehaviour
             // Brief 34 (the founder: "i squish them in one hand... nothing happen"): RATE gating, not state gating.
             // A fist closed round the held ghost squishes at ANY speed (closing the whole hand is intent); held
             // squishHoldS so a passing curl reading cannot. A pinch-squeeze squishes when it closes fast and deep.
-            bool fist = h.CurlNow < squishCurlM && h.CurlNow < h.CurlAtGrab - squishCurlDropM;
+            // Brief 70 (the founder: "i can't squish some ghosts"): a fat body FILLS the fist — the fingers cannot
+            // reach the open-hand bar round a big one. The bar scales with the body now, and the intent drop with
+            // the grab baseline, so a small ghost squishes as before and a big one squishes at last.
+            float fistCurlM = squishCurlM + 0.5f * g.HeightM;
+            float fistDropM = Mathf.Max(squishCurlDropM, 0.12f * h.CurlAtGrab);
+            bool fist = h.CurlNow < fistCurlM && h.CurlNow < h.CurlAtGrab - fistDropM;
             if (!fist) h.SquishSince = -1f;
             else if (h.SquishSince < 0f) h.SquishSince = now;
             if (fist && now - h.SquishSince >= squishHoldS)
             {
                 Debug.Log($"[GOLIATH squeeze] {Side(h)} t={now:F2}: SQUISH {g.name} by FIST after {heldFor:F1} s held: " +
-                          $"curl {h.CurlNow * 100f:F1} cm (at grab {h.CurlAtGrab * 100f:F1}, closed {closing * 100f:F1} cm in the last {squishRateS:F2} s), " +
+                          $"curl {h.CurlNow * 100f:F1} cm (at grab {h.CurlAtGrab * 100f:F1}, bar {fistCurlM * 100f:F1} cm for its height, closed {closing * 100f:F1} cm in the last {squishRateS:F2} s), " +
                           $"gap {h.Gap * 100f:F1} cm, peak pressure {h.PeakP:F2}");
                 KillHeld(g, true);
                 return;
@@ -2188,7 +2205,9 @@ public class GhostGrab : MonoBehaviour
             h.Bubble.outlineColor = new Color32(0, 0, 0, 255);
         }
         h.Bubble.text = line;
-        h.Bubble.gameObject.SetActive(true);
+        // Brief 71: the founder hears the ghost, never reads it — the bubble still carries the line for the
+        // voice machinery (BubbleText reads it at the lift) but it never draws (no text on top of the ghost).
+        h.Bubble.gameObject.SetActive(false);
     }
 
     /// <summary>Keep the bubble over the held ghost, facing the eye; the next "held" line every lineEveryS.</summary>
@@ -2203,11 +2222,22 @@ public class GhostGrab : MonoBehaviour
             if (h.Bubble.gameObject.activeSelf) h.Bubble.gameObject.SetActive(false);
             return;
         }
-        if (now >= h.NextLineAt && h.Lines != null && h.Lines.Count > 0 && !aiOwns)
+        if (now >= h.NextLineAt && !aiOwns)
         {
-            h.Bubble.text = h.Lines[h.Line % h.Lines.Count];
-            h.Line++;
-            h.NextLineAt = now + lineEveryS / Mathf.Max(talk, 0.1f);
+            // brief 69: one pass through the fresh lines, then a refill of lines it has not said yet
+            if (h.Lines == null || h.Lines.Count == 0 || h.Line >= h.Lines.Count)
+            {
+                h.Lines = GhostArgue.FreshPool(h.Held.SaidLines, h.Held.GrumbleBody, "held");
+                h.Line = 0;
+            }
+            if (h.Lines.Count > 0)
+            {
+                string line = h.Lines[h.Line];
+                h.Held.SaidLines.Add(line);
+                h.Bubble.text = line;
+                h.Line++;
+                h.NextLineAt = now + lineEveryS / Mathf.Max(talk, 0.1f);
+            }
         }
         Transform head = recognizer != null ? recognizer.Head : null;
         Vector3 at = h.Held.Centre + Vector3.up * (h.Held.HeightM * 0.5f + bubbleGapAtRef * factory.SizeK);

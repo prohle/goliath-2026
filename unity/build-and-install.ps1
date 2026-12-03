@@ -34,7 +34,10 @@ if (Test-Path (Join-Path $project "Temp\UnityLockfile")) {
 Write-Host "== device =="
 
 $state = $null
-& $adb devices 2>&1 | Out-Null
+# Warm the daemon through cmd so adb's "daemon not running" stderr note can never become a PowerShell
+# NativeCommandError under EAP=Stop (a background shell's daemon is often reaped between runs).
+& cmd /c "`"$adb`" start-server 2^>nul" | Out-Null
+& cmd /c "`"$adb`" devices 2^>nul" | Out-Null
 Start-Sleep 2
 try { $state = (& $adb -s $Device get-state 2>&1 | Out-String).Trim() } catch { $state = $null }
 if ($state -ne "device") { throw "Quest $Device not in 'device' state (got '$state'). Wake/unlock the headset, accept USB debugging, and ensure Developer Mode is on. If 'unauthorized', accept the prompt inside the headset." }
@@ -53,17 +56,25 @@ $unityArgs = @(
     "-logFile", "`"$batchLog`""
 )
 $started = Get-Date
-$proc = Start-Process -FilePath $Unity -ArgumentList $unityArgs -Wait -PassThru -NoNewWindow
+# Not -Wait: when stdout is redirected, WaitForExit hangs on the OpenJDK/Gradle daemon that outlives
+# Unity and inherited our handles (2 Dec 2026). Poll HasExited instead, then release any such daemon.
+$proc = Start-Process -FilePath $Unity -ArgumentList $unityArgs -PassThru -NoNewWindow
+while (-not $proc.HasExited) { Start-Sleep -Seconds 5; $proc.Refresh() }
+Get-Process java -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -ge $started } |
+    Stop-Process -Force -ErrorAction SilentlyContinue
 $minutes = [math]::Round(((Get-Date) - $started).TotalMinutes, 1)
-Write-Host "Unity exited $($proc.ExitCode) after $minutes min."
+$code = $proc.ExitCode
+# ExitCode can come back null even after a clean batch exit (handle lost during the poll): trust the APK checks
+if ($null -eq $code) { Write-Host "ExitCode unread after the batch exit; trusting the APK freshness checks."; $code = 0 }
+Write-Host "Unity exited $code after $minutes min."
 
 if (Test-Path $assemblyLog) { Write-Host "== assembly log =="; Get-Content $assemblyLog }
 if (Test-Path $buildLog) { Write-Host "== build log =="; Get-Content $buildLog }
 
-if ($proc.ExitCode -ne 0) {
+if ($code -ne 0) {
     Write-Host "Last lines of $batchLog :"
     if (Test-Path $batchLog) { Get-Content $batchLog -Tail 40 }
-    throw "Unity batch run failed (exit $($proc.ExitCode)). Errors: Select-String -Path '$batchLog' -Pattern 'error|Exception|FAIL'"
+    throw "Unity batch run failed (exit $code). Errors: Select-String -Path '$batchLog' -Pattern 'error|Exception|FAIL'"
 }
 if (-not (Test-Path $assemblyDone)) { throw "Assembly did not finish: $assemblyDone missing. See $assemblyLog" }
 if (-not (Test-Path $apk)) { throw "Build reported success but the APK is missing: $apk. See $buildLog" }

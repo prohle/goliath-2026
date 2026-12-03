@@ -405,6 +405,14 @@ public class GameManager : MonoBehaviour
         Debug.Log($"[GOLIATH telegraph] t={Time.unscaledTime:F2}: \"{line}\" for {seconds:F1} s");
     }
 
+    /// <summary>Brief 65: a telegraph in the night's own colour (the night's card reads as ITS night, not any night's).</summary>
+    public void Telegraph(string line, float seconds, Color col)
+    {
+        if (teleText == null) return;
+        teleText.color = col;
+        Telegraph(line, seconds);
+    }
+
     void TelegraphTick(float now)
     {
         if (teleText == null || teleUntil < 0f) return;
@@ -413,6 +421,7 @@ public class GameManager : MonoBehaviour
         {
             teleText.text = "";
             teleUntil = -1f;
+            if (teleText.color != TelegraphColor) teleText.color = TelegraphColor; // brief 65: the night's colour goes with the card
             return;
         }
         float a = Mathf.Clamp01(left / 0.5f) * (0.75f + 0.25f * Mathf.Sin(now * 9f));

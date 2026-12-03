@@ -136,6 +136,7 @@ public static class GoliathAssembly
             ("2 [recipe 3] XR Plug-in Management: OpenXR + Meta XR feature, Quest 3, multiview", new Action(XrManagement)),
             ("3 [recipe 4] URP asset + renderer for passthrough", new Action(Urp)),
             ("4 [recipe 3.4] TextMeshPro essentials", new Action(TmpEssentials)),
+            ("4b Brief 70 creepy font: Rubik Glitch as the TMP default", new Action(CreepyFont)),
             ("5 [recipe 5] Materials M_Ghost + M_Unlit", new Action(Materials)),
             ("5b Bestiary in StreamingAssets + glb import check", new Action(BestiaryAndArt)),
             ("5c Brief 28 local AI: arm64 plugins + bundled models", new Action(LocalAi)),
@@ -427,6 +428,71 @@ public static class GoliathAssembly
         {
             Manual("Window > TextMeshPro > Import TMP Essential Resources > Import (automatic import failed: " + e.Message + ")");
         }
+    }
+
+    // Step 4b -------------------------------------------------------------------------------------
+    // Brief 70 (the founder, 2 Dec: "the font is not creepy, it should be something like Rubik Glitch"):
+    // every TextMeshPro in the game uses the TMP default font asset, so the default becomes Rubik Glitch
+    // (a dynamic SDF asset; LiberationSans SDF stays as its fallback for the glyphs it lacks: ✦, ◆, —).
+    const string CreepyFontTtf = "Assets/Fonts/RubikGlitch-Regular.ttf";
+    const string CreepyFontSdf = "Assets/Fonts/RubikGlitch SDF.asset";
+
+    static void CreepyFont()
+    {
+        var font = AssetDatabase.LoadAssetAtPath<Font>(CreepyFontTtf);
+        if (font == null)
+        {
+            Manual("RubikGlitch-Regular.ttf missing from Assets/Fonts: the TMP default stays LiberationSans");
+            return;
+        }
+        var sdf = AssetDatabase.LoadAssetAtPath<TMPro.TMP_FontAsset>(CreepyFontSdf);
+        // brief 72: brief 70's CreateAsset saved the font asset but NOT its atlas texture or material — on the
+        // device every TextMeshPro threw NullReferenceException in LoadFontAsset, the gear's Build retried every
+        // frame, and the whole game ran at 1.9 fps with exceptions (the founder: "not stable, not smooth, shakes
+        // a lot"). A font asset whose atlas or material did not persist is deleted and rebuilt properly.
+        if (sdf != null && (sdf.material == null || sdf.atlasTextures == null || sdf.atlasTextures.Length == 0 || sdf.atlasTextures[0] == null))
+        {
+            AssetDatabase.DeleteAsset(CreepyFontSdf);
+            sdf = null;
+        }
+        if (sdf == null)
+        {
+            // the full overload creates the atlas texture and material up front (dynamic population: glyphs
+            // rasterise from the source font once each, cached — no per-frame rebuild on the device)
+            sdf = TMPro.TMP_FontAsset.CreateFontAsset(font, 90, 9, UnityEngine.TextCore.LowLevel.GlyphRenderMode.SDFAA,
+                                                      1024, 1024, TMPro.AtlasPopulationMode.Dynamic, true);
+            if (sdf == null)
+            {
+                Manual("TMP_FontAsset.CreateFontAsset failed for Rubik Glitch: the TMP default stays LiberationSans");
+                return;
+            }
+            sdf.name = "RubikGlitch SDF";
+            var libs = AssetDatabase.LoadAssetAtPath<TMPro.TMP_FontAsset>(
+                "Assets/TextMesh Pro/Resources/Fonts & Materials/LiberationSans SDF.asset");
+            if (libs != null)
+            {
+                // brief 70: CreateFontAsset leaves the fallback table null until the asset's Awake runs
+                if (sdf.fallbackFontAssetTable == null) sdf.fallbackFontAssetTable = new List<TMPro.TMP_FontAsset>();
+                if (!sdf.fallbackFontAssetTable.Contains(libs)) sdf.fallbackFontAssetTable.Add(libs);
+            }
+            AssetDatabase.CreateAsset(sdf, CreepyFontSdf);
+            // brief 72: persist the atlas texture(s) and material INSIDE the font asset file — a plain
+            // CreateAsset leaves them transient, and the serialized references dangle after the next import
+            if (sdf.atlasTextures != null)
+                foreach (var tex in sdf.atlasTextures)
+                    if (tex != null && !AssetDatabase.Contains(tex)) { tex.name = "RubikGlitch Atlas"; AssetDatabase.AddObjectToAsset(tex, sdf); }
+            if (sdf.material != null && !AssetDatabase.Contains(sdf.material))
+            {
+                sdf.material.name = "RubikGlitch Material";
+                AssetDatabase.AddObjectToAsset(sdf.material, sdf);
+            }
+            AssetDatabase.SaveAssets();
+            AssetDatabase.ImportAsset(CreepyFontSdf);
+        }
+        var settings = TMPro.TMP_Settings.instance;
+        SetSerialized(settings, "m_defaultFontAsset", p => p.objectReferenceValue = sdf);
+        EditorUtility.SetDirty(settings);
+        Done("Rubik Glitch is the TMP default font (the creepy, distressed face)");
     }
 
     // Step 5 [recipe 5] ---------------------------------------------------------------------------
@@ -801,6 +867,7 @@ public static class GoliathAssembly
         game.AddComponent<Cinematic>();   // brief 53: lighting drama + the world's cinematic grade
         game.AddComponent<ShowRunner>();  // brief 53: the live LLM Director (scene choice)
         game.AddComponent<StoryMode>();   // brief 53: the intro + the cathedral + the Bone Baron
+        game.AddComponent<NightsManager>(); // brief 64: Ten Nights — the campaign (theme-locked nights, mini-boss duels, Blood Night)
         SetSerialized(factory, "ghostMaterial", p => p.objectReferenceValue = ghost);
         SetSerialized(factory, "unlitMaterial", p => p.objectReferenceValue = unlit);
         SetSerialized(factory, "vertexColourMaterial", p => p.objectReferenceValue =

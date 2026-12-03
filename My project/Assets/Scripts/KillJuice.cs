@@ -83,6 +83,11 @@ public class KillJuice : MonoBehaviour
     [SerializeField] float squealS = 0.2f;
     [SerializeField] float squealGain = 0.45f;
 
+    [Header("The bite flash (brief 67: every bite paints the view red for a beat — the drama, never a fail state (brief 44 stands))")]
+    [Tooltip("The red shell around the eyes fades over this long (the founder, 2 Dec: bites should feel dangerous).")]
+    [SerializeField] float biteFlashS = 0.5f;
+    [SerializeField] float biteFlashAlpha = 0.45f;
+
     class Label
     {
         public TextMeshPro Text;
@@ -109,6 +114,9 @@ public class KillJuice : MonoBehaviour
     GhostVoices voices;
     readonly List<Label> labels = new List<Label>();
     AudioClip squeal;
+    MeshRenderer biteShell; // brief 67: an inside-out red sphere around the head, flashed per bite
+    Material biteMat;
+    float biteT = -1f;
     float burstStart = -1e9f;
     float burstLast = -1e9f;
     int burstCount;
@@ -222,11 +230,46 @@ public class KillJuice : MonoBehaviour
         burstLabel = FloatLabel(label, killed[0].transform.position + Vector3.up * (h * s), multi);
     }
 
-    /// <summary>Brief 31: the bite on a life lost: a short squeal (not a kill's pop, so attacks never read as popcorn).</summary>
+    /// <summary>Brief 31: the bite on a life lost: a short squeal (not a kill's pop, so attacks never read as popcorn).
+    /// Brief 67: plus a red flash around the eyes — the bite's drama; brief 44 stands (no lives, no game over).</summary>
     public void LifeLost()
     {
         source.pitch = 1f;
         source.PlayOneShot(squeal);
+        BiteFlash();
+    }
+
+    /// <summary>Brief 67 (the founder, 2 Dec: "user should have blood pipe and life too… can they recover?"): the
+    /// bite flashes red around the eyes for biteFlashS — feedback the bite landed, without lives or a fail state
+    /// (the surge pipe drains instead, and kills pour it back). An inside-out sphere on the head, built lazily.</summary>
+    void BiteFlash()
+    {
+        if (biteShell == null)
+        {
+            Transform head = factory != null ? factory.HeadTransform : null;
+            if (head == null) return;
+            GameObject go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            Destroy(go.GetComponent<Collider>());
+            go.name = "Bite Flash";
+            // seen from inside: the winding flips so the shell's near half is drawn (unlit, so no normals to care about)
+            Mesh inv = Instantiate(go.GetComponent<MeshFilter>().sharedMesh);
+            int[] tri = inv.triangles;
+            for (int i = 0; i < tri.Length; i += 3) { int t = tri[i]; tri[i] = tri[i + 2]; tri[i + 2] = t; }
+            inv.triangles = tri;
+            go.GetComponent<MeshFilter>().sharedMesh = inv;
+            biteMat = new Material(factory.UnlitMaterial) { renderQueue = 3200 };
+            biteShell = go.GetComponent<MeshRenderer>();
+            biteShell.sharedMaterial = biteMat;
+            biteShell.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            biteShell.receiveShadows = false;
+            go.transform.SetParent(head, false);
+            go.transform.localPosition = Vector3.zero;
+            go.transform.localScale = Vector3.one * 0.9f; // a ~45 cm shell around the eyes
+            go.SetActive(false);
+        }
+        biteT = 0f;
+        biteShell.gameObject.SetActive(true);
+        biteMat.SetColor("_BaseColor", new Color(0.85f, 0.02f, 0.02f, biteFlashAlpha));
     }
 
     /// <summary>A squeal as PCM: a reedy tone sweeping up then down with a fast vibrato and a rasp of
@@ -331,6 +374,15 @@ public class KillJuice : MonoBehaviour
         float dt = Mathf.Min(Time.deltaTime, 0.05f);
         Transform head = recognizer.Head;
         Quaternion face = head != null ? head.rotation : Quaternion.identity;
+
+        // brief 67: the bite flash's fade (brief 44: drama, never a fail state)
+        if (biteT >= 0f)
+        {
+            biteT += dt;
+            float k = Mathf.Clamp01(biteT / biteFlashS);
+            biteMat.SetColor("_BaseColor", new Color(0.85f, 0.02f, 0.02f, biteFlashAlpha * (1f - k)));
+            if (k >= 1f) { biteT = -1f; biteShell.gameObject.SetActive(false); }
+        }
 
         // particles: web ParticleSystem.update, shrink to fade
         if (pTf != null)

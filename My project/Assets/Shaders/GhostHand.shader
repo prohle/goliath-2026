@@ -4,7 +4,9 @@
 // glance. Unlit, low emission. A depth-only pass first so overlapping fingers do not stack.
 // Drawn after the ghosts (Transparent+100). Brief 38: a ghost behind the hand is hidden by it (the real
 // hand shows through the glove exactly as it does over the empty room); a ghost in front stays whole.
-// Brief 39: the glove yields to a held ghost (GoliathHoldDist below): never drawn within 2 cm of what it holds.
+// Brief 39: the glove yields to a held ghost (GoliathHoldDist below). Brief 70 (the founder: "make the hand appears
+// at all time... especially when hold on to a ghost"): the yield shrank from 2 cm to 6 mm (fading to 2 cm) — only
+// fingertips literally on the ghost clip; the rest of the hand stays drawn around the hold.
 // Brief 43 (the founder: "the ghost hand should be transparent with rim in dark premium so user can see their real
 // hand mostly go through"): the body is all but clear (the real hand dominates) and the silhouette carries a crisp
 // dark outline: a smoothstep band of the Fresnel term (_RimEdge, _RimSoft) instead of a soft power falloff, dark,
@@ -62,8 +64,8 @@ Shader "GOLIATH/Ghost Hand"
             if (_GoliathHoldMin1.w > 0.5) d = min(d, GoliathBoxDist(p, _GoliathHoldMin1.xyz, _GoliathHoldMax1.xyz));
             return d;
         }
-        #define GOLIATH_YIELD_IN 0.02
-        #define GOLIATH_YIELD_OUT 0.045
+        #define GOLIATH_YIELD_IN 0.006
+        #define GOLIATH_YIELD_OUT 0.02
         ENDHLSL
 
         Pass

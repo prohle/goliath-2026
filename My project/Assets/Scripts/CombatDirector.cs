@@ -513,7 +513,7 @@ public class CombatDirector : MonoBehaviour
         troopYaw = bestYaw;
         Vector3 d = Quaternion.Euler(0f, bestYaw, 0f) * fwd;
         Vector3 origin = new Vector3(head.x + d.x * bestL, floor, head.z + d.z * bestL);
-        Bestiary.Record lead = waves.PickTrooper(null);
+        Bestiary.Record lead = waves.PickTrooper(waves.ThemeLock); // brief 64: the night's troops march under the night's theme
         string theme = lead != null ? lead.theme : "";
         troop = new Troop(origin, -d, n, h, bestL, troopSpeedMps, halt, floor, theme);
         troop.Lead = lead;
@@ -692,10 +692,25 @@ public class CombatDirector : MonoBehaviour
 
     void SpawnTick()
     {
-        if (GameManager.Paused || Hold) return;
-        if (factory.HeadTransform == null || factory.UnlitMaterial == null || Time.timeSinceLevelLoad < 1f) return; // the head pose is real first
+        // brief 75 diagnostics: when nothing spawns the gate is named, throttled to one line per 15 s (the founder's
+        // "nothing is going on" sessions showed Ready + 0 ghosts with no clue which gate held)
+        string gate = null;
+        if (GameManager.Paused) gate = "the game is paused";
+        else if (Hold) gate = "the intro/story holds every spawn (CombatDirector.Hold)";
+        else if (factory.HeadTransform == null) gate = "no head pose";
+        else if (factory.UnlitMaterial == null) gate = "no unlit material";
+        else if (Time.timeSinceLevelLoad < 1f) gate = "the first second";
+        else if (Time.time < nextSpawnAt) gate = $"the lane beat ({nextSpawnAt - Time.time:F1} s left)";
+        if (gate != null)
+        {
+            if (Time.unscaledTime >= nextGateLog)
+            {
+                nextGateLog = Time.unscaledTime + 15f;
+                Debug.Log($"[GOLIATH director] spawn GATE: {gate} (phase {Now}, alive {AliveCount()}/{populationCap}, pending {pending})");
+            }
+            return;
+        }
         float now = Time.time;
-        if (now < nextSpawnAt) return;
         int alive = AliveCount();
         bool first = Now == Phase.Ready && !LureAlive(); // the lure (again, if it was lost before the first grab)
         if (alive + pending >= (Now == Phase.Ready || Now == Phase.Tease ? populationCap : CapNow)) return;
@@ -738,6 +753,24 @@ public class CombatDirector : MonoBehaviour
             }
         }
         laneYaw = float.NaN;
+        // Brief 75 (the founder, 2 Dec: "there is no ghost right now, nothing is going on"): the first lure can
+        // NEVER be refused by geometry — if every lane fails in an odd room, it tears in dead ahead at eye height,
+        // so the "Grab one." moment always happens.
+        if (first)
+        {
+            Bestiary.Record rec = waves.PickRecord(Role.Tease, true, out bool crawl);
+            WaveManager.Plan fallback = waves.PlanLureDeadAhead(rec, crawl, rnd.Next);
+            fallback.Lure = true;
+            fallback.Sector = "FRONT";
+            fallback.Role = Role.Tease.ToString();
+            lastSector = Sector.Front;
+            spawns++;
+            sectorTally[(int)Sector.Front]++;
+            lureTearing = true;
+            Debug.Log($"[GOLIATH director] t={Time.unscaledTime:F2}: THE LURE tears in DEAD AHEAD (2.2 m, eye height): the lane planner " +
+                      $"refused every lane — the 'Grab one.' moment happens anyway");
+            StartCoroutine(Emerge(fallback, false));
+        }
     }
 
     // brief 48: the front arc's lanes (degrees off the gaze): wide left, left, centre, right, wide right
@@ -748,6 +781,7 @@ public class CombatDirector : MonoBehaviour
     float laneYaw = float.NaN;
     int lastLane = -1, laneStep;
     float nextPauseLog;
+    float nextGateLog; // brief 75: the spawn-gate diagnostic throttle
 
     int NextLane()
     {
@@ -981,6 +1015,10 @@ public class RealityTear : MonoBehaviour
     static Mesh lens;
     static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
+    /// <summary>Brief 65: the night's own colour — NightsManager sets it per night (the Drowned's tears run teal, the
+    /// Burned's ember-orange...), so the horde's doorways tell you which night you're in before a single ghost speaks.</summary>
+    public static Color Accent = new Color(0.35f, 0.9f, 0.55f); // the classic ectoplasm green until a night claims it
+
     public bool Playing => t >= 0f || closeT >= 0f;
 
     public static RealityTear Create(Material unlit, TrapCircle trap)
@@ -1103,8 +1141,9 @@ public class RealityTear : MonoBehaviour
     void Paint(float seam, float open)
     {
         float flicker = 0.85f + 0.15f * Mathf.Sin(Time.time * 31f) * Mathf.Sin(Time.time * 7.3f);
-        haloMat.SetColor(BaseColorId, new Color(0.35f, 0.9f, 0.55f, 0.32f * seam * flicker));       // a sickly ectoplasm green
-        rimMat.SetColor(BaseColorId, new Color(0.85f, 1f, 0.8f, Mathf.Clamp01(seam * (0.75f + 0.25f * flicker))));
+        Color rim = Color.Lerp(Accent, Color.white, 0.7f); // the rim is the night's colour lit from inside
+        haloMat.SetColor(BaseColorId, new Color(Accent.r, Accent.g, Accent.b, 0.32f * seam * flicker));       // the night's halo
+        rimMat.SetColor(BaseColorId, new Color(rim.r, rim.g, rim.b, Mathf.Clamp01(seam * (0.75f + 0.25f * flicker))));
         coreMat.SetColor(BaseColorId, new Color(0f, 0f, 0f, Mathf.Clamp01(open * 1.4f)));            // the hole: opaque black
     }
 

@@ -720,6 +720,9 @@ public class Ghost : MonoBehaviour
     public bool Flying => flying;
     /// <summary>Grumble corpus body (hood, blob, ...): Bestiary.BaseBody of the record's archetype.</summary>
     public string GrumbleBody { get; set; } = "any";
+    /// <summary>Brief 69: the lines this ghost has already said, so its haunting never repeats itself
+    /// (the pool refills when the corpus for a moment is exhausted).</summary>
+    public readonly HashSet<string> SaidLines = new HashSet<string>();
     /// <summary>World centre of the body: the hit, grab and particle point.</summary>
     public Vector3 Centre => transform.position + transform.up * CentreOffset; // brief 48: held ones hang any way up
     float CentreOffset => f.CentreHeight * f.WorldScale * heightK * scaleK;
@@ -2785,6 +2788,17 @@ public class Ghost : MonoBehaviour
     public float TalkUntil { get; set; } = -1f;
     /// <summary>Brief 43: 0 limp .. 1 pedalling panic (earned: the squeeze, the tear, the roast).</summary>
     public float PanicK => panicK;
+    // Brief 66 (the founder: a held ghost should feel like a puppy or kitten in the palm): the gentle always-on
+    // pedal and the face's slow nuzzle under the covering hand. Small by design — the earned panic pedal stays louder.
+    const float KittyPedalHz = 0.85f;   // stepping kicks; brief 73: one slow, legible struggle beat (1.1 read as tremor)
+    const float KittySquirmHz = 0.23f;  // the face's nuzzle-wander under the palm
+    // Brief 70 (the founder: "they should protest with their hand, and moving their feet, currently it just look
+    // like glitching random"): the old 7/10/4-degree wiggles at five incommensurate rates read as noise. These
+    // are BIG, coordinated moves on one phase family, so the protest reads at arm's length.
+    // Brief 73 (the founder, 2 Dec: same complaint again): ONE dominant slow cycle — both arms shove together on
+    // a single bell, the nuzzle drops to a single term (no fractional frequencies), amplitudes up further.
+    const float KittyHipDeg = 30f, KittyKneeDeg = 36f, KittyArmDeg = 55f;
+    const float KittyYawDeg = 7f, KittyPitchDeg = 4f;
     /// <summary>Brief 43: the pendulum's lean off the pinch, degrees.</summary>
     public float SwingDeg => swing.magnitude * Mathf.Rad2Deg;
     public float HeldFor => Held ? heldT : 0f;
@@ -3016,6 +3030,33 @@ public class Ghost : MonoBehaviour
             tPitch += talkK * 4f * beat;
             tBodyPitch -= talkK * 3f * beat;
         }
+        // brief 66 (the founder, 2 Dec: "when the ghost is picked up it should act more like a puppy or cat still
+        // with gentle hand covering their face movement. the feet if any should do small step walk kicking"):
+        // a held ghost is a kitten in your palm — it ALWAYS pedals a small counter-phase stepping kick and nuzzles
+        // its face under the covering hand, gently, so the hold reads alive even when it isn't scared.
+        // The earned panic pedal (panicK) is bigger and takes the stage; these shrink politely as it rises.
+        // Brief 70 (the founder: "protest with their hand, and moving their feet... it just look like glitching
+        // random"): ONE phase family now — the kick, the arm protest and the nuzzle all share the pedal's phase,
+        // so the motion is a coordinated struggle (a visible beat), never five wiggles at five rates.
+        float kittenW = 1f - 0.6f * panicK;
+        float pedal = 2f * Mathf.PI * KittyPedalHz * (heldT + phase);
+        float pedalL = Mathf.Sin(pedal), pedalR = -pedalL;
+        // the stepping kick: hips counter-phase at full stride, the knee pumps on each step
+        tHipA += KittyHipDeg * pedalL * kittenW; tHipB += KittyHipDeg * pedalR * kittenW;
+        tKneeA += KittyKneeDeg * Mathf.Max(0f, pedalL) * kittenW; tKneeB += KittyKneeDeg * Mathf.Max(0f, pedalR) * kittenW;
+        // the protest: both hands SHOVE at your covering fingers together on one slow bell (brief 73: the old
+        // alternating half-rate bells + fractional nuzzle frequencies summed into what read as random glitching;
+        // one cycle now — shove, hold, release — so the struggle is unmistakable)
+        float push = Mathf.Max(0f, Mathf.Sin(pedal * 0.5f));               // the single shove bell
+        tArmA -= KittyArmDeg * push * kittenW;
+        tArmB -= KittyArmDeg * push * kittenW;
+        tSideA += 10f * push * kittenW; tSideB += 10f * push * kittenW;    // a little outward shove with each push
+        if (talkK < 0.05f) // the face under your palm: a slow nuzzle-wander (quiet only; talking already conducts the head)
+        {
+            float squirm = pedal * KittySquirmHz / KittyPedalHz; // one family, one term (brief 73: no fractional frequencies)
+            tYaw += KittyYawDeg * Mathf.Sin(squirm) * kittenW;
+            tPitch += KittyPitchDeg * Mathf.Sin(squirm + 1.2f) * kittenW; // the nod rides the SAME wave, phase-shifted
+        }
         if (gestureT >= 0f)
         {
             gestureT += dt;
@@ -3038,7 +3079,7 @@ public class Ghost : MonoBehaviour
         tBodyPitch += 0.25f * trailX;
         tBodyRoll += 0.25f * trailZ;
 
-        float tau = heldT < StartleS ? 0.03f : 0.12f; // the flinch is quick; everything after it is soft
+        float tau = heldT < StartleS ? 0.03f : 0.08f; // the flinch is quick; brief 73: looser smoothing (0.12 muffled the struggle beat into mush)
         hipA = Ease(hipA, tHipA, dt, tau); hipB = Ease(hipB, tHipB, dt, tau);
         kneeA = Ease(kneeA, tKneeA, dt, tau); kneeB = Ease(kneeB, tKneeB, dt, tau);
         armA = Ease(armA, tArmA, dt, tau); armB = Ease(armB, tArmB, dt, tau);
