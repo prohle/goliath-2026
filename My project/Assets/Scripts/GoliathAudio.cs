@@ -51,6 +51,19 @@ public class GoliathAudio : MonoBehaviour
         Master = Mathf.Clamp01(PlayerPrefs.GetFloat(KMaster, 1f));
         Music = Mathf.Clamp01(PlayerPrefs.GetFloat(KMusic, 0.6f));
         Voices = Mathf.Clamp01(PlayerPrefs.GetFloat(KVoices, 0.7f));
+        // Brief 78 (the founder, 3 Dec: "there is no sound creepy reading at all"): a saved mix of MUSIC 0% +
+        // VOICES 0% with MASTER up is total silence — a state no one chooses on purpose (the gear's sliders are
+        // zeroed by stray grazes). Refuse it once at load: the audible buses return to their defaults. A
+        // deliberate mute sets MASTER 0, which stays respected.
+        if (Master > 0.01f && Music <= 0.001f && Voices <= 0.001f)
+        {
+            Music = 0.6f;
+            Voices = 0.7f;
+            PlayerPrefs.SetFloat(KMusic, Music);
+            PlayerPrefs.SetFloat(KVoices, Voices);
+            PlayerPrefs.Save();
+            Debug.Log("[GOLIATH audio] the saved mix was MUSIC 0% + VOICES 0% (total silence): refusing it — both back to defaults (MUSIC 60%, VOICES 70%)");
+        }
     }
 
     /// <summary>The listener's volume outside a pause (GameManager's audio watch holds it here).</summary>

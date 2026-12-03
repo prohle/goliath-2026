@@ -415,7 +415,9 @@ public class StoryMode : MonoBehaviour
         if (GoliathAudio.Instance != null) GoliathAudio.Instance.Sting(storyAfter ? "story mode begins" : "the intro begins"); // brief 57
         CombatDirector.Hold = true;
         WorldMode w = WorldMode.Instance;
-        if (w != null) w.Select(0, "story: the cathedral");
+        // brief 78 (the founder, 3 Dec: "the user does not seat in the middle so point of view is off"): the
+        // cathedral centers on the player's own eye and gaze at the opening's start, not the room's middle
+        if (w != null) { WorldMode.FacePlayerOnce = true; w.Select(0, "story: the cathedral"); }
         yield return null;
         BuildStage();
         GameManager.StoryObjective = "";

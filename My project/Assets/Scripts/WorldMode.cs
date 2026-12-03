@@ -126,6 +126,8 @@ public partial class WorldMode : MonoBehaviour
     RoomScene room;
     GhostFactory factory;
     Transform root;
+    /// <summary>Brief 78: the next PlaceRoot faces the player's own gaze (the opening), then clears. Gameplay keeps the play frame.</summary>
+    public static bool FacePlayerOnce;
     Material stoneMat, flameMat, shaftMat, moteMat;
     bool built;
     bool buildQueued;
@@ -318,7 +320,12 @@ public partial class WorldMode : MonoBehaviour
     {
         Camera eye = Camera.main;
         Vector3 p = eye != null ? eye.transform.position : Vector3.zero;
-        Vector3 f = PlayFrame.Valid ? PlayFrame.Forward : eye != null ? eye.transform.forward : Vector3.forward; // brief 58: the nave runs along the play frame
+        // Brief 78 (the founder, 3 Dec: "the user does not seat in the middle so point of view is off"): the opening
+        // belongs to where the player actually IS and LOOKS — a one-shot flag from StoryMode makes the nave run
+        // along the player's own gaze instead of the room's derived middle. Gameplay keeps brief 58's frame pinning.
+        Vector3 f = FacePlayerOnce && eye != null ? eye.transform.forward
+                  : PlayFrame.Valid ? PlayFrame.Forward : eye != null ? eye.transform.forward : Vector3.forward; // brief 58: the nave runs along the play frame
+        FacePlayerOnce = false;
         f.y = 0f;
         if (f.sqrMagnitude < 0.05f && eye != null)
         {

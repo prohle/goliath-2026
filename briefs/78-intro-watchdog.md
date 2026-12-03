@@ -17,3 +17,8 @@ The founder, 3 Dec: "when the game starts, there is no intro, in the past, the u
 ## Verification
 
 Deploy + fresh boot: the log must show NO `Can't add component 'AudioEchoFilter'`, no NRE, and `BeginLater running` followed by `THE OPENING begins` once the player is present.
+
+## Addendum (3 Dec, 14:0x EST): sound + framing
+
+- **No narration/music**: the saved mix was MUSIC 0% + VOICES 0% with MASTER 100% (zeroed by stray gear-slider grazes in earlier sessions) — total silence by "saved settings". `GoliathAudio.Load` now refuses that state once at boot (Music 60%, Voices 70% restored); a deliberate mute via MASTER 0 stays respected.
+- **POV off-center**: the cathedral's root was placed on the room's derived play frame (brief 58) — a player not sitting in the room's middle sees the nave off-axis. `WorldMode.FacePlayerOnce` (set by StoryMode at the opening's start) makes that one placement center on the player's own eye and gaze instead. Gameplay keeps the play-frame pinning.
