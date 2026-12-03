@@ -33,7 +33,7 @@ public class GhostArgue : MonoBehaviour
     [Tooltip("...and over this absolute RMS.")]
     [SerializeField] float minRms = 0.0001f; // brief 58: -80 dBFS (was 0.006 = -44 dBFS: the founder's voice peaks near -59 dBFS on this mic)
     [Tooltip("This much quiet ends the phrase.")]
-    [SerializeField] float endSilenceS = 0.65f; // brief 71: faster dialogue (was 1.0)
+    [SerializeField] float endSilenceS = 0.45f; // brief 79: faster dialogue again (was 0.65, brief 71 had cut 1.0 -> 0.65)
     [SerializeField] float minVoicedS = 0.25f;
     [SerializeField] float maxPhraseS = 8f;
     [SerializeField] float prerollS = 0.3f;
@@ -48,12 +48,12 @@ public class GhostArgue : MonoBehaviour
     [SerializeField] float rantS = 5f;
 
     [Header("The brain")]
-    [SerializeField] int maxTokens = 40;
+    [SerializeField] int maxTokens = 32; // brief 79: shorter replies arrive sooner (was 40)
     [SerializeField] float temperature = 0.85f;
     [Tooltip("The first spoken word never comes sooner than this after the phrase ends (the ghost thinks).")]
-    [SerializeField] float thinkBeatS = 0.25f; // brief 71: faster dialogue (was 0.5)
+    [SerializeField] float thinkBeatS = 0.15f; // brief 79: faster dialogue again (was 0.25, brief 71 had cut 0.5 -> 0.25)
     [Tooltip("This long with nobody talking and the ghost fills the void (random in the range).")]
-    [SerializeField] Vector2 silenceS = new Vector2(5f, 8f);
+    [SerializeField] Vector2 silenceS = new Vector2(3.5f, 5.5f); // brief 79: idle ghosts speak sooner (was 5-8 s)
     [Tooltip("Exchanges kept in the conversation (the persona prefix stays cached).")]
     [SerializeField] int historyTurns = 2;
 

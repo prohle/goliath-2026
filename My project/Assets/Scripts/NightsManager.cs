@@ -699,6 +699,13 @@ public class NightsManager : MonoBehaviour
     Transform[] ascChoir;     // ChoirOrbs, the rising double helix
     Material[] ascChoirMats;  // per orb (each fades its own life)
     float[] choirAngle, choirRadius, choirClimb;
+    // brief 79: the web's CENTERPIECE — the containment relic (octahedron core + 3 gyro rings + 6 crystal shards)
+    // the ascension orbits. The port skipped it ("no relic in the room"), which is why the cue felt empty.
+    Transform ascRelic, ascRelicCore;
+    Transform[] ascGyro;      // 3 torus rings (gold, gold, teal)
+    Transform[] ascShards;    // 6 crystal shards
+    Material ascRelicCoreMat, ascGyroGoldMat, ascGyroTealMat, ascShardMat;
+    const int Shards = 6;
 
     /// <summary>Alpha on the Arcane (or fallback) material without touching its tint.</summary>
     static void SetAlpha(Material m, float a)
@@ -758,12 +765,73 @@ public class NightsManager : MonoBehaviour
         return m;
     }
 
+    /// <summary>The web's OctahedronGeometry(r, detail 0): 6 verts, 8 triangles.</summary>
+    static Mesh OctaMesh(float r)
+    {
+        var m = new Mesh { name = "Asc Octa" };
+        var v = new Vector3[]
+        {
+            new Vector3(0f, r, 0f), new Vector3(0f, -r, 0f),
+            new Vector3(r, 0f, 0f), new Vector3(-r, 0f, 0f),
+            new Vector3(0f, 0f, r), new Vector3(0f, 0f, -r),
+        };
+        m.vertices = v;
+        m.triangles = new int[]
+        {
+            0, 2, 4, 0, 4, 3, 0, 3, 5, 0, 5, 2, // the top pyramid
+            1, 4, 2, 1, 3, 4, 1, 5, 3, 1, 2, 5, // the bottom pyramid
+        };
+        return m;
+    }
+
+    /// <summary>Brief 79: the web's containment relic (level-up.html's relicGroup): an octahedron core with three
+    /// gyro rings and six crystal shards orbiting above the player — the web's scales at 0.35 for the room (rings
+    /// 1.42/1.75/2.08 m -> 0.50/0.61/0.73 m; shards orbit 2.38 m -> 0.83 m; the group hangs at 2.25 m).</summary>
+    void BuildRelic()
+    {
+        if (ascRelic != null || factory == null) return;
+        Color gold = new Color(0.83f, 0.69f, 0.22f), teal = new Color(0.18f, 0.83f, 0.76f), shardC = new Color(0.37f, 0.92f, 0.83f);
+        ascRelicCoreMat = Arcane.Make(factory.UnlitMaterial, gold);
+        ascGyroGoldMat = Arcane.Make(factory.UnlitMaterial, gold);
+        ascGyroTealMat = Arcane.Make(factory.UnlitMaterial, teal);
+        ascShardMat = Arcane.Make(factory.UnlitMaterial, shardC);
+        ascRelic = new GameObject("Asc Relic").transform;
+        var core = new GameObject("Asc Relic Core");
+        core.transform.SetParent(ascRelic, false);
+        core.AddComponent<MeshFilter>().sharedMesh = OctaMesh(0.31f);
+        core.AddComponent<MeshRenderer>().sharedMaterial = ascRelicCoreMat;
+        ascRelicCore = core.transform;
+        float[] gyroR = { 0.50f, 0.61f, 0.73f };
+        ascGyro = new Transform[3];
+        for (int i = 0; i < 3; i++)
+        {
+            var go = new GameObject("Asc Gyro " + i);
+            go.transform.SetParent(ascRelic, false);
+            go.AddComponent<MeshFilter>().sharedMesh = RingMesh(gyroR[i] - 0.03f, gyroR[i] + 0.03f, 48);
+            go.AddComponent<MeshRenderer>().sharedMaterial = i == 2 ? ascGyroTealMat : ascGyroGoldMat;
+            ascGyro[i] = go.transform;
+        }
+        ascShards = new Transform[Shards];
+        Mesh shardMesh = OctaMesh(0.063f);
+        for (int i = 0; i < Shards; i++)
+        {
+            var go = new GameObject("Asc Shard " + i);
+            go.transform.SetParent(ascRelic, false);
+            go.transform.localScale = new Vector3(0.65f, 2.1f, 0.65f); // the web's shard stretch
+            go.AddComponent<MeshFilter>().sharedMesh = shardMesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = ascShardMat;
+            ascShards[i] = go.transform;
+        }
+        ascRelic.gameObject.SetActive(false);
+    }
+
     /// <summary>Built once: the head-anchored banner, the two light pillars, the three ring shockwaves and the
     /// 36-orb double-helix choir — brief 71: everything wears GOLIATH/Arcane (transparent, both faces), never the
     /// brief-69 opaque orb paint, so the pillars and rings fade like the web instead of popping.</summary>
     void BuildAscension()
     {
         if (ascBanner != null || juice == null) return;
+        BuildRelic(); // brief 79: the relic centerpiece rides with the cue
         Transform head = factory.HeadTransform;
         ascBanner = juice.MakeText("Ascension Banner", head, new Color(0.98f, 0.82f, 0.35f, 1f), TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
         ascBanner.outlineWidth = 0.2f;
@@ -850,6 +918,10 @@ public class NightsManager : MonoBehaviour
         var choirLife = new float[ChoirOrbs];
         var ringScale = new float[RingTint.Length];
         var ringAlpha = new float[RingTint.Length];
+        // brief 79: the relic's accumulators (spun at the web's own rates; shard angles offset like the web)
+        float coreRx = 0f, coreRy = 0f, g1x = 0f, g1y = 0f, g2y = 0f, g2z = 0f, g3x = 0f, g3z = 0f;
+        var shardAngle = new float[Shards];
+        for (int i = 0; i < Shards; i++) shardAngle[i] = i / (float)Shards * 2f * Mathf.PI;
         Debug.Log($"[GOLIATH nights] t={t0:F2}: THE ASCENSION — {title} (rank {RankRoman[tier - 1]} {RankTitle[tier - 1]})");
         // brief 77: the web's phase-1 bullet-time (state.timeDilation = 0.32 for the 0.65 s convergence) and the
         // 0.055 s hit-stop at the detonation — the two feel cues the banner alone was missing. A mid-ascension
@@ -929,6 +1001,38 @@ public class NightsManager : MonoBehaviour
             burst = Mathf.Max(0f, burst - dt * BurstDecay);
             // the pillars: ramp in through the convergence, ride the burst, fade out over the last 1.2 s
             float env = Mathf.Clamp01(Mathf.Min(t / ConvDur, (dur - t) / 1.2f));
+            // Brief 79: the web's containment relic — shrink through the convergence (web: 1.0 - p*0.45), snap back
+            // at the detonation; the core and gyro rings spin at the web's own rates (faster under the burst), the
+            // group bobs (web: sin(elapsed*2.2)*0.18 + b*0.45, halved for the room) above the player.
+            if (ascRelic != null)
+            {
+                if (!ascRelic.gameObject.activeSelf) ascRelic.gameObject.SetActive(true);
+                float cp = Mathf.Clamp01(t / ConvDur);
+                float relicScale = !detonated ? 1f - cp * 0.45f : 1f;
+                ascRelic.localScale = Vector3.one * relicScale;
+                ascRelic.position = new Vector3(head.x, floorY + 2.25f + Mathf.Sin(t * 2.2f) * 0.09f + burst * 0.22f, head.z);
+                coreRy += dt * (1.2f + burst * 4.5f) * Mathf.Rad2Deg;
+                coreRx += dt * 0.7f * Mathf.Rad2Deg;
+                ascRelicCore.localRotation = Quaternion.Euler(coreRx, coreRy, 0f);
+                g1x += dt * (1.1f + burst * 4.0f) * Mathf.Rad2Deg; g1y += dt * 0.6f * Mathf.Rad2Deg;
+                g2y -= dt * (1.3f + burst * 4.2f) * Mathf.Rad2Deg; g2z += dt * 0.8f * Mathf.Rad2Deg;
+                g3x -= dt * 0.9f * Mathf.Rad2Deg; g3z -= dt * (1.5f + burst * 4.5f) * Mathf.Rad2Deg;
+                ascGyro[0].localRotation = Quaternion.Euler(g1x, g1y, 0f);
+                ascGyro[1].localRotation = Quaternion.Euler(0f, g2y, g2z);
+                ascGyro[2].localRotation = Quaternion.Euler(g3x, 0f, g3z);
+                for (int i = 0; i < Shards; i++)
+                {
+                    shardAngle[i] += dt * (1.2f + burst * 2.5f);
+                    float sa = shardAngle[i];
+                    float yOff = i % 2 == 0 ? 0.12f : -0.12f;
+                    ascShards[i].localPosition = new Vector3(Mathf.Cos(sa) * 0.83f, yOff + Mathf.Sin(t * 3.5f + sa) * 0.075f, Mathf.Sin(sa) * 0.83f);
+                    ascShards[i].localRotation = Quaternion.Euler(0f, -sa * Mathf.Rad2Deg, 0f);
+                }
+                SetAlpha(ascRelicCoreMat, env);
+                SetAlpha(ascGyroGoldMat, env);
+                SetAlpha(ascGyroTealMat, env);
+                SetAlpha(ascShardMat, env);
+            }
             for (int i = 0; i < 2; i++)
             {
                 if (env <= 0.01f && burst <= 0f) { if (ascPillar[i].gameObject.activeSelf) ascPillar[i].gameObject.SetActive(false); continue; }
@@ -972,6 +1076,7 @@ public class NightsManager : MonoBehaviour
         for (int i = 0; i < ascRing.Length; i++) ascRing[i].gameObject.SetActive(false);
         for (int i = 0; i < ascChoir.Length; i++) ascChoir[i].gameObject.SetActive(false);
         for (int i = 0; i < ascPillar.Length; i++) ascPillar[i].gameObject.SetActive(false);
+        if (ascRelic != null && ascRelic.gameObject.activeSelf) ascRelic.gameObject.SetActive(false); // brief 79
         if (ringsOn || choirOn || pillarsOn)
             Debug.Log($"[GOLIATH nights] t={Time.unscaledTime:F2}: the ascension fades ({(pillarsOn ? "pillars" : "")}{(pillarsOn && ringsOn ? " + " : "")}{(ringsOn ? "rings" : "")}{((pillarsOn || ringsOn) && choirOn ? " + " : "")}{(choirOn ? "choir" : "")})");
     }

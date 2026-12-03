@@ -61,6 +61,7 @@ public class StoryMode : MonoBehaviour
     KillJuice juice;
     AudioSource narrator;
     TextMeshPro caption, title;
+    TextMeshPro skipLabel; // brief 79: the small SKIP affordance the founder asked for (pinch skips, now visibly)
     Vector3 captionBase; // brief 68: the crawl's jitter orbits this
     static readonly Color CaptionBone = new Color(0.93f, 0.9f, 0.82f);
     static readonly Color CaptionBlood = new Color(0.80f, 0.22f, 0.18f);
@@ -331,7 +332,18 @@ public class StoryMode : MonoBehaviour
         title.fontSizeMax = 12f; // 1.1 m letters at 5 m
         title.characterSpacing = 12f;
         title.text = "";
-        foreach (TextMeshPro t in new[] { caption, title })
+        // brief 79: the small SKIP button — bone-white, low-right of the caption, shown from the intro's first
+        // second (pinch anywhere still skips, brief 56; the label makes the affordance visible)
+        skipLabel = juice.MakeText("Story Skip", stage, new Color(0.93f, 0.9f, 0.82f, 0.85f), TextAlignmentOptions.Center, new Vector2(0.5f, 0f));
+        skipLabel.transform.localPosition = new Vector3(0.55f, -0.45f, 2.2f);
+        skipLabel.rectTransform.sizeDelta = new Vector2(0.42f, 0.1f);
+        skipLabel.enableAutoSizing = false;
+        skipLabel.fontSize = 0.07f;
+        skipLabel.fontStyle = FontStyles.Bold;
+        skipLabel.characterSpacing = 8f;
+        skipLabel.text = "SKIP ▸";
+        skipLabel.gameObject.SetActive(false);
+        foreach (TextMeshPro t in new[] { caption, title, skipLabel })
             if (t.fontMaterial != null) t.fontMaterial.renderQueue = 3110;
     }
 
@@ -378,10 +390,17 @@ public class StoryMode : MonoBehaviour
                 if (narrator != null) narrator.Stop(); // brief 56: a skip cuts the narrator (the old skip fired every remaining line at once)
                 if (caption != null) caption.text = "";
                 if (title != null && title.text != "GOLIATH") title.text = ""; // brief 63: the name stays even on a skip
+                if (skipLabel != null) skipLabel.gameObject.SetActive(false); // brief 79
                 Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: the intro is SKIPPED (both hands pinching, 1 s) after {Time.unscaledTime - introAt:F1} s");
             }
         }
         else pinchT = 0f;
+        // brief 79: the small SKIP affordance rides the intro's first second
+        if (skipLabel != null)
+        {
+            bool showSkip = beat == Beat.Intro && skippable && !skip && Time.unscaledTime > introAt + 1f;
+            if (showSkip != skipLabel.gameObject.activeSelf) skipLabel.gameObject.SetActive(showSkip);
+        }
         if (beat == Beat.Baron) BaronTick();
     }
 

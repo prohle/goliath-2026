@@ -1143,6 +1143,13 @@ public class Ghost : MonoBehaviour
             Vector3 bodyUpW = r0 * Vector3.up;
             if (Mathf.Abs(bodyUpW.y) < 0.5f && l.y > 0.3f * hgt && l.y < 0.7f * hgt)
                 l.y = (l.y >= 0.5f ? 0.78f : 0.22f) * hgt;
+            // Brief 79 (the founder, 3 Dec: "the holding of the ghost in hand is not at the neck or leg or hand
+            // area"): the seize snaps to the nearest ANATOMICAL grip — the neck (85%), the hand side (55%), or a
+            // leg (20%) — never the anonymous mid-bulk. The dangle already hangs the body from the seized point.
+            float share = Mathf.Clamp(l.y / hgt, 0f, 1f);
+            const float neck = 0.85f, handSide = 0.55f, leg = 0.20f;
+            float dn = Mathf.Abs(share - neck), dh = Mathf.Abs(share - handSide), dl = Mathf.Abs(share - leg);
+            l.y = (dn <= dh && dn <= dl ? neck : dh <= dl ? handSide : leg) * hgt;
             Vector2 rad = new Vector2(l.x, l.z);
             float maxR = 0.8f * VisualHalfWidth;
             if (rad.magnitude > maxR) rad = rad.normalized * maxR;

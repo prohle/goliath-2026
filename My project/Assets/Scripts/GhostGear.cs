@@ -413,6 +413,8 @@ public class GhostGear : MonoBehaviour
             Vector3 af = PlayFrame.Valid ? PlayFrame.Forward : head.forward;
             af.y = 0f;
             anchorFwd = af.sqrMagnitude > 1e-6f ? af.normalized : Vector3.forward;
+            Vector3 gright = Vector3.Cross(Vector3.up, anchorFwd);
+            garlicAt = cogAt + Vector3.down * 0.11f + gright * 0.02f; // brief 79: planted once; rim drags move the cog alone
             PlayFrame.Rederived -= OnRederived;
             PlayFrame.Rederived += OnRederived;
             Debug.Log($"[GOLIATH gear] the cog is anchored at hand height on the LEFT of the play frame ({CogAhead * 100f:F0} cm ahead, " +
@@ -429,6 +431,7 @@ public class GhostGear : MonoBehaviour
         Vector3 was = cogAt;
         cogAt = PlayFrame.Carry(cogAt);
         crossAt = PlayFrame.Carry(crossAt);
+        garlicAt = PlayFrame.Carry(garlicAt); // brief 79: the recenter carries the garlic's own spot too
         anchorFwd = Quaternion.Euler(0f, PlayFrame.CarryYawDeg, 0f) * anchorFwd;
         if (open && panel != null) panel.position += cogAt - was;
         if (cog != null) cog.position = cogAt;
@@ -445,12 +448,12 @@ public class GhostGear : MonoBehaviour
     public bool Anchored => placed;
     public Vector3 CogAt => cogAt;
 
-    /// <summary>Brief 58, the hand-level layout: the garlic's slot hangs under the cog on the LEFT (it follows the gear
-    /// when the player moves it); the cross's slot is on the RIGHT, at hand height, in the play frame.</summary>
+    /// <summary>Brief 79 (the founder, 3 Dec: "the gear location should be separated from the garlic and will not
+    /// move with the garlic"): the garlic's slot is planted ONCE beside the cog's anchor — a rim drag moves the
+    /// gear alone, never the garlic; both are repositioned independently (brief 68's drag/hold/pinch).</summary>
     public bool RackSlots(out Vector3 garlic, out Vector3 cross, out float yawDeg)
     {
-        Vector3 right = Vector3.Cross(Vector3.up, anchorFwd);
-        garlic = cogAt + Vector3.down * 0.11f + right * 0.02f;
+        garlic = garlicAt;
         cross = crossAt;
         yawDeg = Mathf.Atan2(anchorFwd.x, anchorFwd.z) * Mathf.Rad2Deg;
         return placed;
@@ -458,6 +461,8 @@ public class GhostGear : MonoBehaviour
 
     /// <summary>Brief 58: the cross rack's place, RIGHT, hand height (mirror of the cog, a little lower).</summary>
     Vector3 crossAt;
+    /// <summary>Brief 79: the garlic rack's own place, planted beside the cog at anchor time and never re-derived.</summary>
+    Vector3 garlicAt;
     public const float CrossAhead = 0.34f, CrossSide = 0.34f, CrossUp = -0.05f;
 
     void ToggleFromCog(Vector3 at, string who)
