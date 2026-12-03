@@ -158,7 +158,10 @@ public class NightsManager : MonoBehaviour
         narrator2d.spatialBlend = 0f;
         // brief 70 (the founder: "the voice is not scary enough, does not sound like ghosts, resonating"): the
         // narrator and the boss taunts that fall back to this 2D source resonate in the cathedral's stone too.
-        var narratorEcho = gameObject.AddComponent<AudioEchoFilter>();
+        // Brief 78: GET-OR-ADD — StoryMode's narrator echo lives on this same Game object; a duplicate
+        // AddComponent returns null and the NRE kills Start (whichever narrator starts second reuses the filter).
+        var narratorEcho = GetComponent<AudioEchoFilter>();
+        if (narratorEcho == null) narratorEcho = gameObject.AddComponent<AudioEchoFilter>();
         narratorEcho.delay = 220f;
         narratorEcho.decayRatio = 0.55f;
         narratorEcho.wetMix = 0.38f;
