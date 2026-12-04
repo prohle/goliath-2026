@@ -1181,7 +1181,7 @@ public class GhostArgue : MonoBehaviour
     {
         if (string.IsNullOrWhiteSpace(text)) return;
         t.Pending++;
-        float speed = 1f / Mathf.Clamp(t.Pitch, 0.72f, 1.45f); // played back at the creature's pitch: the tempo stays natural
+        float speed = 1f; // Speech plays at natural pitch; do not compensate for the removed pitch effect.
         ai.Speak(text, t.Sid, speed, (pcm, ms) =>
         {
             // Brief 60: only this epoch's sentences count (Interrupt zeroes Pending; a stale callback drove it to -1 and the
@@ -1195,6 +1195,10 @@ public class GhostArgue : MonoBehaviour
                 if (game != null) game.Telegraph($"{t.Name}'s voice broke — it still hears you. Try again.", 3f);
             }
             if (pcm == null || epoch != t.Epoch || !Alive(t)) return;
+            float peak = 0f;
+            for (int i = 0; i < pcm.Length; i++) peak = Mathf.Max(peak, Mathf.Abs(pcm[i]));
+            float gain = peak > 0.0001f ? Mathf.Min(3f, 0.9f / peak) : 1f;
+            for (int i = 0; i < pcm.Length; i++) pcm[i] *= gain;
             AudioClip clip = AudioClip.Create("Speech " + t.Name, pcm.Length, 1, ai.VoiceRate, false);
             clip.SetData(pcm, 0);
             t.Clips.Enqueue((clip, text, epoch, ms));

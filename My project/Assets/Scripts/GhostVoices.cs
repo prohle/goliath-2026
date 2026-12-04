@@ -254,6 +254,7 @@ public class GhostVoices : MonoBehaviour
         pick.Prio = SpeechPrio;
         pitch = 1f;
         pick.Src.pitch = pitch;
+        pick.Src.spatialBlend = 0.2f; // Keep direction without losing intelligibility to distance.
         pick.Src.volume = Mathf.Clamp01(SpeechGain * master);
         // Brief 81 (the founder: "the voice of the ghost is not clear"): Play dressed the TTS clip in the
         // full voice signature — the theme's throat lowpass (as deep as 850 Hz for the Buried Alive), the
@@ -702,6 +703,7 @@ public class GhostVoices : MonoBehaviour
         s.Echo.decayRatio = 0.45f + 0.2f * rev;
         s.Echo.wetMix = 0.28f + 0.22f * rev;
         s.Echo.dryMix = 1f;
+        s.Src.spatialBlend = 1f; // Restore full spatial sound when a dialogue slot returns to creature effects.
         s.Src.pitch = pitch;
         s.Src.volume = Mathf.Clamp01(KindGain[(int)kind] * master);
         s.Src.minDistance = KindNearM[(int)kind] * Mathf.Max(1f, roomK); // brief 36: a big room carries farther, a small one never quieter
@@ -714,6 +716,7 @@ public class GhostVoices : MonoBehaviour
 
     void Muffle(Slot s)
     {
+        if (s.Prio == SpeechPrio) { s.Lp.enabled = false; return; }
         float cut = s.G == null ? s.SigLowpassHz : s.G.Entombed ? 650f : s.G.Trapped ? 1600f : s.SigLowpassHz;
         s.Lp.enabled = cut < 20000f;
         s.Lp.cutoffFrequency = cut;

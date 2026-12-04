@@ -233,6 +233,8 @@ public class StoryMode : MonoBehaviour
             yield return null;
         }
         if (waitLogged) Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: the player is here: the opening begins");
+        var setup = GetComponent<ScanOffer>();
+        while (BootIntro && setup != null && !setup.SetupComplete) yield return null;
         openingDue = false;
         Begin(why, story);
     }
@@ -367,7 +369,7 @@ public class StoryMode : MonoBehaviour
         // liveness flag was set before the throw, so a flag-based watchdog stays blind). Don't track the
         // coroutine: track the OUTCOME. If the opening is owed, the player is here (head trackable, unpaused)
         // and no beat has started, force the opening directly. Begin() no-ops if a beat already began.
-        if (openingDue && beat == Beat.Off && factory != null && factory.HeadTransform != null && !GameManager.Paused
+        if ((!BootIntro || GetComponent<ScanOffer>() == null || GetComponent<ScanOffer>().SetupComplete) && openingDue && beat == Beat.Off && factory != null && factory.HeadTransform != null && !GameManager.Paused
             && Time.timeSinceLevelLoad > 3f && Time.unscaledTime - watchdogAt >= 3f)
         {
             watchdogAt = Time.unscaledTime;
