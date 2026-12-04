@@ -204,6 +204,11 @@ public class CombatDirector : MonoBehaviour
     public bool Request(Ghost g)
     {
         if (g == null || !g.Alive) return false;
+        var grasp = GetComponent<GhostGrab>();
+        if (grasp != null && g.Centre.y < grasp.AttackFloor) {
+            Return(g, "below the tracked hands");
+            return false;
+        }
         if (holders.Contains(g)) return true;
         if (!waitingSince.ContainsKey(g))
         {
@@ -255,6 +260,8 @@ public class CombatDirector : MonoBehaviour
             float since = waitingSince.TryGetValue(g, out float s) ? s : Time.time;
             Unqueue(g);
             if (g == null || !Eligible(g)) continue;
+            var grasp = GetComponent<GhostGrab>();
+            if (grasp != null && g.Centre.y < grasp.AttackFloor) continue;
             holders.Add(g);
             grantedAt[g] = Time.time;
             grants++;
@@ -273,6 +280,8 @@ public class CombatDirector : MonoBehaviour
             Ghost g = holders[i];
             string why = g == null ? "gone" : !g.Alive ? "death" : g.Held ? "blocked: grabbed" : g.Trapped ? "blocked: trapped"
                 : g.Entombed ? "blocked: swallowed" : g.Repelled ? "banished by a ward" : g.Riding ? "blocked: on a palm" : null;
+            var grasp = GetComponent<GhostGrab>();
+            if (why == null && grasp != null && g.Centre.y < grasp.AttackFloor) why = "below the tracked hands";
             if (why == null && grantedAt.TryGetValue(g, out float at) && now - at > tokenTimeoutS)
             {
                 why = $"timed out ({tokenTimeoutS:F0} s without an attack)";

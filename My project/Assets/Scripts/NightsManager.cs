@@ -393,7 +393,11 @@ public class NightsManager : MonoBehaviour
         }
         encounters++;
         Debug.Log($"[GOLIATH nights] t={Time.unscaledTime:F2}: NIGHT {night}: encounter {encounters}/{encountersPerNight} cleared ({s})");
-        if (encounters < encountersPerNight) return;
+        if (encounters < encountersPerNight) {
+            game.Telegraph($"ASSAULT CLEARED — {encounters}/{encountersPerNight}", 5f);
+            StartCoroutine(Ascension("ASSAULT CLEARED", night, $"{encountersPerNight - encounters} ASSAULTS TO SEAL THE NIGHT"));
+            return;
+        }
         if (BossFor.ContainsKey(night))
         {
             awaitingBoss = true;

@@ -668,6 +668,12 @@ public class Spells : MonoBehaviour
             Vector3 gp = g.transform.position;
             if (gp.y < yMin || gp.y > yMax) continue;
             float dx = gp.x - tPos.x, dz = gp.z - tPos.z;
+            Vector3 funnelContact = new Vector3(tPos.x, Mathf.Clamp(g.Centre.y, tPos.y, tPos.y + H), tPos.z);
+            if (g.DistanceTo(funnelContact) <= rTop) {
+                batch.Clear(); batch.Add(g);
+                tKills += KillBatch("tornado", batch, true, 0.3f);
+                continue;
+            }
             if (dx * dx + dz * dz > suck * suck || IsCaught(g)) continue;
             if (g.Smug) g.CrackSmug("tornado");
             float pop = tPendingPop > now + 0.2f ? tPendingPop : now + popDelayS;
@@ -882,7 +888,11 @@ public class Spells : MonoBehaviour
             {
                 Ghost g = live[i];
                 if (g == null || !g.Alive || g.Held) continue;
-                if (g.DistanceTo(at) <= 0.1f) { why = "ghost " + g.name; break; }
+                if (g.DistanceTo(at) <= 0.1f) {
+                    batch.Clear(); batch.Add(g);
+                    gKills += KillBatch("galaxy", batch, true, 0.3f);
+                    why = "ghost " + g.name; break;
+                }
             }
         }
         if (why == null && gAge >= galaxyLifeS) why = "its own life running out";

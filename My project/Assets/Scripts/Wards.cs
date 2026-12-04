@@ -133,10 +133,17 @@ public class Wards : MonoBehaviour
     }
 
     /// <summary>The rack's two slots: under the gear (GhostGear.RackSlots), else where Home put the first pair.</summary>
+    bool rackAnchored;
+    Vector3 fixedGarlic, fixedCross;
+    float fixedRackYaw;
     bool Rack(out Vector3 garlic, out Vector3 cross, out float yaw)
     {
         GhostGear gear = GhostGear.Instance;
-        if (gear != null && gear.RackSlots(out garlic, out cross, out yaw)) return true;
+        if (rackAnchored) { garlic=fixedGarlic; cross=fixedCross; yaw=fixedRackYaw; return true; }
+        if (gear != null && gear.Anchored && !StoryMode.Opening && gear.RackSlots(out garlic, out cross, out yaw)) {
+            fixedGarlic=garlic; fixedCross=cross; fixedRackYaw=yaw; rackAnchored=true;
+            return true;
+        }
         garlic = cross = default;
         yaw = 0f;
         return false;

@@ -252,6 +252,7 @@ public class GhostVoices : MonoBehaviour
         }
         Play(pick, g, VoiceKind.Scream, 0, clip, now);
         pick.Prio = SpeechPrio;
+        pitch = 1f;
         pick.Src.pitch = pitch;
         pick.Src.volume = Mathf.Clamp01(SpeechGain * master);
         // Brief 81 (the founder: "the voice of the ghost is not clear"): Play dressed the TTS clip in the
@@ -268,7 +269,7 @@ public class GhostVoices : MonoBehaviour
         pick.Rasp.enabled = false;
         pick.Rasp.distortionLevel = 0f;
         pick.Wobble.enabled = false;
-        pick.Echo.enabled = true;
+        pick.Echo.enabled = false;
         pick.Echo.delay = 190f;      // the cathedral's stone, tight enough not to double the words
         pick.Echo.decayRatio = 0.4f;
         pick.Echo.wetMix = 0.22f;    // resonant, never soupy

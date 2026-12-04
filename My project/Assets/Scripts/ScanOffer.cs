@@ -90,6 +90,20 @@ public class ScanOffer : MonoBehaviour
         Debug.Log("[GOLIATH scan] offer up (head-anchored, beside the play field): it never blocks play");
     }
 
+    float nextMicCheck;
+    bool systemMicMuted;
+    void CheckMicrophone(float now) {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        if (now < nextMicCheck) return;
+        nextMicCheck = now + 2f;
+        try {
+            using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+            using (var activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
+            using (var audio = activity.Call<AndroidJavaObject>("getSystemService", "audio"))
+                systemMicMuted = audio.Call<bool>("isMicrophoneMute");
+        } catch (System.Exception e) { Debug.LogWarning("[GOLIATH setup] Microphone check: " + e.Message); }
+#endif
+    }
     const string Hint = "\n<size=80%>Quick scan: floor + nearest furniture (~1 min) is enough - stop whenever you like.</size>";
 
     void Offer(float now)
@@ -124,6 +138,13 @@ public class ScanOffer : MonoBehaviour
             string got = room.Ready ? $"Room read: {room.WallCount} walls, {room.ObstacleCount} furniture - playing" : "Reading the room - playing meanwhile";
             if (text.text != got) text.text = got;
             Place(true);
+            return;
+        }
+        CheckMicrophone(now);
+        if (systemMicMuted) {
+            text.text = "MICROPHONE MUTED\nEnable the Quest microphone to talk to ghosts.\nPinch the cog to scan your room.";
+            Place(false);
+            shownAt = now; foldedAt = now;
             return;
         }
         if (chosen) return;

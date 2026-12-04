@@ -181,7 +181,7 @@ public class RealHands : MonoBehaviour
             // last valid frame, which is exactly right for a held grip). Only a genuinely lost hand
             // (hand behind the back, headset off) is hidden after the grace.
             if (!h.HaveApplied || h.Applied != Look || h.Skin == null || h.Hand == null) continue;
-            if (h.Hand.IsDataValid) h.LastValid = Time.unscaledTime;
+            if (h.Hand.IsDataValid || h.Hand.IsTracked) h.LastValid = Time.unscaledTime;
             bool show = Time.unscaledTime - h.LastValid < HideGraceS;
             if (h.Skin.enabled != show) h.Skin.enabled = show;
         }

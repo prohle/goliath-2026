@@ -153,6 +153,7 @@ public class GhostGrab : MonoBehaviour
 
     class HandState
     {
+        public float LastTrackedAt = -100f;
         public OVRHand Hand;
         public OVRSkeleton Skeleton;
         public Transform Thumb;
@@ -246,6 +247,10 @@ public class GhostGrab : MonoBehaviour
 
     void Awake()
     {
+        grabStrength = Mathf.Min(grabStrength, 0.65f);
+        proximityPinchM = Mathf.Max(proximityPinchM, 0.028f);
+        grabReachM = Mathf.Max(grabReachM, 0.05f);
+        assistWindowS = Mathf.Max(assistWindowS, 0.6f);
         factory = GetComponent<GhostFactory>();
         juice = GetComponent<KillJuice>();
         recognizer = GetComponent<FlickRecognizer>();
@@ -384,6 +389,14 @@ public class GhostGrab : MonoBehaviour
     }
 
     /// <summary>Brief 35, HandSmash: this hand is holding a ghost or a ward (a carry never slaps).</summary>
+    public float AttackFloor {
+        get {
+            float level = factory.HeadWorld.y - 0.45f;
+            foreach (var h in hands)
+                if (h.Hand != null && h.Hand.IsTracked && h.Index != null) level = Mathf.Max(level, h.Index.position.y);
+            return level;
+        }
+    }
     public bool Holding(OVRHand hand)
     {
         for (int i = 0; i < hands.Count; i++)
@@ -404,6 +417,8 @@ public class GhostGrab : MonoBehaviour
     {
         bool ok = h.Thumb != null && h.Index != null && h.Hand != null && h.Hand.IsTracked && !GoliathSettings.SoakIsolate;
         if (h.Held != null && !h.Held.Alive) Detach(h);
+        if (ok) h.LastTrackedAt = Time.unscaledTime;
+        if (!ok && h.Held != null && !GameManager.Paused && Time.unscaledTime - h.LastTrackedAt < 1.6f) return;
         if (!ok)
         {
             if (h.Held != null) Let(h, Vector3.zero); // tracking lost: it drops, unhurt
@@ -615,7 +630,7 @@ public class GhostGrab : MonoBehaviour
             return;
         }
         bool second = g.Held; // Nearest only offers a held ghost when the other hand holds it
-        if (g.Flickering)
+        if (g.Smug)
         {
             // Brief 29: caught in the flinch: the armour cracks, it deflates to bite size in your fingers
             g.CrackSmug("grabbed while it flinched");
@@ -967,7 +982,7 @@ public class GhostGrab : MonoBehaviour
         if (g == null || !g.Alive) yield break;
         var h = new HandState();
         Vector3 at = g.Centre;
-        if (g.Flickering)
+        if (g.Smug)
         {
             g.CrackSmug("grabbed while it flinched (soak)");
             if (factory.Roast != null) factory.Roast.CalledOut(g);
@@ -1280,7 +1295,7 @@ public class GhostGrab : MonoBehaviour
             if ((g.transform.position - p).sqrMagnitude > reach * reach) continue;
             float d = g.DistanceTo(p);
             if (d > AssistM(g)) continue;
-            if (g.Smug && !g.Flickering)
+            if (g.Smug && !g.Flickering && d > grabReachM)
             {
                 // brief 29: intangible: never taken, only whiffed through
                 if (d <= GrabRadiusM + 0.01f && d < smugD)

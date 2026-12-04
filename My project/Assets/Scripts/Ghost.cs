@@ -1149,6 +1149,9 @@ public class Ghost : MonoBehaviour
             // pinched (clamped inside the body): take it by a leg and it hangs from that leg, by the hand side it
             // hangs from the hand, by the neck from the neck — the dangle already hangs it from the seized point.
             l.y = Mathf.Clamp(l.y, 0.06f * hgt, 0.94f * hgt);
+            // Assist the grip onto a readable collar or limb instead of the face.
+            if (l.y > 0.72f * hgt) l.y = 0.76f * hgt;
+            else if (l.y < 0.38f * hgt) l.y = 0.24f * hgt;
             Vector2 rad = new Vector2(l.x, l.z);
             float maxR = 0.8f * VisualHalfWidth;
             if (rad.magnitude > maxR) rad = rad.normalized * maxR;
