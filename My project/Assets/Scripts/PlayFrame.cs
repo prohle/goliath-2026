@@ -61,14 +61,7 @@ public static class PlayFrame
     {
         get
         {
-            // Brief 60: use the CURRENT head height for seated/standing flexibility, not the cached eyeTs
-            Transform head = TS != null ? TS.Find("CenterEyeAnchor") : null;
-            if (head == null)
-            {
-                var cam = Camera.main;
-                head = cam != null ? cam.transform : null;
-            }
-            float eyeY = head != null ? head.position.y : Origin.y;
+            float eyeY = Origin.y;
             float y = eyeY - HandDropM;
             return floorOrigin ? Mathf.Max(y, FloorY + MinHandOverFloorM) : y;
         }
@@ -163,32 +156,7 @@ public static class PlayFrame
             if (cam == null) return;
             Transform head = cam.transform;
             float now = Time.realtimeSinceStartup;
-            if (Valid && !recenterPending)
-            {
-                // Brief 60 (the founder, seated: "too high off the floor ... the garlic is not on my left"): the frame was
-                // derived once, at boot, from whatever pose the head had then. It now follows the player's ACTUAL pose:
-                // the headset put back on, the head settled 25 cm higher or lower (sat down / stood up) for 3 s, or
-                // facing 55 deg away from the reference for 6 s re-derive it, and the layout is carried with it.
-                bool worn = OVRManager.instance == null || OVRManager.instance.isUserPresent;
-                if (!worn) { wasOff = true; driftSince = -1f; return; }
-                Transform ts = TS;
-                Vector3 e = ts != null ? ts.InverseTransformPoint(head.position) : head.position;
-                Vector3 hf = ts != null ? ts.InverseTransformDirection(head.forward) : head.forward;
-                hf.y = 0f;
-                float yaw = hf.sqrMagnitude > 0.05f ? Vector3.Angle(hf, fwdTs) : 0f;
-                string why = wasOff ? "the headset was put back on" : null;
-                if (why == null && Mathf.Abs(e.y - eyeTs.y) > 0.25f) why = $"the head settled {(e.y - eyeTs.y) * 100f:+0;-0} cm (sat down or stood up)";
-                if (why == null && yaw > 55f) why = $"the player faces {yaw:F0} deg from the layout";
-                if (why == null) { driftSince = -1f; return; }
-                if (driftSince < 0f) driftSince = now;
-                if (now - driftSince >= (wasOff ? 1.5f : why.StartsWith("the head") ? 3f : 6f))
-                {
-                    driftSince = -1f;
-                    wasOff = false;
-                    Derive(head, why);
-                }
-                return;
-            }
+            if (Valid) return;
             bool tracked = OVRPlugin.GetNodePositionTracked(OVRPlugin.Node.Head) && OVRPlugin.GetNodeOrientationTracked(OVRPlugin.Node.Head);
             bool present = OVRManager.instance == null || OVRManager.instance.isUserPresent;
             Transform s = TS;

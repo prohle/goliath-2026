@@ -567,7 +567,7 @@ public class GhostFactory : MonoBehaviour
     public Material VertexMaterial => vertexShared;
     public Material VoidMaterial => voidShared;
     /// <summary>The walking floor: the scene's floor plane when read, else the tracking floor (0).</summary>
-    public float FloorY => room != null && room.Ready ? room.FloorY : 0f;
+    public float FloorY => PlayFrame.Valid ? Mathf.Max(room != null && room.Ready ? room.FloorY : 0f, PlayFrame.HandY - 0.05f) : room != null && room.Ready ? room.FloorY : 0f;
     public float MaterialiseMs => materialiseMs;
     public float ProbeIntervalS => probeIntervalS;
     public float GroundProbeS => groundProbeS;
@@ -601,7 +601,7 @@ public class GhostFactory : MonoBehaviour
     public float GroundBelow(Vector3 from)
     {
         return Physics.Raycast(from, Vector3.down, out RaycastHit hit, 10f, RoomScene.Mask, QueryTriggerInteraction.Ignore)
-            ? hit.point.y
+            ? Mathf.Max(hit.point.y, FloorY)
             : FloorY;
     }
 
@@ -611,6 +611,7 @@ public class GhostFactory : MonoBehaviour
     {
         if (Physics.Raycast(from, Vector3.down, out RaycastHit hit, 10f, RoomScene.Mask, QueryTriggerInteraction.Ignore))
         {
+            if (hit.point.y < FloorY) return new RoomSurface { Kind = SurfaceKind.Walkable, Normal = Vector3.up, Point = new Vector3(from.x, FloorY, from.z) };
             if (room != null) return room.Classify(hit);
             return new RoomSurface { Kind = hit.normal.y > RoomScene.WalkDot ? SurfaceKind.Walkable : SurfaceKind.Obstacle,
                                      Normal = hit.normal, Point = hit.point };

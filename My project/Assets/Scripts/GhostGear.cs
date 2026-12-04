@@ -402,7 +402,7 @@ public class GhostGear : MonoBehaviour
         return head.position + fwd * CogAnchorOffset.x - right * CogAnchorOffset.y + Vector3.down * CogAnchorOffset.z;
     }
 
-    const float CogAhead = 0.36f, CogSide = 0.30f, CogUp = 0.06f;
+    const float CogAhead = 0.36f, CogSide = 0.18f, CogUp = 0.06f;
 
     void PlaceCog(Transform head)
     {
@@ -415,7 +415,7 @@ public class GhostGear : MonoBehaviour
             af.y = 0f;
             anchorFwd = af.sqrMagnitude > 1e-6f ? af.normalized : Vector3.forward;
             Vector3 gright = Vector3.Cross(Vector3.up, anchorFwd);
-            garlicAt = cogAt + Vector3.down * 0.11f + gright * 0.02f; // brief 79: planted once; rim drags move the cog alone
+            garlicAt = PlayFrame.Valid ? PlayFrame.At(0.34f, -0.34f, -0.05f) : cogAt - gright * 0.16f + Vector3.down * 0.11f; // brief 79: planted once; rim drags move the cog alone
             PlayFrame.Rederived -= OnRederived;
             PlayFrame.Rederived += OnRederived;
             Debug.Log($"[GOLIATH gear] the cog is anchored at hand height on the LEFT of the play frame ({CogAhead * 100f:F0} cm ahead, " +

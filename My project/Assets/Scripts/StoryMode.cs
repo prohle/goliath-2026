@@ -335,13 +335,13 @@ public class StoryMode : MonoBehaviour
         // brief 79: the small SKIP button — bone-white, low-right of the caption, shown from the intro's first
         // second (pinch anywhere still skips, brief 56; the label makes the affordance visible)
         skipLabel = juice.MakeText("Story Skip", stage, new Color(0.93f, 0.9f, 0.82f, 0.85f), TextAlignmentOptions.Center, new Vector2(0.5f, 0f));
-        skipLabel.transform.localPosition = new Vector3(0.55f, -0.45f, 2.2f);
+        skipLabel.transform.localPosition = new Vector3(0.40f, -0.28f, 0.48f);
         skipLabel.rectTransform.sizeDelta = new Vector2(0.42f, 0.1f);
         skipLabel.enableAutoSizing = false;
-        skipLabel.fontSize = 0.07f;
+        skipLabel.fontSize = 0.025f;
         skipLabel.fontStyle = FontStyles.Bold;
         skipLabel.characterSpacing = 8f;
-        skipLabel.text = "SKIP ▸";
+        skipLabel.text = "SKIP INTRO\nCONTINUE SAVED NIGHT";
         skipLabel.gameObject.SetActive(false);
         foreach (TextMeshPro t in new[] { caption, title, skipLabel })
             if (t.fontMaterial != null) t.fontMaterial.renderQueue = 3110;
@@ -381,10 +381,10 @@ public class StoryMode : MonoBehaviour
             float cyc = (Time.unscaledTime % 4f) / 4f;
             bloodQuad.transform.localPosition = bloodBase + Vector3.down * (0.15f * Mathf.SmoothStep(0f, 1f, cyc));
         }
-        if (beat == Beat.Intro && skippable && Time.unscaledTime > introAt + 1f && Pinching())
+        if (beat == Beat.Intro && skippable && Time.unscaledTime > introAt + 1f && (Pinching() || TouchingSkip()))
         {
             pinchT += Time.unscaledDeltaTime;
-            if (pinchT > 1.0f && !skip)
+            if (pinchT > 0.4f && !skip)
             {
                 skip = true;
                 if (narrator != null) narrator.Stop(); // brief 56: a skip cuts the narrator (the old skip fired every remaining line at once)
@@ -402,6 +402,20 @@ public class StoryMode : MonoBehaviour
             if (showSkip != skipLabel.gameObject.activeSelf) skipLabel.gameObject.SetActive(showSkip);
         }
         if (beat == Beat.Baron) BaronTick();
+    }
+
+    OVRSkeleton[] skipHands;
+    bool TouchingSkip() {
+        if (skipLabel == null || !skipLabel.gameObject.activeSelf) return false;
+        if (skipHands == null || skipHands.Length == 0) skipHands = FindObjectsByType<OVRSkeleton>(FindObjectsSortMode.None);
+        foreach (var skeleton in skipHands) {
+            if (skeleton == null || !skeleton.IsDataValid) continue;
+            Transform tip = HandBones.IndexTip(skeleton);
+            if (tip == null) continue;
+            Vector3 local = skipLabel.transform.InverseTransformPoint(tip.position);
+            if (Mathf.Abs(local.x) < 0.21f && local.y >= 0f && local.y < 0.10f && Mathf.Abs(local.z) < 0.035f) return true;
+        }
+        return false;
     }
 
     bool Pinching()
