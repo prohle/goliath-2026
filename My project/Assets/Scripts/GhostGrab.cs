@@ -811,7 +811,7 @@ public class GhostGrab : MonoBehaviour
                 return;
             }
         }
-        if (h.Bubble != null && h.Bubble.gameObject.activeSelf) Speak(h);
+        if (h.Bubble != null) Speak(h);
     }
 
     /// <summary>
@@ -2225,15 +2225,16 @@ public class GhostGrab : MonoBehaviour
             h.Bubble.outlineColor = new Color32(0, 0, 0, 255);
         }
         h.Bubble.text = line;
-        // Brief 71: the founder hears the ghost, never reads it — the bubble still carries the line for the
-        // voice machinery (BubbleText reads it at the lift) but it never draws (no text on top of the ghost).
-        h.Bubble.gameObject.SetActive(false);
+        // Captions and spoken dialogue share the same text; visibility never gates the voice pipeline.
+        h.Bubble.gameObject.SetActive(GoliathSettings.GhostCaptions);
+        Speak(h);
     }
 
     /// <summary>Keep the bubble over the held ghost, facing the eye; the next "held" line every lineEveryS.</summary>
     void Speak(HandState h)
     {
         if (h.Bubble == null || h.Held == null) return;
+        h.Bubble.gameObject.SetActive(GoliathSettings.GhostCaptions);
         float now = Time.unscaledTime;
         float talk = GoliathSettings.Talkative; // brief 48: the gear's HOW TALKATIVE (0 silent .. 2 chatty)
         bool aiOwns = argue != null && argue.Owns(h.Held);

@@ -81,7 +81,14 @@ public class ScanOffer : MonoBehaviour
         if (settingsDue < 0f) settingsDue = now + 2.5f;
         if (now < settingsDue) return;
         settingsPrompted = true; // Once per launch: cancelling must never create a settings loop.
+        OpenAudioSettings();
+    }
+
+    /// <summary>Startup and the gear share the user's system microphone controls.</summary>
+    public void OpenAudioSettings()
+    {
 #if UNITY_ANDROID && !UNITY_EDITOR
+        bool micAllowed = UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Microphone);
         try {
             using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
             using (var activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
@@ -93,7 +100,7 @@ public class ScanOffer : MonoBehaviour
                 using (intent.Call<AndroidJavaObject>("putExtra", "uri", micAllowed ? "" : "/applications?package=" + Application.identifier)) { }
                 activity.Call("startActivity", intent);
             }
-            Debug.Log("[GOLIATH setup] detected audio issue: opened Quest settings automatically");
+            Debug.Log("[GOLIATH setup] opened Quest audio/microphone settings");
         } catch (System.Exception e) { Debug.LogWarning("[GOLIATH setup] settings could not open: " + e.Message); }
 #endif
     }

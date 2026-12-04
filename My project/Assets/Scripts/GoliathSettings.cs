@@ -7,6 +7,15 @@ public static class GoliathSettings
 {
     public const float TalkativeMax = 2f;
     public static float Talkative = 1f;
+    const string CaptionsKey = "goliath_ghost_captions";
+    public static bool GhostCaptions { get; private set; } = UnityEngine.PlayerPrefs.GetInt(CaptionsKey, 1) != 0;
+
+    public static void SetGhostCaptions(bool enabled)
+    {
+        GhostCaptions = enabled;
+        UnityEngine.PlayerPrefs.SetInt(CaptionsKey, enabled ? 1 : 0);
+        UnityEngine.PlayerPrefs.Save();
+    }
     /// <summary>Brief 48: the batch soak's synthetic hands run alone: the tracked hands are ignored by the gear, the
     /// spells and the grab (on the first batch soak a person's hands in front of the parked headset closed the gear's
     /// panel mid-soak, moved the gear and stole a magnet target).</summary>

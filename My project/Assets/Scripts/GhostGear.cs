@@ -112,7 +112,7 @@ public class GhostGear : MonoBehaviour
     Material cogMat;
     Texture2D ringTex;
     Ctl cSize, cSpeed, cTalk, cScan, cMR, cWorld, cReal, cGhost, cOff, cStory;
-    Ctl cMaster, cMusic, cVoices, cExit; // brief 57: the VOLUME section; brief 69: EXIT under it
+    Ctl cMaster, cMusic, cVoices, cExit, cCaptions;
     const float VolX = 0.335f;    // the VOLUME board's centre, to the right of the main board
     /// <summary>Brief 69: EXIT is armed at this time; a second press within three seconds quits.</summary>
     float exitArmAt = -1f;
@@ -244,15 +244,20 @@ public class GhostGear : MonoBehaviour
         cMaster = AddSlider("Master volume", "MASTER {0:0}%", 0.078f, () => GoliathAudio.Master, t => GoliathAudio.SetMaster(t, "the gear's MASTER slider"), VolX);
         cMusic = AddSlider("Music volume", "MUSIC {0:0}%", 0.026f, () => GoliathAudio.Music, t => GoliathAudio.SetMusic(t, "the gear's MUSIC slider"), VolX);
         cVoices = AddSlider("Voices volume", "VOICES {0:0}%", -0.026f, () => GoliathAudio.Voices, t => GoliathAudio.SetVoices(t, "the gear's VOICES slider"), VolX);
-        volNote = juice.MakeText("Gear Volume Note", panel, HelpInk, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
-        OnTop(volNote);
-        volNote.transform.localPosition = new Vector3(VolX, -0.078f, -0.004f);
-        volNote.rectTransform.sizeDelta = new Vector2(0.3f, 0.04f);
-        volNote.textWrappingMode = TextWrappingModes.Normal;
-        volNote.text = "silent? raise the headset's own volume";
+        cCaptions = AddButton("Ghost dialogue captions", GoliathSettings.GhostCaptions ? "DIALOGUE ON" : "DIALOGUE OFF", VolX, -0.078f, 0.14f, () =>
+        {
+            GoliathSettings.SetGhostCaptions(!GoliathSettings.GhostCaptions);
+            cCaptions.Label.text = GoliathSettings.GhostCaptions ? "DIALOGUE ON" : "DIALOGUE OFF";
+        });
+        cCaptions.IsOn = () => GoliathSettings.GhostCaptions;
+        AddButton("Microphone settings", "MIC SETUP", VolX - 0.075f, -0.145f, 0.066f, () =>
+        {
+            var setup = GetComponent<ScanOffer>();
+            if (setup != null) setup.OpenAudioSettings();
+        });
         // Brief 69: EXIT (the founder: "ensure on the gear user can exit the game option is available").
         // Two presses: the first arms it (SURE?), the second within three seconds quits.
-        cExit = AddButton("Exit game", "EXIT", VolX, -0.145f, 0.066f, () => DoExit());
+        cExit = AddButton("Exit game", "EXIT", VolX + 0.075f, -0.145f, 0.066f, () => DoExit());
 
         // Brief 51: the help card over the panel: the kill menu, always there when the gear is open
         GameObject hb = GameObject.CreatePrimitive(PrimitiveType.Cube);
