@@ -183,7 +183,9 @@ Shader "GOLIATH/World"
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 if (_Mode > 3.5 && _Mode < 4.5)
                 {
-                    clip(HoldDist(i.positionWS) - 0.02);
+                    // brief 80: a tight 8 mm lip — the skin yields only where the pinch actually closes on the ghost;
+                    // the founder's hand must never vanish at the hold (it used to take a 2 cm margin round a 12 cm box)
+                    clip(HoldDist(i.positionWS) - 0.008);
                     half3 n = normalize(i.normalWS);
                     half3 view = GetWorldSpaceNormalizeViewDir(i.positionWS);
                     half3 key = normalize(half3(0.35, 0.85, 0.4));

@@ -1168,10 +1168,11 @@ public class GhostGrab : MonoBehaviour
         // Brief 79 (the founder, 3 Dec: "when the ghost in hands, the hand are disappearing"): the yield box was
         // the held ghost's WHOLE renderer bounds (+ the handful) — a ghost half a hand's size put the entire glove
         // within the no-glove zone and the hand vanished at the hold. The glove only needs to yield where the
-        // fingers actually close on the body: a 12 cm box at the pinch midpoint. The rest of the glove stays drawn.
+        // fingers actually close on the body. Brief 80 tightens it further: the ghost dangles BELOW the pinch, so
+        // only a 7 cm box at the pinch midpoint yields — the hand is drawn whole at every hold.
         Vector3 c = h.Mid;
         if (c.sqrMagnitude < 1e-8f) c = g.Centre;
-        const float e = 0.06f; // ±6 cm: the fist's volume, not the ghost's
+        const float e = 0.035f; // ±3.5 cm: where the pinch closes on the seized point, not the ghost's bulk
         Vector3 lo = c - Vector3.one * e, hi = c + Vector3.one * e;
         Shader.SetGlobalVector(HoldMinIds[slot], new Vector4(lo.x, lo.y, lo.z, 1f));
         Shader.SetGlobalVector(HoldMaxIds[slot], new Vector4(hi.x, hi.y, hi.z, 0f));
@@ -1179,7 +1180,7 @@ public class GhostGrab : MonoBehaviour
         {
             yieldLogged++;
             Debug.Log($"[GOLIATH glove] {Side(h)} t={Time.unscaledTime:F2}: the glove yields round the grip on {g.name}{(h.Handful.Count > 0 ? " + " + h.Handful.Count : "")}: " +
-                      $"a 12 cm box at the pinch, no glove within 2 cm of it, faded back in by 4.5 cm (brief 79: the hand stays drawn)");
+                      $"a 7 cm box at the pinch with a tight lip (brief 80: the hand stays drawn whole, the ghost dangles below it)");
         }
         return true;
     }

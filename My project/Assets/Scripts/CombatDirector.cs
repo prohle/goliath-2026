@@ -92,8 +92,8 @@ public class CombatDirector : MonoBehaviour
     public enum Scene { Troop, Swarm, Volley, SmugDuel, Breather, Ambush, Baron }
 
     [Header("Brief 53: the scenes (never random scatter)")]
-    [SerializeField] int troopMin = 8;
-    [SerializeField] int troopMax = 12;
+    [SerializeField] int troopMin = 6; // brief 80: was 8 — the founder never reached a night clear; a tighter column keeps the pace
+    [SerializeField] int troopMax = 10; // brief 80: was 12
     [SerializeField] float troopSpeedMps = 0.3f;
     [Tooltip("The column halts this far from the player (horizontal metres), then the ranks break.")]
     [SerializeField] float troopHaltM = 1.3f;
@@ -438,6 +438,12 @@ public class CombatDirector : MonoBehaviour
     {
         if (sceneT < 3f) return false;
         if (sceneT >= sceneMaxS) return true;
+        // Brief 80 (the founder never sees the level-up: no night ever cleared in the soak): the quota is
+        // a KILL count, not a death toll — banish that many of the cast and the scene is done, whatever
+        // is still standing. Before this, every spawned ghost had to be dead first, so a few shy
+        // survivors stalled the scene for its full timeout and no night ever ended (log evidence:
+        // 286k lines, zero SceneEnded, encounter 1 stuck in Crossfire with 10 alive).
+        if (sceneSpawned > 0 && encounterKills >= sceneQuota) return true;
         if (Show == Scene.Troop) return troop == null || (troop.Broken && troop.Alive == 0) || (troop.Attempted >= troop.Count && troop.Alive == 0);
         if (sceneSpawned < sceneQuota) return false;
         foreach (Ghost g in sceneGhosts) if (g != null && g.Alive) return false;

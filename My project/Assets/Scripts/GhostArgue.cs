@@ -93,6 +93,11 @@ public class GhostArgue : MonoBehaviour
         public float PrefixMs;
         public readonly List<string> History = new List<string>(); // ChatML user/assistant pairs, oldest first
         public string LastUser = "", LastLine = "";
+        // Brief 80 (the founder: "the ghosts do not repeat text, llm should work for them randomly"): the last
+        // few lines it said — a reply that matches ANY of them (not just the one before) is asked again, once,
+        // with a "say something new" nudge and a hotter temperature; only a second repeat falls to the corpus.
+        public readonly List<string> Recent = new List<string>();
+        public bool Retried;
         public int Epoch;            // bumped on every interruption: stale clips and replies are dropped
         public int ReplyGen = -1;
         public readonly StringBuilder Reply = new StringBuilder();
@@ -920,13 +925,14 @@ public class GhostArgue : MonoBehaviour
 
     // ---------------------------------------------------------------- the brain
 
-    void Ask(Talk t, string user, string why)
+    void Ask(Talk t, string user, string why, bool retry = false)
     {
         if (!Alive(t)) return;
         var turns = new StringBuilder(512);
         int from = Mathf.Max(0, t.History.Count - 2 * historyTurns);
         for (int i = from; i + 1 < t.History.Count; i += 2) Turn(turns, t.History[i], t.History[i + 1]);
-        turns.Append("<|im_start|>user\n").Append(user).Append("<|im_end|>\n<|im_start|>assistant\n");
+        // brief 80: on the retry the user turn carries the nudge, so the model steers off its own repeat
+        turns.Append("<|im_start|>user\n").Append(retry ? user + " (Answer with something completely new — never anything you have said before.)" : user).Append("<|im_end|>\n<|im_start|>assistant\n");
         // the cheap path: the conversation is already in the cache, so only the new turns are read
         string follow = null;
         if (t.InCache)
@@ -934,7 +940,7 @@ public class GhostArgue : MonoBehaviour
             var f = new StringBuilder(256);
             f.Append("<|im_end|>\n");
             for (int i = 0; i + 1 < t.Unsent.Count; i += 2) Turn(f, t.Unsent[i], t.Unsent[i + 1]);
-            f.Append("<|im_start|>user\n").Append(user).Append("<|im_end|>\n<|im_start|>assistant\n");
+            f.Append("<|im_start|>user\n").Append(retry ? user + " (Answer with something completely new — never anything you have said before.)" : user).Append("<|im_end|>\n<|im_start|>assistant\n");
             follow = f.ToString();
         }
         t.InCache = true;
@@ -957,7 +963,15 @@ public class GhostArgue : MonoBehaviour
             finished = true;
             t.ReplyGen = -1;
             string line = Clean(all ?? "");
-            bool loop = line.Length > 0 && string.Equals(Norm(line), Norm(t.LastLine));
+            bool loop = line.Length > 0 && Repeats(t, line); // brief 80: any of its recent lines, not just the last
+            if (loop && !t.Retried)
+            {
+                // brief 80: a repeat is asked again ONCE, nudged and hotter — never served to the player twice
+                t.Retried = true;
+                Debug.Log($"[GOLIATH brain] {t.Name}: the model repeated a recent line (\"{line}\"): asking again, nudged and hotter");
+                Ask(t, t.LastUser, "repeated itself", true);
+                return;
+            }
             if (Refusal(line) || line.Length < 2 || loop)
             {
                 Debug.Log($"[GOLIATH brain] {t.Name}: the model {(loop ? "repeated its last reply" : "broke character")} (\"{line}\"): a corpus line instead");
@@ -981,7 +995,7 @@ public class GhostArgue : MonoBehaviour
                       $"phrase closed -> first token {(t.Exchange && t.FirstTokenAt > 0f ? (t.FirstTokenAt - t.PhraseClosed) * 1000f : -1f):F0} ms " +
                       $"(stt {t.SttMs:F0} ms, persona {t.PrefixTokens} tokens cached)");
         }
-        gen = ai.Reply(t.Slot, follow, turns.ToString(), maxTokens, temperature,
+        gen = ai.Reply(t.Slot, follow, turns.ToString(), maxTokens, retry ? temperature + 0.15f : temperature, // brief 80: hotter on the retry
             piece =>
             {
                 if (finished || epoch != t.Epoch || !Alive(t)) return;
@@ -1031,6 +1045,19 @@ public class GhostArgue : MonoBehaviour
         t.History.Add(line);
         while (t.History.Count > 2 * historyTurns) t.History.RemoveRange(0, 2);
         t.LastLine = line;
+        t.Retried = false; // brief 80: a served line clears the retry flag (set again by the next repeat)
+        t.Recent.Add(line); // brief 80: the no-repeat window
+        while (t.Recent.Count > 4) t.Recent.RemoveAt(0);
+    }
+
+    /// <summary>Brief 80: true when this line (normalized) matches its last line or any of its recent ones —
+    /// the founder heard the same haunting twice and called it out.</summary>
+    static bool Repeats(Talk t, string line)
+    {
+        string n = Norm(line);
+        if (string.Equals(n, Norm(t.LastLine))) return true;
+        for (int i = 0; i < t.Recent.Count; i++) if (string.Equals(n, Norm(t.Recent[i]))) return true;
+        return false;
     }
 
     /// <summary>The length of s up to and including its first mark (one of marks) that ends a run of at least

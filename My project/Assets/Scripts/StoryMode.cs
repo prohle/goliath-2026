@@ -714,14 +714,35 @@ public class StoryMode : MonoBehaviour
                 bloodQuad.transform.localPosition = bloodBase + Vector3.down * (0.12f * Mathf.SmoothStep(0f, 1f, (Time.unscaledTime - th0) / 1.6f));
             yield return null;
         }
-        // Brief 68 (the founder, 2 Dec: "the beautiful bloody Goliath game name is no longer present"): the blood
-        // STAYS UP for the whole opening, dripping in a loop — it used to fade out after 2.5 s. The closing slam
-        // re-uses the card; the intro's end clears it.
-        bloodHold = true;
+        // Brief 80 (the founder, 3 Dec: "The name of the game should not appear in the background during
+        // the text intro"): the name is the OPENING card — before the story, never behind it. It fades out
+        // here as the narration begins; the closing slam (Title) brings it back before play begins, and
+        // brief 68's hold keeps it up from then until the intro's end clears it.
+        float tf0 = Time.unscaledTime;
+        while (Time.unscaledTime - tf0 < 0.8f && !skip)
+        {
+            if (GameManager.Paused) { tf0 += Time.unscaledDeltaTime; yield return null; continue; } // brief 74
+            float k = (Time.unscaledTime - tf0) / 0.8f;
+            if (bloodQuad != null)
+            {
+                Color c = Color.white; c.a = 1f - k;
+                Material m = bloodQuad.sharedMaterial;
+                m.SetColor(m.HasProperty("_BaseColor") ? "_BaseColor" : "_Color", c);
+            }
+            yield return null;
+        }
+        bloodHold = false; // brief 80: the hold starts at the CLOSING slam (Title), not through the beats
         title.text = "";
         title.alpha = 1f;
+        if (bloodQuad != null)
+        {
+            Color c = Color.white; c.a = 0f;
+            Material m = bloodQuad.sharedMaterial;
+            m.SetColor(m.HasProperty("_BaseColor") ? "_BaseColor" : "_Color", c);
+            bloodQuad.transform.localPosition = bloodBase; // ready for the closing slam's drift
+        }
         if (w != null) w.Stage(1f, Vector3.zero, -1f);
-        Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: the name slammed first and HOLDS, dripping (brief 65/68); the story beats play under it");
+        Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: the name slammed and fades OUT as the story begins (brief 80: no card behind the text beats)");
     }
 
     /// <summary>The intro's column: six of the dead file out of a tear down the nave and halt 2.5 m out, watching.</summary>

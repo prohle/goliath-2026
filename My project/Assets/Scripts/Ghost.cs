@@ -1144,12 +1144,11 @@ public class Ghost : MonoBehaviour
             if (Mathf.Abs(bodyUpW.y) < 0.5f && l.y > 0.3f * hgt && l.y < 0.7f * hgt)
                 l.y = (l.y >= 0.5f ? 0.78f : 0.22f) * hgt;
             // Brief 79 (the founder, 3 Dec: "the holding of the ghost in hand is not at the neck or leg or hand
-            // area"): the seize snaps to the nearest ANATOMICAL grip — the neck (85%), the hand side (55%), or a
-            // leg (20%) — never the anonymous mid-bulk. The dangle already hangs the body from the seized point.
-            float share = Mathf.Clamp(l.y / hgt, 0f, 1f);
-            const float neck = 0.85f, handSide = 0.55f, leg = 0.20f;
-            float dn = Mathf.Abs(share - neck), dh = Mathf.Abs(share - handSide), dl = Mathf.Abs(share - leg);
-            l.y = (dn <= dh && dn <= dl ? neck : dh <= dl ? handSide : leg) * hgt;
+            // area"): a hard snap to three fixed levels (neck/hand/leg) made every pinch land on the head, because
+            // a pinch at face height always mapped nearest to 85%. Brief 80 holds the ghost at the EXACT part
+            // pinched (clamped inside the body): take it by a leg and it hangs from that leg, by the hand side it
+            // hangs from the hand, by the neck from the neck — the dangle already hangs it from the seized point.
+            l.y = Mathf.Clamp(l.y, 0.06f * hgt, 0.94f * hgt);
             Vector2 rad = new Vector2(l.x, l.z);
             float maxR = 0.8f * VisualHalfWidth;
             if (rad.magnitude > maxR) rad = rad.normalized * maxR;
@@ -3051,13 +3050,15 @@ public class Ghost : MonoBehaviour
         // the stepping kick: hips counter-phase at full stride, the knee pumps on each step
         tHipA += KittyHipDeg * pedalL * kittenW; tHipB += KittyHipDeg * pedalR * kittenW;
         tKneeA += KittyKneeDeg * Mathf.Max(0f, pedalL) * kittenW; tKneeB += KittyKneeDeg * Mathf.Max(0f, pedalR) * kittenW;
-        // the protest: both hands SHOVE at your covering fingers together on one slow bell (brief 73: the old
-        // alternating half-rate bells + fractional nuzzle frequencies summed into what read as random glitching;
-        // one cycle now — shove, hold, release — so the struggle is unmistakable)
-        float push = Mathf.Max(0f, Mathf.Sin(pedal * 0.5f));               // the single shove bell
-        tArmA -= KittyArmDeg * push * kittenW;
-        tArmB -= KittyArmDeg * push * kittenW;
-        tSideA += 10f * push * kittenW; tSideB += 10f * push * kittenW;    // a little outward shove with each push
+        // the protest: the hands SHOVE at your covering fingers. Brief 73 made them one slow bell (the old
+        // half-rate bells read as glitch); brief 80 (the founder: "they are not struggling by moving individual
+        // leg or hand") gives each hand its own beat — left shoves, then right — inside the same rate family,
+        // so every limb reads as an individual struggling, never a synced twitch.
+        float pushA = Mathf.Max(0f, Mathf.Sin(pedal * 0.5f));
+        float pushB = Mathf.Max(0f, Mathf.Sin(pedal * 0.5f + Mathf.PI * 0.9f));
+        tArmA -= KittyArmDeg * pushA * kittenW;
+        tArmB -= KittyArmDeg * pushB * kittenW;
+        tSideA += 10f * pushA * kittenW; tSideB += 10f * pushB * kittenW;    // a little outward shove with each push
         if (talkK < 0.05f) // the face under your palm: a slow nuzzle-wander (quiet only; talking already conducts the head)
         {
             float squirm = pedal * KittySquirmHz / KittyPedalHz; // one family, one term (brief 73: no fractional frequencies)
@@ -3119,11 +3120,17 @@ public class Ghost : MonoBehaviour
                         Mathf.Lerp(sideA, -ad * 0.3f * a, p), Mathf.Lerp(sideB, ad * 0.3f * a, p), legSide * (1f - p));
             return;
         }
-        // rig-less (and the crawler): the whole body is the gesture, the head's turn carried by the body
+        // rig-less (and the crawler): the whole body is the gesture, the head's turn carried by the body.
+        // Brief 80 (the founder: the held ones do not struggle limb by limb): even without a rig it still
+        // struggles limb-wise — the legs' alternating stepping kick reads as a roll beat, the arms' shove as a
+        // pitch beat, in the same rate family as the rigged bodies, scaled by the same kitten calm.
         float pk = panicK * 8f;
+        float pedalW = 1f - 0.6f * panicK;
+        float stepBeat = Mathf.Sin(2f * Mathf.PI * KittyPedalHz * (heldT + phase)) * 10f * pedalW; // alternating, leg-like
+        float shoveBeat = Mathf.Max(0f, Mathf.Sin(2f * Mathf.PI * 0.5f * KittyPedalHz * (heldT + phase))) * -8f * pedalW; // the arm protest
         body.localPosition = new Vector3(0f, breathUp, 0f);
-        body.localRotation = Quaternion.Euler(bodyPitch * 0.6f + headPitchAdd * 0.5f - BodyGazePitch + pk * Mathf.Sin(pw),
-                                              headYawAdd * 0.6f, bodyRoll + headRollAdd * 0.6f + pk * Mathf.Sin(pw * 1.3f));
+        body.localRotation = Quaternion.Euler(bodyPitch * 0.6f + headPitchAdd * 0.5f - BodyGazePitch + shoveBeat + pk * Mathf.Sin(pw),
+                                              headYawAdd * 0.6f, bodyRoll + headRollAdd * 0.6f + stepBeat + pk * Mathf.Sin(pw * 1.3f));
         body.localScale = squash * k;
     }
 
@@ -3441,7 +3448,7 @@ public class Ghost : MonoBehaviour
         Vector3 flat = new Vector3(head.x - p.x, 0f, head.z - p.z);
         float d = flat.magnitude;
         Vector3 dir = d > 1e-4f ? flat / d : Vector3.forward;
-        if (hoverAlt <= 0f) hoverAlt = Mathf.Clamp(p.y - f.FloorY, 0.8f, 1.6f);
+        if (hoverAlt <= 0f) hoverAlt = Mathf.Clamp(p.y - f.FloorY, 1.05f, 1.6f); // brief 80: never at the floor's level
         bool wantsBite = !Lure && f.Playing && !f.Frozen && age >= attackReadyAt && HasToken && !Repelled; // brief 44
         // Brief 51, threat legibility: the attack telegraphs with sound first (a hiss and the in-breath), then it comes
         if (!wantsBite) tellUntil = -1f;
@@ -3452,7 +3459,10 @@ public class Ghost : MonoBehaviour
         float face = canBite ? head.y - 0.1f : head.y - 0.32f;
         bool stalk = Stalks && !Repelled;
         float alt = f.FloorY + hoverAlt;
-        if (d < 1.1f) alt = Mathf.Lerp(face, alt, Mathf.Clamp01((d - 0.3f) / 0.8f));
+        // Brief 80 (the founder: "the user is attacked but could not see the ghosts"): an attacker rises to the face
+        // well before it is in reach (2.2 m out, not 1.1), so the bite is seen coming; anyone else stays above the waist.
+        float riseFrom = wantsBite ? 2.2f : 1.1f;
+        if (d < riseFrom) alt = Mathf.Lerp(face, alt, Mathf.Clamp01((d - 0.3f) / (riseFrom - 0.3f)));
         probeT -= dt;
         if (probeT <= 0f)
         {

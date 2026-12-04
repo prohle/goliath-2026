@@ -74,6 +74,7 @@ public class GhostGear : MonoBehaviour
         public float CogHold = -1f;
         public bool Moving;
         public Vector3 MoveOffset;
+        public Vector3 MoveFrom; // brief 80: where the cog sat when the pinch closed (a small jiggle is a toggle, a pull is a move)
         public Transform Ring;
         public Material RingMat;
         public string Who => Synthetic ? "synthetic fingertip" : Left ? "left fingertip" : "right fingertip";
@@ -419,7 +420,7 @@ public class GhostGear : MonoBehaviour
             PlayFrame.Rederived += OnRederived;
             Debug.Log($"[GOLIATH gear] the cog is anchored at hand height on the LEFT of the play frame ({CogAhead * 100f:F0} cm ahead, " +
                       $"{CogSide * 100f:F0} cm left, y {cogAt.y:F2} = hand height {PlayFrame.HandY:F2} + {CogUp * 100f:F0} cm, frame derived {PlayFrame.Valid}) " +
-                      $"at {cogAt.ToString("F2")}, {Vector3.Distance(head.position, cogAt):F2} m from the eye; poke it with a fingertip, or pinch-hold its rim to move it");
+                      $"at {cogAt.ToString("F2")}, {Vector3.Distance(head.position, cogAt):F2} m from the eye; poke it with a fingertip, or pinch it and pull to move it anywhere (brief 80)");
         }
         // brief 51: no recall, no glide: it never wanders on its own (brief 48's look-away recall moved it on every turn)
         cog.position = cogAt;
@@ -573,7 +574,8 @@ public class GhostGear : MonoBehaviour
         h.Mid = h.Thumb != null ? 0.5f * (h.Thumb.position + h.Index.position) : h.Tip;
     }
 
-    /// <summary>The pinch route to the cog: a quick pinch on it toggles the panel; hold its rim 0.5 s and the cog follows the hand.</summary>
+    /// <summary>The pinch route to the cog: a quick pinch on it toggles the panel; pinch and PULL and the cog
+    /// follows the hand at once (brief 80 — the founder: "gear should be pinch and draggable": no rim, no hold).</summary>
     void PinchCog(HandState h, float now)
     {
         if (!h.Tracked || h.Synthetic || h.Hand == null || h.Thumb == null) return;
@@ -583,14 +585,15 @@ public class GhostGear : MonoBehaviour
         if (!was && (strength > GrabStrength || gap < ProxPinchM)) h.Pinching = true;
         else if (was && strength < ReleaseStrength && gap > ProxReleaseM) h.Pinching = false;
         bool near = cog.gameObject.activeSelf && Vector3.Distance(h.Mid, cog.position) <= CogRadius + 0.03f;
-        if (!was && h.Pinching && near && mover == null) h.CogHold = now;
-        if (h.Pinching && h.CogHold >= 0f && !h.Moving && now - h.CogHold >= RimHoldS && mover == null)
+        if (!was && h.Pinching && near && mover == null) { h.CogHold = now; h.MoveFrom = cog.position; }
+        if (h.Pinching && h.CogHold >= 0f && !h.Moving && mover == null)
         {
+            // brief 80: the grab IS the drag — the gear follows the hand from the moment it is pinched
             h.Moving = true;
             mover = h;
             h.MoveOffset = cog.position - h.Mid;
             cogFlashAt = now;
-            Debug.Log($"[GOLIATH gear] t={now:F2}: {h.Who} HOLDS the cog's rim {RimHoldS:F1} s: dragging the gear from {cog.position.ToString("F2")}");
+            Debug.Log($"[GOLIATH gear] t={now:F2}: {h.Who} pinch-grabs the cog: it follows the hand at once (drag it anywhere, out of the fight)");
         }
         if (was && !h.Pinching)
         {
@@ -598,9 +601,15 @@ public class GhostGear : MonoBehaviour
             {
                 h.Moving = false;
                 mover = null;
-                Debug.Log($"[GOLIATH gear] t={now:F2}: the gear is MOVED{(userMoved ? " again" : "")} by the player: new anchor {cogAt.ToString("F2")} " +
-                          $"({Vector3.Distance(cogAt, recognizer.Head.position):F2} m from the eye)");
-                userMoved = true;
+                // brief 80: a quick pinch in place still toggles; a pull (2 cm or a beat) is the move
+                if (Vector3.Distance(cogAt, h.MoveFrom) < 0.02f && now - h.CogHold < RimHoldS)
+                    ToggleFromCog(h.Mid, h.Who + " (pinch)");
+                else
+                {
+                    Debug.Log($"[GOLIATH gear] t={now:F2}: the gear is MOVED{(userMoved ? " again" : "")} by the player: new anchor {cogAt.ToString("F2")} " +
+                              $"({Vector3.Distance(cogAt, recognizer.Head.position):F2} m from the eye)");
+                    userMoved = true;
+                }
             }
             else if (h.CogHold >= 0f && near) ToggleFromCog(h.Mid, h.Who + " (pinch)");
             h.CogHold = -1f;

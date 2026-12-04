@@ -64,8 +64,9 @@ Shader "GOLIATH/Ghost Hand"
             if (_GoliathHoldMin1.w > 0.5) d = min(d, GoliathBoxDist(p, _GoliathHoldMin1.xyz, _GoliathHoldMax1.xyz));
             return d;
         }
-        #define GOLIATH_YIELD_IN 0.006
-        #define GOLIATH_YIELD_OUT 0.02
+        // brief 80: a tighter lip (was 0.006/0.02) — the glove yields only at the pinch, never the whole hand
+        #define GOLIATH_YIELD_IN 0.004
+        #define GOLIATH_YIELD_OUT 0.012
         ENDHLSL
 
         Pass
