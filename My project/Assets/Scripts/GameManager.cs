@@ -244,6 +244,11 @@ public class GameManager : MonoBehaviour
     /// freezes (Time.timeScale 0: no march, climb, attack, spawn or flight), the audio is paused to silence,
     /// and it all resumes exactly where it was on wear. GhostReached refuses attacks while paused.</summary>
     public static bool Paused { get; private set; }
+    bool lifecyclePaused;
+    void OnApplicationPause(bool paused) {
+        lifecyclePaused = paused;
+        if (factory != null && waves != null) PauseTick();
+    }
     float pausedAt;
     float timeScaleWas = 1f;
     string soakOff; // the soak's synthetic "headset off" (prox_close keeps the real sensor reading worn)
@@ -340,7 +345,7 @@ public class GameManager : MonoBehaviour
     {
         float now = Time.unscaledTime;
         bool sensor = true;
-        string why = "proximity sensor: headset off, the head still, no hand tracked";
+        string why = lifecyclePaused ? "Horizon OS suspended the app" : "headset removed";
 #if UNITY_ANDROID && !UNITY_EDITOR
         sensor = OVRManager.instance == null || OVRManager.instance.isUserPresent;
 #endif
@@ -351,7 +356,7 @@ public class GameManager : MonoBehaviour
             Debug.Log($"[GOLIATH pause] t={now:F2}: proximity sensor reads {(sensor ? "WORN" : "OFF")} (OVRManager.isUserPresent {sensor})");
         }
         bool still = HeadStill(now);
-        bool off = !sensor && sensorOffSince >= 0f && now - sensorOffSince >= OffConfirmS && still && !AnyHandTracked();
+        bool off = lifecyclePaused || !sensor;
         bool present = !off;
         if (soakOff != null)
         {
