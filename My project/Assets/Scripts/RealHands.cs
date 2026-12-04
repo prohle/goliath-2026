@@ -35,12 +35,15 @@ public class RealHands : MonoBehaviour
         public SkinnedMeshRenderer Skin;
         public bool HaveApplied;
         public HandLook Applied;
+        public float LastValid = -1e9f;
     }
 
     readonly List<H> hands = new List<H>();
     Material realMat;
     bool playerChose;
     float nextDiscovery;
+    /// <summary>Brief 81: seconds of tracking dropout the skin rides through before it is hidden.</summary>
+    const float HideGraceS = 1.6f;
 
     void Awake()
     {
@@ -172,8 +175,14 @@ public class RealHands : MonoBehaviour
         {
             // brief 70: the hand is drawn whenever the pose is valid (low confidence still tracks — the old
             // high-confidence gate is what made hands vanish mid-hold), in every drawn look.
+            // brief 81 (the founder: "the hand still disappeared"): IsDataValid itself drops out whenever the
+            // fingers occlude each other mid-hold (a wrap around a ghost hides markers). A lost frame is NOT a
+            // lost hand: the skin stays drawn through dropouts up to the grace below (the pose freezes at the
+            // last valid frame, which is exactly right for a held grip). Only a genuinely lost hand
+            // (hand behind the back, headset off) is hidden after the grace.
             if (!h.HaveApplied || h.Applied != Look || h.Skin == null || h.Hand == null) continue;
-            bool show = h.Hand.IsDataValid;
+            if (h.Hand.IsDataValid) h.LastValid = Time.unscaledTime;
+            bool show = Time.unscaledTime - h.LastValid < HideGraceS;
             if (h.Skin.enabled != show) h.Skin.enabled = show;
         }
     }

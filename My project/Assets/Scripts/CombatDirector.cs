@@ -116,6 +116,7 @@ public class CombatDirector : MonoBehaviour
     RealityTear troopTear;
     float troopReadyAt;
     int sceneQuota, sceneSpawned, sceneCap, sceneNo;
+    int sceneKills0; // brief 81: the kill tally at this scene's open (quota kills are per SCENE, not per encounter)
     float sceneT, sceneMaxS;
     readonly List<Ghost> sceneGhosts = new List<Ghost>();
     ShowRunner runner;
@@ -372,6 +373,7 @@ public class CombatDirector : MonoBehaviour
         sceneNo++;
         sceneT = 0f;
         sceneSpawned = 0;
+        sceneKills0 = encounterKills; // brief 81: quota kills are counted from HERE (see SceneOver)
         sceneGhosts.Clear();
         duelist = null;
         Phase ph = Phase.Crossfire;
@@ -443,11 +445,21 @@ public class CombatDirector : MonoBehaviour
         // is still standing. Before this, every spawned ghost had to be dead first, so a few shy
         // survivors stalled the scene for its full timeout and no night ever ended (log evidence:
         // 286k lines, zero SceneEnded, encounter 1 stuck in Crossfire with 10 alive).
-        if (sceneSpawned > 0 && encounterKills >= sceneQuota) return true;
+        // Brief 81: the count is PER SCENE (sceneKills0 at the open). The founder's night 1 cleared itself:
+        // encounterKills carried over from the troop made a fresh duel's quota of 1 pass at the 3 s mark —
+        // "SCENE 2 SMUGDUEL over after 3 s (0 kills)", then the Bone Baron the same, the duel never formed
+        // and the watchdog cleared the night anyway (the founder: "too simple to the effect of super boring").
+        if (sceneSpawned > 0 && encounterKills - sceneKills0 >= sceneQuota) return true;
         if (Show == Scene.Troop) return troop == null || (troop.Broken && troop.Alive == 0) || (troop.Attempted >= troop.Count && troop.Alive == 0);
+        // Brief 81: a duel (SmugDuel, Baron) is over only when its duelist has STEPPED OUT and died —
+        // never before. sceneSpawned increments when the spawn is planned, but the ghost lands in
+        // sceneGhosts only after its 1.5 s tear; in that gap the all-dead loop below saw an empty
+        // list and declared the duel over at the 3 s mark (the same log line as above).
+        if (Show == Scene.SmugDuel || Show == Scene.Baron) return duelist != null && !duelist.Alive;
         if (sceneSpawned < sceneQuota) return false;
+        if (pending > 0) return false; // a cast ghost is still inside its tear: it counts as alive
         foreach (Ghost g in sceneGhosts) if (g != null && g.Alive) return false;
-        return true;
+        return sceneGhosts.Count > 0; // no ghost ever landed: the scene is not "cleared", it failed to form — keep waiting for its timeout
     }
 
     void SceneTick(float dt)

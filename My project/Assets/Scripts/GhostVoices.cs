@@ -254,6 +254,25 @@ public class GhostVoices : MonoBehaviour
         pick.Prio = SpeechPrio;
         pick.Src.pitch = pitch;
         pick.Src.volume = Mathf.Clamp01(SpeechGain * master);
+        // Brief 81 (the founder: "the voice of the ghost is not clear"): Play dressed the TTS clip in the
+        // full voice signature — the theme's throat lowpass (as deep as 850 Hz for the Buried Alive), the
+        // rattle distortion and the heavy chorus wobble — which is the costume for the SYNTHETIC cries; on
+        // clean TTS speech it smears every consonant into mud. Speech keeps the ghost's character in the
+        // RESONANCE (the echo, the founder's "resonating" ask) and the pitch playback only: clear first,
+        // haunted second. SigLowpassHz is set so Update's Muffle keeps the lowpass off unless the ghost is
+        // truly trapped or entombed.
+        pick.SigLowpassHz = 22000f;
+        pick.Lp.enabled = false;
+        pick.Lp.cutoffFrequency = 22000f;
+        pick.Hp.enabled = false;
+        pick.Rasp.enabled = false;
+        pick.Rasp.distortionLevel = 0f;
+        pick.Wobble.enabled = false;
+        pick.Echo.enabled = true;
+        pick.Echo.delay = 190f;      // the cathedral's stone, tight enough not to double the words
+        pick.Echo.decayRatio = 0.4f;
+        pick.Echo.wetMix = 0.22f;    // resonant, never soupy
+        pick.Echo.dryMix = 1f;
         pick.EndAt = now + clip.length / Mathf.Max(pitch, 0.1f);
         g.TalkUntil = pick.EndAt; // brief 43: it gestures while it speaks
         g.VoiceAt = now;

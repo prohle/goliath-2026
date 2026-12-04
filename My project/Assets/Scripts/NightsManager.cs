@@ -705,6 +705,8 @@ public class NightsManager : MonoBehaviour
     Transform[] ascGyro;      // 3 torus rings (gold, gold, teal)
     Transform[] ascShards;    // 6 crystal shards
     Material ascRelicCoreMat, ascGyroGoldMat, ascGyroTealMat, ascShardMat;
+    Light ascLight;           // brief 81: the detonation's real light, bathing the player in gold
+    TrapCircle trap;          // brief 81: its Motes = the ascension's glister
     const int Shards = 6;
 
     /// <summary>Alpha on the Arcane (or fallback) material without touching its tint.</summary>
@@ -832,6 +834,21 @@ public class NightsManager : MonoBehaviour
     {
         if (ascBanner != null || juice == null) return;
         BuildRelic(); // brief 79: the relic centerpiece rides with the cue
+        if (trap == null) trap = GetComponent<TrapCircle>(); // brief 81: the glister rides on its Motes
+        // brief 81 (the founder: "it needs more glowing, glistering, light effect"): a REAL point light at
+        // the detonation — the only realtime light in the room, born at the detonation and gone with the
+        // burst, so the player's hands and the ghosts truly glow for the six seconds of the cue.
+        if (ascLight == null)
+        {
+            var lo = new GameObject("Asc Light");
+            ascLight = lo.AddComponent<Light>();
+            ascLight.type = LightType.Point;
+            ascLight.range = 5f;
+            ascLight.intensity = 0f;
+            ascLight.color = new Color(1f, 0.84f, 0.38f);
+            ascLight.shadows = LightShadows.None;
+            lo.SetActive(false);
+        }
         Transform head = factory.HeadTransform;
         ascBanner = juice.MakeText("Ascension Banner", head, new Color(0.98f, 0.82f, 0.35f, 1f), TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
         ascBanner.outlineWidth = 0.2f;
@@ -908,6 +925,16 @@ public class NightsManager : MonoBehaviour
                          $"<size=80%>RANK {RankRoman[tier - 1]} — {RankTitle[tier - 1]}</size>\n<size=52%>{perks}</size>\n<size=40%>{title}</size>";
         Vector3 head = factory.HeadWorld;
         float floorY = factory.Room != null ? factory.Room.FloorY : 0f;
+        // brief 81 (the founder: "the level up scene has to happen in front of the user not on top of the
+        // player"): the relic and the light ride 1.7 m ahead of the gaze at EYE height — the web floats its
+        // relic at the camera's target height; the VR port had hung it 2.25 m overhead, where nobody looks.
+        // The pillars, rings and choir still encircle the giant (the web's centerpiece choreography), but
+        // the centerpiece itself now faces the player.
+        Vector3 gaze = factory.HeadForwardWorld;
+        gaze.y = 0f;
+        gaze = gaze.sqrMagnitude > 1e-6f ? gaze.normalized : Vector3.forward;
+        Vector3 front = new Vector3(head.x + gaze.x * 1.7f, head.y - 0.08f, head.z + gaze.z * 1.7f);
+        float nextSpark = -1f;
         float t0 = Time.unscaledTime;
         const float dur = ConvDur + SupernovaDur + RevelationDur; // 6.35 s
         int bellsRung = 0;
@@ -1010,7 +1037,7 @@ public class NightsManager : MonoBehaviour
                 float cp = Mathf.Clamp01(t / ConvDur);
                 float relicScale = !detonated ? 1f - cp * 0.45f : 1f;
                 ascRelic.localScale = Vector3.one * relicScale;
-                ascRelic.position = new Vector3(head.x, floorY + 2.25f + Mathf.Sin(t * 2.2f) * 0.09f + burst * 0.22f, head.z);
+                ascRelic.position = front + Vector3.up * (Mathf.Sin(t * 2.2f) * 0.09f + burst * 0.22f); // brief 81: ahead at eye height, no longer overhead
                 coreRy += dt * (1.2f + burst * 4.5f) * Mathf.Rad2Deg;
                 coreRx += dt * 0.7f * Mathf.Rad2Deg;
                 ascRelicCore.localRotation = Quaternion.Euler(coreRx, coreRy, 0f);
@@ -1037,13 +1064,39 @@ public class NightsManager : MonoBehaviour
             {
                 if (env <= 0.01f && burst <= 0f) { if (ascPillar[i].gameObject.activeSelf) ascPillar[i].gameObject.SetActive(false); continue; }
                 if (!ascPillar[i].gameObject.activeSelf) { ascPillar[i].gameObject.SetActive(true); pillarsOn = true; }
-                float baseA = i == 0 ? 0.16f : 0.10f;  // the web's resting opacities
-                float burstA = i == 0 ? 0.62f : 0.42f; // the web's burst additions
+                float baseA = i == 0 ? 0.22f : 0.15f;  // the web's resting opacities, brightened (brief 81's glow ask)
+                float burstA = i == 0 ? 0.72f : 0.50f; // the web's burst additions, brightened
                 float grow = i == 0 ? 1.05f : 1.4f;    // the web's burst scales
                 SetAlpha(ascPillarMats[i], (baseA + burst * burstA) * env);
                 ascPillar[i].position = new Vector3(head.x, floorY + PillarHeight * 0.5f, head.z);
                 float g = 1f + burst * grow;
                 ascPillar[i].localScale = new Vector3(g, 1f, g);
+            }
+            // brief 81: the detonation's real light rides the burst at the relic (ahead, eye height);
+            // and the glister — gold/teal sparks thrown off the relic while the burst is hot.
+            if (ascLight != null)
+            {
+                bool on = detonated && burst > 0.02f;
+                if (ascLight.gameObject.activeSelf != on) ascLight.gameObject.SetActive(on);
+                if (on)
+                {
+                    ascLight.intensity = burst * 7f;
+                    ascLight.transform.position = front + Vector3.up * 0.1f;
+                }
+            }
+            if (detonated && burst > 0.22f && t >= nextSpark)
+            {
+                nextSpark = t + 0.055f;
+                Motes m = trap != null ? trap.Motes : null;
+                if (m != null)
+                    for (int i = 0; i < 3; i++)
+                    {
+                        Vector3 dir = UnityEngine.Random.onUnitSphere;
+                        m.Emit(front + dir * UnityEngine.Random.Range(0.05f, 0.35f),
+                               dir * UnityEngine.Random.Range(0.25f, 0.7f) + Vector3.up * 0.2f,
+                               i % 2 == 0 ? ChoirGold : ChoirTeal,
+                               UnityEngine.Random.Range(0.005f, 0.012f), UnityEngine.Random.Range(0.5f, 1.1f), -0.05f, 1f);
+                    }
             }
             // the ring shockwaves: expand at the web's 12.5 - idx*2 scale/s, fade at 0.58 opacity/s
             for (int k = 0; k < RingTint.Length; k++)
@@ -1077,6 +1130,7 @@ public class NightsManager : MonoBehaviour
         for (int i = 0; i < ascChoir.Length; i++) ascChoir[i].gameObject.SetActive(false);
         for (int i = 0; i < ascPillar.Length; i++) ascPillar[i].gameObject.SetActive(false);
         if (ascRelic != null && ascRelic.gameObject.activeSelf) ascRelic.gameObject.SetActive(false); // brief 79
+        if (ascLight != null && ascLight.gameObject.activeSelf) ascLight.gameObject.SetActive(false); // brief 81: the light dies with the cue
         if (ringsOn || choirOn || pillarsOn)
             Debug.Log($"[GOLIATH nights] t={Time.unscaledTime:F2}: the ascension fades ({(pillarsOn ? "pillars" : "")}{(pillarsOn && ringsOn ? " + " : "")}{(ringsOn ? "rings" : "")}{((pillarsOn || ringsOn) && choirOn ? " + " : "")}{(choirOn ? "choir" : "")})");
     }
