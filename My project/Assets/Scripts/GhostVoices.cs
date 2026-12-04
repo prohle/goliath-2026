@@ -36,6 +36,15 @@ public class GhostVoices : MonoBehaviour
     public float Master { get => master; set => master = Mathf.Clamp(value, 0f, 1.5f); }
     /// <summary>Brief 43: voice slots sounding now.</summary>
     public int Sounding => Count(null, Time.unscaledTime);
+    public bool Speaking
+    {
+        get {
+            float now = Time.unscaledTime;
+            foreach (var slot in slots)
+                if (slot.Prio == SpeechPrio && slot.EndAt > now && slot.Src.isPlaying) return true;
+            return false;
+        }
+    }
     [SerializeField] float maxDistanceM = 8f;
     [Header("The director (brief 36: one ambient voice at a time, nearest first, never 10 s of silence)")]
     [Tooltip("Seconds between the end of one ambient line and the next (random in the range).")]

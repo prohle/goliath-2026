@@ -34,6 +34,7 @@ public class GoliathAudio : MonoBehaviour
     static bool loaded;
 
     GhostFactory factory;
+    GameManager game;
     GoliathMusic music;
     AudioSource musicSrc;
     float nextHealth = 10f, nextOp, healAt = -1f, lastFrameReal = -1f, pausedAtReal = -1f, focusLostReal = -1f, duck = 1f;
@@ -101,6 +102,7 @@ public class GoliathAudio : MonoBehaviour
         Instance = this;
         Load();
         factory = GetComponent<GhostFactory>();
+        game = GetComponent<GameManager>();
         var go = new GameObject("GOLIATH Music Bed");
         go.transform.SetParent(transform, false);
         musicSrc = go.AddComponent<AudioSource>();
@@ -179,11 +181,13 @@ public class GoliathAudio : MonoBehaviour
         lastFrameReal = real;
         ApplyVoices();
 
-        // the bed: the MUSIC slider, ducked under any voice or the narrator, per mode
-        bool talking = (factory != null && factory.Voices != null && factory.Voices.Sounding > 0) ||
-                       (StoryMode.Instance != null && StoryMode.Instance.Narrating);
-        duck = Mathf.MoveTowards(duck, talking ? 0.45f : 1f, Time.unscaledDeltaTime * (talking ? 4f : 0.8f));
-        music.SetGain(Music * duck);
+        // Only intelligible dialogue ducks the music; routine cries must not suppress the whole game.
+        bool narrating = StoryMode.Instance != null && StoryMode.Instance.Narrating;
+        bool speaking = factory != null && factory.Voices != null && factory.Voices.Speaking;
+        float targetDuck = narrating ? 0.45f : speaking ? 0.55f : 1f;
+        duck = Mathf.MoveTowards(duck, targetDuck, Time.unscaledDeltaTime * (targetDuck < duck ? 4f : 1.5f));
+        float gameplayGain = game != null && game.IsPlaying ? 1.25f : 1f;
+        music.SetGain(Music * duck * gameplayGain);
         music.SetMode(WorldMode.On);
         if (!musicSrc.isPlaying && !GameManager.Paused) musicSrc.Play();
 
