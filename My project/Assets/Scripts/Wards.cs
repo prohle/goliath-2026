@@ -72,6 +72,7 @@ public class Wards : MonoBehaviour
     {
         Ward w = Ward.Create(this, kind, kind == Ward.Kind.Garlic ? radiusGarlicM : radiusCrossM);
         w.InRack = true;
+        w.gameObject.SetActive(false); // OnRack reveals it only at its valid, reachable anchor.
         w.Where = "on the rack under the gear";
         return w;
     }
@@ -86,9 +87,7 @@ public class Wards : MonoBehaviour
         float now = Time.unscaledTime;
         if (!placed)
         {
-            GhostGear gear = GhostGear.Instance;
-            bool gearReady = gear != null && gear.Anchored;
-            if (Head != null && now - bootAt > 1.5f && (gearReady || now - bootAt > 15f)) Place(); // brief 58: the gear waits for the play frame (<= 12 s)
+            if (Head != null && !StoryMode.Opening && PlayFrame.Valid && now - bootAt > 1.5f) Place();
         }
         bool haveRack = Rack(out Vector3 gs, out Vector3 cs, out float yaw);
         for (int i = wards.Count - 1; i >= 0; i--)
@@ -138,10 +137,12 @@ public class Wards : MonoBehaviour
     float fixedRackYaw;
     bool Rack(out Vector3 garlic, out Vector3 cross, out float yaw)
     {
-        GhostGear gear = GhostGear.Instance;
         if (rackAnchored) { garlic=fixedGarlic; cross=fixedCross; yaw=fixedRackYaw; return true; }
-        if (gear != null && gear.Anchored && !StoryMode.Opening && gear.RackSlots(out garlic, out cross, out yaw)) {
-            fixedGarlic=garlic; fixedCross=cross; fixedRackYaw=yaw; rackAnchored=true;
+        if (PlayFrame.Valid && !StoryMode.Opening) {
+            garlic = fixedGarlic = PlayFrame.At(0.26f, -0.27f, 0.02f);
+            cross = fixedCross = PlayFrame.At(0.26f, 0.27f, 0.02f);
+            yaw = fixedRackYaw = Mathf.Atan2(PlayFrame.Forward.x, PlayFrame.Forward.z) * Mathf.Rad2Deg;
+            rackAnchored = true;
             return true;
         }
         garlic = cross = default;
@@ -317,18 +318,13 @@ public class Wards : MonoBehaviour
 
     void Place()
     {
+        // Never send starter tools to the floor while startup/room setup is still running.
+        if (!Rack(out Vector3 gs, out Vector3 cs, out float yaw)) return;
         placed = true;
-        if (Rack(out Vector3 gs, out Vector3 cs, out float yaw))
-        {
-            BuildRack();
-            for (int i = 0; i < wards.Count; i++)
-                if (wards[i].InRack) wards[i].OnRack(wards[i].KindOf == Ward.Kind.Garlic ? gs : cs, yaw);
-            Debug.Log($"[GOLIATH ward] the RACKS stand at hand height: the garlic's on the LEFT under the gear at {gs.ToString("F2")} " +
-                      $"({Vector3.Distance(gs, factory.HeadWorld):F2} m from the eye), the cross's on the RIGHT at {cs.ToString("F2")} " +
-                      $"({Vector3.Distance(cs, factory.HeadWorld):F2} m from the eye), floor y {factory.FloorY:F2}; take one and a fresh one replaces it");
-            return;
-        }
-        for (int i = 0; i < wards.Count; i++) Home(wards[i], "game start, no gear to hang the rack on");
+        BuildRack();
+        for (int i = 0; i < wards.Count; i++)
+            if (wards[i].InRack) wards[i].OnRack(wards[i].KindOf == Ward.Kind.Garlic ? gs : cs, yaw);
+        Debug.Log($"[GOLIATH ward] fixed reachable racks: garlic {gs:F3}, cross {cs:F3}; independent of gear");
     }
 
     /// <summary>Brief 51: the rack, a little bone shelf (vertex colours, no assets); brief 58: one per ward, left and right.</summary>

@@ -118,7 +118,7 @@ public class Grave : MonoBehaviour
         {
             RoomScene room = factory.Room;
             // brief 58: the black hole hangs at hand height on the RIGHT of the play frame, so it waits for the frame
-            bool ready = PlayFrame.Valid || now - bootAt > 15f;
+            bool ready = PlayFrame.Valid; // Wait for the seated frame; do not fall back to a distant floor spot.
             if (ready && now - bootAt > 3f && recognizer != null && recognizer.Head != null) Place();
             FrameCost.Add(FrameCost.Grave, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             return;
@@ -470,7 +470,7 @@ public class Grave : MonoBehaviour
                   $"the disc's plane at y {discY:F3} (floor {floor:F3})");
     }
 
-    const float HoleAhead = 0.50f, HoleSide = 0f, HoleUp = -0.05f; // brief 68: dead ahead, the user's middle (was 18 cm right)
+    const float HoleAhead = 0.38f, HoleSide = 0f, HoleUp = 0.02f; // brief 68: dead ahead, the user's middle (was 18 cm right)
 
     /// <summary>Brief 58: an OS recenter re-derived the play frame: the hole keeps its place round the player.</summary>
     void OnRederived()
