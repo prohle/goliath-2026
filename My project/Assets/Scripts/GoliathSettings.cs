@@ -7,6 +7,14 @@ public static class GoliathSettings
 {
     public const float TalkativeMax = 2f;
     public static float Talkative = 1f;
+    const string CrowdKey = "goliath_crowd_intensity";
+    public static float CrowdIntensity { get; private set; } = UnityEngine.Mathf.Clamp(UnityEngine.PlayerPrefs.GetFloat(CrowdKey, 1f), 1f, 2f);
+    public static void SetCrowdIntensity(float value)
+    {
+        CrowdIntensity = UnityEngine.Mathf.Clamp(value, 1f, 2f);
+        UnityEngine.PlayerPrefs.SetFloat(CrowdKey, CrowdIntensity);
+    }
+    public static int CrowdCount(int normalCount) => UnityEngine.Mathf.Clamp(UnityEngine.Mathf.RoundToInt(normalCount * CrowdIntensity), normalCount, 16);
     const string CaptionsKey = "goliath_ghost_captions";
     public static bool GhostCaptions { get; private set; } = UnityEngine.PlayerPrefs.GetInt(CaptionsKey, 1) != 0;
 

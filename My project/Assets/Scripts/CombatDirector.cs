@@ -163,7 +163,7 @@ public class CombatDirector : MonoBehaviour
     /// <summary>The encounter number (the HUD's wave): 1 on the first grab, +1 after each Breather.</summary>
     public int Encounter { get; private set; }
     /// <summary>The most ghosts any scene allows (brief 53: a troop is 8-12; every other scene keeps the founder's 4-6).</summary>
-    public int Cap => Mathf.Max(populationCap, troopMax + 2, 6);
+    public int Cap => Mathf.Max(populationCap, GoliathSettings.CrowdCount(troopMax) + 2, 12);
     /// <summary>Brief 53: the scene's cap right now (the founder's constant 4 outside the troop and the swarm).</summary>
     public int CapNow => Now == Phase.Ready || Now == Phase.Tease ? populationCap : Mathf.Max(sceneCap, 1);
     public int Pending => pending;
@@ -389,7 +389,7 @@ public class CombatDirector : MonoBehaviour
         switch (s)
         {
             case Scene.Troop:
-                sceneQuota = Mathf.Clamp(troopMin + (sceneNo * 2) % (troopMax - troopMin + 1), troopMin, troopMax);
+                sceneQuota = GoliathSettings.CrowdCount(Mathf.Clamp(troopMin + (sceneNo * 2) % (troopMax - troopMin + 1), troopMin, troopMax));
                 sceneCap = sceneQuota + 2; sceneMaxS = 80f;
                 if (!PlanTroop(sceneQuota))
                 {
@@ -398,10 +398,10 @@ public class CombatDirector : MonoBehaviour
                     return;
                 }
                 break;
-            case Scene.Swarm: sceneQuota = 6; sceneCap = 6; sceneMaxS = 40f; ph = Phase.Climax; break;
-            case Scene.Volley: sceneQuota = 4; sceneCap = 4; sceneMaxS = 45f; break;
+            case Scene.Swarm: sceneQuota = sceneCap = GoliathSettings.CrowdCount(6); sceneMaxS = 40f * GoliathSettings.CrowdIntensity; ph = Phase.Climax; break;
+            case Scene.Volley: sceneQuota = sceneCap = GoliathSettings.CrowdCount(4); sceneMaxS = 45f * GoliathSettings.CrowdIntensity; break;
             case Scene.SmugDuel: sceneQuota = 1; sceneCap = 1 + AliveCount(); sceneMaxS = 70f; break;
-            case Scene.Ambush: sceneQuota = 4; sceneCap = 4; sceneMaxS = 40f; ph = Phase.Climax; break;
+            case Scene.Ambush: sceneQuota = sceneCap = GoliathSettings.CrowdCount(4); sceneMaxS = 40f * GoliathSettings.CrowdIntensity; ph = Phase.Climax; break;
             case Scene.Baron: sceneQuota = 1; sceneCap = 1 + AliveCount(); sceneMaxS = float.PositiveInfinity; break;
             default: sceneQuota = 2; sceneCap = 2; sceneMaxS = breatherSceneS; ph = Phase.Breather; break;
         }
@@ -435,7 +435,7 @@ public class CombatDirector : MonoBehaviour
             case Scene.Troop:
                 string from = Mathf.Abs(troopYaw) < 20f ? (hall ? "down the nave" : "straight ahead") : troopYaw < 0f ? "from your left" : "from your right";
                 return $"A troop of {sceneQuota} marches {from}";
-            case Scene.Swarm: return "They swarm \u2014 six at once, fast";
+            case Scene.Swarm: return $"They swarm \u2014 {sceneQuota} at once, fast";
             case Scene.Volley: return hall ? "Archers in the aisles \u2014 keep moving" : "Archers take aim \u2014 keep moving";
             case Scene.SmugDuel: return "A smug one steps out \u2014 roast it first";
             case Scene.Ambush: return hall ? "Ambush from the side arches!" : "Ambush \u2014 from the sides!";

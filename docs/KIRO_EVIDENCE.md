@@ -21,6 +21,12 @@ The agent configuration includes a post-write simulation-check hook. Its presenc
 
 ## Thoughtful AI strategy
 
+The bestiary is a concrete example of Kiro's contribution. Brief 12 and the retained design/data define 100 unique ghosts in ten themes; the procedural Blender pipeline produces the corresponding assets. `scripts/check-bestiary.mjs` checks the collection's structure and uniqueness. The submitted data has 100 unique IDs and names, and all 100 numbered creature GLBs are present. Appearance, palette, body features, gait/movement tells and death design give the cast more specificity than recolored copies.
+
+`GhostArgue.cs` builds character context from identity, theme, appearance and death/excuse information; featured ghosts add longer backstories and secrets. It also includes immediate physical context such as being held. These are inputs to generation, not a guarantee that a small language model will always stay in character. The recorded name mismatch is documented in the build record.
+
+The repository retains 81 focused briefs and 26 implementation reports. Brief 28 records the original native speech/LLM/TTS integration; subsequent briefs and current code document its evolution to the submitted Whisper → Qwen2.5 0.5B → Kokoro stack. The live encounter director can request a constrained scene choice from the local LLM and retains deterministic fallback logic. The video shows actual specification, agent and report excerpts rather than a newly invented development history.
+
 Two different uses of AI should not be confused:
 
 1. **Development:** Kiro specs, steering and a custom CLI agent structure the work. Codex also assisted later implementation/debugging, headset checks and submission preparation. Human headset feedback shaped the interaction and combat tuning.

@@ -2,13 +2,15 @@
 
 - Native application: GOLIATH, `com.intentionalstudio.goliath`.
 - Unity: 6000.6.2f1, Android IL2CPP build.
-- Build completed at 13:55 EST: **Succeeded, zero errors**. Unity reported 407 warnings; these are not presented as a warning-free build.
-- Installed and launched on the connected Quest 3 at 13:56 EST. A real-player question and complete spoken answer were verified at 13:59 EST, in both the Quest recording and device logs.
+- Latest build completed at **14:54 EST**: **Succeeded, zero errors**, 119 seconds. Unity reported 407 warnings; these are not presented as a warning-free build.
+- Installed and launched on the connected Quest 3 at 14:56 EST. Crowded combat and two night clears were recorded, followed by isolated witch, bat and boss captures. The witch was defeated through tracked hand contact at 15:07 EST, the bat flyby ran at 15:09 EST, and the selected boss was defeated with its earned clear celebration at 15:12 EST.
+- The unchanged conversation pipeline was verified on the preceding build at 13:59 EST, in both the Quest recording and device logs.
 - APK signature verified with Android apksigner, APK Signature Scheme v2.
-- APK SHA-256: `b4ed30f21f903b7963fea64d02564ff44bcc38bf5ffce9b45b84262c63bea228`.
-- Gameplay source: bc9d1a2. Conversation participants are protected through a nearby release; other ghosts and combat timers wait. Follow-up questions wait for a pending answer instead of cancelling it. The build also restores optional dialogue above held ghosts. It defaults on, persists the player choice, and is controlled in the gear. Mic Setup in the gear shares the startup route to Quest microphone settings.
+- APK SHA-256: `e63af2ea3918d8c2498ee7b7b97a41649edc4b30dffd3c822fa12b01af6b3cfa` (825,758,107 bytes).
+- APK uses the existing Android debug certificate for sideloaded hackathon testing; it is not represented as a production-store release.
+- This build adds the persistent Crowd Next setting and explicit recording encounter selection to gameplay baseline bc9d1a2. Conversation participants are protected through a nearby release; other ghosts and combat timers wait. Follow-up questions wait for a pending answer instead of cancelling it. Dialogue above held ghosts defaults on, persists the player choice, and is controlled in the gear. Mic Setup shares the startup route to Quest microphone settings.
 - The existing startup microphone check prompts on missing permission or a system-muted microphone. The app does not bypass OS permission or secretly unmute the microphone.
-- Repository history was scanned with Gitleaks through gameplay commit bc9d1a2: 115 commits, no detected secrets. This is a scanner result, not a guarantee that every possible secret is absent.
+- Repository history and the updated gameplay script directory were scanned with Gitleaks on December 4, with no detected secrets. This is a scanner result, not a guarantee that every possible secret is absent.
 
 The demo uses actual Quest capture. Generated narration is an editorial track, not substituted ghost dialogue. Response latency is only stated if supported by the recorded exchange or matching device logs.
 

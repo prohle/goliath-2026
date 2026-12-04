@@ -112,7 +112,7 @@ public class GhostGear : MonoBehaviour
     Material cogMat;
     Texture2D ringTex;
     Ctl cSize, cSpeed, cTalk, cScan, cMR, cWorld, cReal, cGhost, cOff, cStory;
-    Ctl cMaster, cMusic, cVoices, cExit, cCaptions;
+    Ctl cMaster, cMusic, cVoices, cExit, cCaptions, cCrowd;
     const float VolX = 0.335f;    // the VOLUME board's centre, to the right of the main board
     /// <summary>Brief 69: EXIT is armed at this time; a second press within three seconds quits.</summary>
     float exitArmAt = -1f;
@@ -149,7 +149,7 @@ public class GhostGear : MonoBehaviour
         if (cog.gameObject.activeSelf && (q - cog.position).sqrMagnitude <= (CogRadius + 0.04f) * (CogRadius + 0.04f)) return true;
         if (!open) return false;
         Vector3 l = panel.InverseTransformPoint(q);
-        return l.x >= -0.15f - Capture && l.x <= VolX + 0.16f + Capture && Mathf.Abs(l.y) <= 0.16f + Capture && l.z >= HoverNear - 0.02f && l.z <= HoverFar;
+        return l.x >= -0.15f - Capture && l.x <= VolX + 0.16f + Capture && l.y >= -0.212f - Capture && l.y <= 0.16f + Capture && l.z >= HoverNear - 0.02f && l.z <= HoverFar;
     }
 
     // ---------------------------------------------------------------- build
@@ -195,8 +195,8 @@ public class GhostGear : MonoBehaviour
         Plain(bd);
         bd.name = "Gear Board";
         bd.transform.SetParent(panel, false);
-        bd.transform.localPosition = new Vector3(0f, 0f, CapDepth + 0.006f);
-        bd.transform.localScale = new Vector3(0.32f, 0.34f, 0.004f);
+        bd.transform.localPosition = new Vector3(0f, -0.026f, CapDepth + 0.006f);
+        bd.transform.localScale = new Vector3(0.32f, 0.392f, 0.004f);
         bd.GetComponent<Renderer>().sharedMaterial = NewMat(BoardColor, 3099);
         board = bd.transform;
 
@@ -217,13 +217,16 @@ public class GhostGear : MonoBehaviour
         cTalk = AddSlider("How talkative", "HOW TALKATIVE {0:0.0}", -0.026f,
             () => Mathf.Clamp01(GoliathSettings.Talkative / GoliathSettings.TalkativeMax),
             t => GoliathSettings.Talkative = t * GoliathSettings.TalkativeMax);
-        cMR = AddButton("Mode MR", "MR", -0.07f, -0.078f, 0.066f, () => DoMode(false));
-        cWorld = AddButton("Mode WORLD", "WORLD", 0.07f, -0.078f, 0.066f, () => DoMode(true));
+        cCrowd = AddSlider("Crowd next assault", "CROWD NEXT {0:0.0}x", -0.078f,
+            () => GoliathSettings.CrowdIntensity - 1f,
+            t => GoliathSettings.SetCrowdIntensity(1f + t));
+        cMR = AddButton("Mode MR", "MR", -0.07f, -0.130f, 0.066f, () => DoMode(false));
+        cWorld = AddButton("Mode WORLD", "WORLD", 0.07f, -0.130f, 0.066f, () => DoMode(true));
         cMR.IsOn = () => !WorldMode.On;
         cWorld.IsOn = () => WorldMode.On;
-        cReal = AddButton("Hand look REAL", "REAL", -0.095f, -0.130f, 0.043f, () => DoLook(HandLook.Real));
-        cGhost = AddButton("Hand look GHOST", "GHOST", 0f, -0.130f, 0.043f, () => DoLook(HandLook.Ghost));
-        cOff = AddButton("Hand look OFF", "OFF", 0.095f, -0.130f, 0.043f, () => DoLook(HandLook.Off));
+        cReal = AddButton("Hand look REAL", "REAL", -0.095f, -0.182f, 0.043f, () => DoLook(HandLook.Real));
+        cGhost = AddButton("Hand look GHOST", "GHOST", 0f, -0.182f, 0.043f, () => DoLook(HandLook.Ghost));
+        cOff = AddButton("Hand look OFF", "OFF", 0.095f, -0.182f, 0.043f, () => DoLook(HandLook.Off));
         cReal.IsOn = () => RealHands.Look == HandLook.Real;
         cGhost.IsOn = () => RealHands.Look == HandLook.Ghost;
         cOff.IsOn = () => RealHands.Look == HandLook.Off;
@@ -720,10 +723,12 @@ public class GhostGear : MonoBehaviour
     {
         c.Dragger = null;
         if (c == cMaster || c == cMusic || c == cVoices) GoliathAudio.Save();
+        if (c == cCrowd) PlayerPrefs.Save();
         Debug.Log($"[GOLIATH gear] t={Time.unscaledTime:F2}: {c.Name.ToUpperInvariant()} set to {string.Format("{0:0.0}", Shown(c))}");
     }
 
     float Shown(Ctl c) => c == cSize ? Mathf.Lerp(factory.MinHeightM, factory.MaxHeightM, c.T) * 100f
+        : c == cCrowd ? 1f + c.T
         : c == cSpeed ? c.T * MaxSpeedMul : c == cMaster || c == cMusic || c == cVoices ? c.T * 100f : c.T * GoliathSettings.TalkativeMax;
 
     /// <summary>Colour, travel, label and knob of one control, every frame the panel is open.</summary>

@@ -2,7 +2,7 @@
 
 ## Intended device and access
 
-The submission is the native **Meta Quest 3** application, package `com.intentionalstudio.goliath`. No app login or API key is needed. Download the APK from the [Kiroween release](https://github.com/prohle/goliath-2026/releases/tag/kiroween-2026); install with Android platform-tools as described in the README. Use a clear, safe seated or standing play space and enable hand tracking. Developer mode/USB debugging is required for sideloading.
+The submission is the native **Meta Quest 3** application, package `com.intentionalstudio.goliath`. No app login or API key is needed. Download the APK from the [Kiroween release](https://github.com/prohle/goliath-2026/releases/tag/kiroween-2026-final); install with Android platform-tools as described in the README. Use a clear, safe seated or standing play space and enable hand tracking. Developer mode/USB debugging is required for sideloading.
 
 The `web/` directory is an early mouse/touch prototype. It is not evidence of the full Quest hand-tracking or local speech experience.
 
@@ -14,6 +14,12 @@ The `web/` directory is an early mouse/touch prototype. It is not evidence of th
 4. Hold a ghost, speak a short clear question, then pause for its reply. While conversation is active, other ghosts wait and the participant is protected, including a brief nearby release. The models are bundled on the device. Initial preparation and subsequent reply timing depend on load. An immediate stock reaction is not proof of an LLM-generated answer. See `SUBMISSION_BUILD.md` for the recorded exchange and measured timing.
 5. In the gear, **DIALOGUE ON/OFF** toggles the text above a held ghost; it defaults on and remembers the choice. **MIC SETUP** opens Quest settings so the player can enable the microphone. Use the gear to inspect settings and switch to mixed reality. Permit space access/scan when requested for room-aware placement. Cathedral play does not require a room scan.
 6. Clear an encounter and observe progress. Remove the headset briefly and return to check pause/resume.
+
+The campaign has ten nights and three assaults per night, with bosses at the campaign's five boss checkpoints. Clear celebrations mark progress, and completing the campaign unlocks Blood Night. The gear's Ghost Size slider changes creature scale; Crowd Next changes the population of the next assault, so it does not suddenly remove a fight already in progress.
+
+## Recording controls
+
+For the demonstration, explicit Android launch extras selected existing witch, bat and boss encounters so they could be filmed separately. `goliath_capture` accepts `crowd`, `witch`, `bats` or `boss`; these controls are inactive on an ordinary launch. They set the recording size/crowd settings and select an encounter; they do not synthesize tracked hands, award kills or trigger an unearned victory. The crowded recording also includes a naturally completed Night 2 and its boss-clear celebration. The edited demo does not represent its selected shots as one continuous campaign run; its conversation excerpt is explicitly uncut.
 
 ## What to inspect in the source
 

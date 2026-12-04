@@ -274,6 +274,8 @@ public class HalloweenFx : MonoBehaviour
 
     static Vector3 Bez(Vector3 a, Vector3 c, Vector3 b, float u) => (1 - u) * (1 - u) * a + 2 * (1 - u) * u * c + u * u * b;
 
+    public void ShowRecordingBats() => Flock(22, true);
+
     void Flock(int n, bool setPiece)
     {
         Ensure();

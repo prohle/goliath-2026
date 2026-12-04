@@ -63,6 +63,9 @@ public class FrameStats : MonoBehaviour
             using (var intent = activity.Call<AndroidJavaObject>("getIntent"))
             {
                 string v = intent.Call<string>("getStringExtra", "goliath_soak");
+                string capture = intent.Call<string>("getStringExtra", "goliath_capture");
+                if (capture == "crowd" || capture == "witch" || capture == "bats" || capture == "boss")
+                    StartCoroutine(CaptureEncounter(capture));
                 if (!string.IsNullOrEmpty(v) && int.TryParse(v, out int wave) && wave > 0)
                 {
                     GameManager game = GetComponent<GameManager>();
@@ -195,6 +198,39 @@ public class FrameStats : MonoBehaviour
             Debug.LogWarning("[GOLIATH fps] soak extra unreadable: " + e.Message);
         }
 #endif
+    }
+
+    // Explicit recording launch only. Stages existing encounters; never supplies hand input or awards a kill.
+    System.Collections.IEnumerator CaptureEncounter(string shot)
+    {
+        while (factory == null || factory.Fx == null || factory.Director == null || factory.HeadTransform == null
+            || !PlayFrame.Valid || GameManager.Paused || StoryMode.Opening) yield return null;
+        yield return new WaitForSeconds(2f);
+        factory.SetTargetHeight(0.22f);
+        GoliathSettings.SetCrowdIntensity(2f);
+        var game = GetComponent<GameManager>();
+        if (game == null) yield break;
+        game.Soak(1);
+        yield return null;
+        CombatDirector.Hold = true;
+        factory.Dismiss(null);
+        yield return new WaitForSeconds(2f);
+        var director = factory.Director;
+        CombatDirector.Hold = false;
+        if (shot == "boss")
+        {
+            var nights = GetComponent<NightsManager>();
+            if (nights != null) nights.BeginRecordingBossCheckpoint();
+        }
+        else if (shot == "crowd") director.StartScene(CombatDirector.Scene.Swarm, "selected crowd encounter for recording");
+        else
+        {
+            director.StartScene(CombatDirector.Scene.Breather, "isolated creature recording");
+            CombatDirector.Hold = true;
+            if (shot == "witch") GetComponent<WaveManager>().ShowRecordingWitch();
+            else factory.Fx.ShowRecordingBats();
+        }
+        Debug.Log($"[GOLIATH capture] {shot}: existing gameplay, real tracked hands; ghost size 22 cm, crowd 2x");
     }
 
     System.Collections.IEnumerator Show()

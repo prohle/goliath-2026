@@ -299,6 +299,17 @@ public class NightsManager : MonoBehaviour
         PlayerPrefs.Save();
     }
 
+    // A selected boss checkpoint for filming. Victory still requires the boss to spawn and actually die.
+    public void BeginRecordingBossCheckpoint()
+    {
+        bloodNight = false;
+        BeginNight(2, "selected boss checkpoint for recording");
+        encounters = encountersPerNight;
+        awaitingBoss = true;
+        bossAsked = false;
+        if (RequestScene(out Scene requested, out string why)) director.StartScene(requested, why);
+    }
+
     void BeginNight(int n, string why)
     {
         running = true;

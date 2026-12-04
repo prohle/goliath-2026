@@ -738,6 +738,8 @@ public class WaveManager : MonoBehaviour
     }
 
     /// <summary>Brief 32: the witch: out of a wall at broom height (or out of the air at room depth), then the arcs.</summary>
+    public void ShowRecordingWitch() => SpawnWitch(() => UnityEngine.Random.value, false);
+
     void SpawnWitch(Func<float> r, bool smugOk)
     {
         Bestiary.Record w = Bestiary.Special("broom");

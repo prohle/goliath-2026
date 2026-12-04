@@ -6,7 +6,7 @@ A hands-first ghost battle for **Meta Quest 3**, with a virtual cathedral and mi
 
 **Kiroween 2026 · Frankenstein category · Built with Kiro**
 
-- [Download the submitted Quest APK](https://github.com/prohle/goliath-2026/releases/tag/kiroween-2026)
+- [Download the submitted Quest APK](https://github.com/prohle/goliath-2026/releases/tag/kiroween-2026-final)
 - [Judge setup and five-minute test](docs/JUDGE_GUIDE.md)
 - [Kiro evidence and development history](docs/KIRO_EVIDENCE.md)
 - [Third-party software, models, and attribution](THIRD_PARTY_NOTICES.md)
@@ -14,6 +14,10 @@ A hands-first ghost battle for **Meta Quest 3**, with a virtual cathedral and mi
 ## Play
 
 Use tracked hands, without controllers. Fight through the cathedral's encounters or switch to mixed reality and defend your real room. Physical gestures have different purposes: a flick knocks an enemy back, close contact can finish it, and spells reach or control a crowd. Ghosts react to being held and to the player's voice.
+
+Survive **10 nights**, clear **three assaults per night**, and defeat the **five bosses** along the way to unlock endless Blood Night. Successful clears trigger the Ascension celebration. The gear lets players resize ghosts from **5–45 cm** and set **Crowd Next** from **1–2×** for subsequent assaults.
+
+The authored bestiary contains **100 individually named ghosts across 10 themes**. Kiro's collection design specifies appearances, palettes, body details, movement tells and death designs; procedural Blender tools turn that data into creature assets. Character identity and death-story context inform spoken replies, with extended histories and secrets for featured characters. The flying witch and bat flocks add encounters beyond that hundred-character collection. [Explore the design and implementation evidence](docs/KIRO_EVIDENCE.md).
 
 The speech system combines **Whisper STT → Qwen2.5 LLM → Kokoro TTS**. The submitted build bundles the models and runs inference locally on the headset. Speech recognition and generation use background workers; speech can start sentence by sentence. Spoken exchanges depend on microphone access, a clear phrase, model readiness, and headset load. Scripted reactions and generated replies are separate systems; not every ghost line is an LLM response. We do not claim a universal response time or a measured constant 90 FPS.
 
