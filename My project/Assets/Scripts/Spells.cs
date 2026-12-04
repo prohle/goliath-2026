@@ -53,12 +53,12 @@ public class Spells : MonoBehaviour
 
     [Header("Galaxy")]
     [SerializeField] float galaxyCooldownS = 8f;
-    [SerializeField] float galaxyGravity = 2.5f;
-    [SerializeField] float galaxyLifeS = 5f;
+    [SerializeField] float galaxyFallAcceleration = 0.8f;
+    [SerializeField] float galaxyFlightLifetimeS = 8f;
     [Tooltip("The bloom's radius, metres. The brief says a 50 cm sphere: read here as a 50 cm radius (generous); set 0.25 for a 50 cm diameter.")]
     [SerializeField] float bloomRadiusM = 0.5f;
     [SerializeField] float bloomGrowS = 0.6f;
-    [SerializeField] float bloomLifeS = 1.5f;
+    [SerializeField] float galaxyBloomLifetimeS = 3f;
 
     // ---- hand pose -------------------------------------------------------------------------------------------
     /// <summary>What the spell logic reads: filled from the tracked bones or by the soak's synthetic hand.</summary>
@@ -91,6 +91,8 @@ public class Spells : MonoBehaviour
         public readonly Vector3[] V = new Vector3[Ring];
         public readonly float[] VT = new float[Ring];
         public int Head, Count;
+        public float ThrowPendingAt = -1f;
+        public Vector3 ThrowVelocity;
         public float PalmUpSmooth;
         public Vector3 Axis = Vector3.up;
     }
@@ -214,6 +216,7 @@ public class Spells : MonoBehaviour
             return false;
         }
     }
+    readonly Dictionary<Ghost, int> tornadoDamage = new Dictionary<Ghost, int>();
     readonly HashSet<Ghost> tornadoAffected = new HashSet<Ghost>();
     readonly HashSet<Ghost> galaxyAffected = new HashSet<Ghost>();
     readonly List<Ghost> damageTargets = new List<Ghost>();
@@ -492,6 +495,20 @@ public class Spells : MonoBehaviour
         string rule = open && Vector3.Dot(pk, outward) >= (h.Left ? 0.45f : pushMps) ? "open-palm push"
                     : closed && ps >= (h.Left ? 0.65f : throwMps) ? "closing fling"
                     : ps >= (h.Left ? 0.9f : swingMps) && Vector3.Dot(pk / ps, Flat(factory.HeadForwardWorld).normalized) > -0.5f ? "hard swing" : null; // the rear 120 deg is the wind-up
+        if (h.Left && (rule != null || h.ThrowPendingAt >= 0f))
+        {
+            if (h.ThrowPendingAt < 0f) h.ThrowPendingAt = now;
+            if (pk.sqrMagnitude > h.ThrowVelocity.sqrMagnitude) h.ThrowVelocity = pk;
+            // Capture the throw's acceleration, not just the speed at the first threshold crossing.
+            if (now - h.ThrowPendingAt < 0.12f && !closed) {
+                DrawGalaxyHeld(h, p, now, camRight, camUp);
+                return;
+            }
+            Vector3 aim = pk.sqrMagnitude > 0.04f ? pk.normalized : h.ThrowVelocity.normalized;
+            Release(h, aim * h.ThrowVelocity.magnitude, outward, "measured toss", now);
+            h.ThrowPendingAt = -1f;
+            return;
+        }
         if (rule != null)
         {
             Release(h, pk, outward, rule, now);
@@ -511,6 +528,8 @@ public class Spells : MonoBehaviour
         h.State = St.Charging;
         h.ArmT = 0f;
         h.ChargeT = 0f;
+        h.ThrowPendingAt = -1f;
+        h.ThrowVelocity = Vector3.zero;
         h.TiltT = 0f;
         h.ClosedT = 0f;
         h.NextLog = now + 1f;
@@ -630,6 +649,7 @@ public class Spells : MonoBehaviour
         tAge = 0f;
         tKills = 0;
         tornadoAffected.Clear();
+        tornadoDamage.Clear();
         tCaughtTotal = 0;
         tPendingPop = -1f;
         tWhooshAt = now;
@@ -675,12 +695,15 @@ public class Spells : MonoBehaviour
             float dx = gp.x - tPos.x, dz = gp.z - tPos.z;
             Vector3 funnelContact = new Vector3(tPos.x, Mathf.Clamp(g.Centre.y, tPos.y, tPos.y + H), tPos.z);
             if (g.DistanceTo(funnelContact) <= rTop) {
+                if (!tornadoDamage.ContainsKey(g)) tornadoDamage[g] = 4;
                 batch.Clear(); batch.Add(g);
                 tKills += KillBatch("tornado", batch, true, 0.3f);
                 continue;
             }
             if (dx * dx + dz * dz > suck * suck || IsCaught(g)) continue;
             if (g.Smug) { g.Rebuff(); tornadoAffected.Add(g); continue; }
+            float distanceFraction = Mathf.Sqrt(dx * dx + dz * dz) / Mathf.Max(suck, 0.01f);
+            tornadoDamage[g] = distanceFraction <= 0.33f ? 4 : distanceFraction <= 0.66f ? 3 : 2;
             float pop = tPendingPop > now + 0.2f ? tPendingPop : now + popDelayS;
             tPendingPop = pop;
             caught.Add(new Caught { G = g, T0 = now, Ang = Mathf.Atan2(dz, dx), R0 = Mathf.Sqrt(dx * dx + dz * dz), Y0 = gp.y, Pop = pop });
@@ -792,7 +815,7 @@ public class Spells : MonoBehaviour
             if (galaxy && ghost.Smug) ghost.CrackSmug(tag);
             damageTargets.Add(ghost);
         }
-        game.DamageKills(damageTargets, 2, tag);
+        game.DamageKills(damageTargets, 2, tag, galaxy ? null : tornadoDamage);
         int killed = 0;
         foreach (Ghost ghost in damageTargets)
         {
@@ -857,7 +880,7 @@ public class Spells : MonoBehaviour
 
     void ThrowGalaxy(SpellHand h, Vector3 peak, float now)
     {
-        float sp = Mathf.Clamp(peak.magnitude, 0.45f, 5f);
+        float sp = Mathf.Clamp(peak.magnitude * 1.25f, 0.45f, 8f);
         Vector3 aim = peak.sqrMagnitude > 0.001f ? peak.normalized : Outward(h.Pose.Palm, factory.HeadWorld);
         gVel = aim * sp;
         gPos = h.Pose.Palm + aim * 0.05f;
@@ -880,7 +903,7 @@ public class Spells : MonoBehaviour
     void FlyGalaxy(float now, float dt, Vector3 right, Vector3 up)
     {
         gAge += dt;
-        gVel.y -= galaxyGravity * dt;
+        gVel.y -= galaxyFallAcceleration * dt;
         Vector3 step = gVel * dt;
         float d = step.magnitude;
         Vector3 at = gPos + step;
@@ -920,7 +943,7 @@ public class Spells : MonoBehaviour
                 }
             }
         }
-        if (why == null && gAge >= galaxyLifeS) why = "its own life running out";
+        if (why == null && gAge >= galaxyFlightLifetimeS) why = "its own life running out";
         gPos = at;
         DrawGalaxy(gPos, gNormal, 0.1f, now, 1f, 360, right, up);
         if (sparks != null)
@@ -944,7 +967,7 @@ public class Spells : MonoBehaviour
         bloomT += dt;
         float grow = Mathf.Clamp01(bloomT / bloomGrowS);
         float R = bloomRadiusM * (1f - (1f - grow) * (1f - grow) * (1f - grow));
-        float fade = Mathf.Clamp01(1f - (bloomT - bloomGrowS) / Mathf.Max(bloomLifeS - bloomGrowS, 0.1f));
+        float fade = Mathf.Clamp01(1f - (bloomT - bloomGrowS) / Mathf.Max(galaxyBloomLifetimeS - bloomGrowS, 0.1f));
         if (bloomT <= bloomGrowS + 0.25f) // the wave kills every ghost it reaches
         {
             batch.Clear();
@@ -988,7 +1011,7 @@ public class Spells : MonoBehaviour
         Color flash = Color.white;
         flash.a = Mathf.Clamp01(1f - bloomT / 0.35f);
         if (flash.a > 0.01f) galaxyCloud.Add(bloomAt, 0.7f * bloomRadiusM * (0.4f + grow), flash, right, up);
-        if (bloomT >= bloomLifeS)
+        if (bloomT >= galaxyBloomLifetimeS)
         {
             bloomOn = false;
             Debug.Log($"[GOLIATH galaxy] t={now:F2}: DISSIPATED after {bloomT:F1} s: {gKills} killed");
@@ -1162,7 +1185,7 @@ public class Spells : MonoBehaviour
         Vector3 start = palm + Vector3.up * 0.17f;
         Vector3 to = target.Centre - start;
         float tf = to.magnitude / speed;
-        Vector3 dir = (to + Vector3.up * (0.5f * galaxyGravity * tf * tf)).normalized;
+        Vector3 dir = (to + Vector3.up * (0.5f * galaxyFallAcceleration * tf * tf)).normalized;
         float fling = 0f;
         Vector3 p = palm;
         while (fling < 0.2f && !gFly)

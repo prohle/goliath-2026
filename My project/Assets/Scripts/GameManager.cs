@@ -685,7 +685,7 @@ public class GameManager : MonoBehaviour
     /// Called by GhostFactory when a thrown ghost lands, or hits others in flight. Each takes 1 damage;
     /// the ones it killed score and get the juice. Brief 26: the flick no longer calls this.
     /// </summary>
-    public void DamageKills(List<Ghost> hits, int damage = 1, string attack = "throw")
+    public void DamageKills(List<Ghost> hits, int damage = 1, string attack = "throw", IReadOnlyDictionary<Ghost, int> damageByTarget = null)
     {
         if (state == State.Ready && !StoryMode.Opening) OnTrapStart();
         if (state != State.Playing || hits.Count == 0) return;
@@ -693,7 +693,8 @@ public class GameManager : MonoBehaviour
         for (int i = 0; i < hits.Count; i++)
         {
             if (Intangible(hits[i], "a hit")) continue;
-            for (int point = 0; point < damage && hits[i].Alive; point++)
+            int amount = damageByTarget != null && damageByTarget.TryGetValue(hits[i], out int assigned) ? assigned : damage;
+            for (int point = 0; point < amount && hits[i].Alive; point++)
                 if (hits[i].Hit()) killed.Add(hits[i]);
         }
         if (killed.Count == 0) return;
