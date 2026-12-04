@@ -436,9 +436,14 @@ public class CombatDirector : MonoBehaviour
         }
     }
 
+    public bool LastSceneEarned { get; private set; }
+    public int EncounterTarget => sceneQuota;
+    public int EncounterProgress => Mathf.Clamp(encounterKills - sceneKills0, 0, sceneQuota);
+
     bool SceneOver()
     {
         if (sceneT < 3f) return false;
+        if (Show == Scene.SmugDuel || Show == Scene.Baron) return duelist != null && !duelist.Alive;
         if (sceneT >= sceneMaxS) return true;
         // Brief 80 (the founder never sees the level-up: no night ever cleared in the soak): the quota is
         // a KILL count, not a death toll — banish that many of the cast and the scene is done, whatever
@@ -450,7 +455,7 @@ public class CombatDirector : MonoBehaviour
         // "SCENE 2 SMUGDUEL over after 3 s (0 kills)", then the Bone Baron the same, the duel never formed
         // and the watchdog cleared the night anyway (the founder: "too simple to the effect of super boring").
         if (sceneSpawned > 0 && encounterKills - sceneKills0 >= sceneQuota) return true;
-        if (Show == Scene.Troop) return troop == null || (troop.Broken && troop.Alive == 0) || (troop.Attempted >= troop.Count && troop.Alive == 0);
+        if (Show == Scene.Troop) return troop != null && troop.Attempted > 0 && pending == 0 && troop.Alive == 0 && (troop.Broken || troop.Attempted >= troop.Count);
         // Brief 81: a duel (SmugDuel, Baron) is over only when its duelist has STEPPED OUT and died —
         // never before. sceneSpawned increments when the spawn is planned, but the ghost lands in
         // sceneGhosts only after its 1.5 s tear; in that gap the all-dead loop below saw an empty
@@ -468,6 +473,9 @@ public class CombatDirector : MonoBehaviour
         if (Show == Scene.Troop) TroopTick(dt);
         if ((Now == Phase.Crossfire || Now == Phase.Climax) && SceneOver())
         {
+            LastSceneEarned = (Show == Scene.SmugDuel || Show == Scene.Baron)
+                ? duelist != null && !duelist.Alive
+                : EncounterProgress >= sceneQuota || (sceneT < sceneMaxS && sceneSpawned > 0);
             Scene was = Show;
             Debug.Log($"[GOLIATH director] t={Time.unscaledTime:F2}: SCENE {sceneNo} {was.ToString().ToUpperInvariant()} over after {sceneT:F0} s " +
                       $"({encounterKills} kills this encounter): a {sceneBeatS:F0} s beat, then the Director's next pick");

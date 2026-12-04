@@ -214,8 +214,11 @@ public class NightsManager : MonoBehaviour
         }
         else if (bossAsked && boss == null && Time.unscaledTime - bossAskedAt > bossWatchdogS)
         {
-            Debug.LogWarning($"[GOLIATH nights] t={Time.unscaledTime:F2}: the duel never formed in {bossWatchdogS:F0} s: NIGHT {night} clears anyway (never a stuck campaign)");
-            NightCleared("the duel never formed (the watchdog)");
+            Debug.LogWarning($"[GOLIATH nights] t={Time.unscaledTime:F2}: the duel never formed in {bossWatchdogS:F0} s: retrying NIGHT {night} champion");
+            bossAskedAt = Time.unscaledTime;
+            director.Forced = BossRecord(night);
+            director.StartScene(Scene.Baron, "retry champion spawn without awarding victory");
+            game.Telegraph("The champion is gathering. Prepare for its return.", 5f);
         }
         // the duelist taunts from where it stands (generated in its persona when the brain is idle)
         if (boss != null && boss.Alive && Time.unscaledTime >= nextTaunt) Taunt();
@@ -375,11 +378,19 @@ public class NightsManager : MonoBehaviour
         return false;
     }
 
+    public string ProgressText => !running ? "" : awaitingBoss
+        ? "DEFEAT THE CHAMPION"
+        : $"SEAL THE NIGHT — {encounters}/{encountersPerNight} assaults cleared";
+
     void OnSceneEnded(Scene s)
     {
         if (!running || StoryMode.Active) return;
         if (s == Scene.Baron) return; // the duel's end is judged by the duelist's death (Update), not the scene
         if (s == Scene.Breather || awaitingBoss) return;
+        if (!director.LastSceneEarned) {
+            game.Telegraph("The dead regroup. Finish the next assault to seal this night.", 5f);
+            return;
+        }
         encounters++;
         Debug.Log($"[GOLIATH nights] t={Time.unscaledTime:F2}: NIGHT {night}: encounter {encounters}/{encountersPerNight} cleared ({s})");
         if (encounters < encountersPerNight) return;

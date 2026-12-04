@@ -222,6 +222,12 @@ public class GameManager : MonoBehaviour
             o = StoryObjective.StartsWith("ERADICATE THE DEAD") && left >= 0 ? $"{StoryObjective}: {left} remain" : StoryObjective;
         else if (state == State.Playing) o = $"ERADICATE THE DEAD \u2014 {Mathf.Max(left, 0)} remain\n<size=70%>wave {waves.Wave} \u00b7 {kills} kills</size>";
         else o = $"THE DEAD ARE COMING \u2014 {Mathf.Max(left, 0)} in sight";
+        if (!StoryMode.Active && NightsManager.Instance != null && NightsManager.Instance.ProgressText.Length > 0) {
+            var combat = GetComponent<CombatDirector>();
+            o += "\n<size=65%>" + NightsManager.Instance.ProgressText;
+            if (combat != null) o += $" · {combat.EncounterProgress}/{combat.EncounterTarget} banished";
+            o += "</size>";
+        }
         if (o == Objective) return;
         Objective = o;
         waveText.text = o;

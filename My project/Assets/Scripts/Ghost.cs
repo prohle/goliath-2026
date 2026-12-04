@@ -3081,6 +3081,16 @@ public class Ghost : MonoBehaviour
                 if (u >= 1f) gestureT = -1f;
             }
         }
+        // A seized limb stays restrained while its opposite fights the hold.
+        float gripHeight = grabLocal.y / Mathf.Max(HeightM, 0.01f);
+        bool leftHeld = grabLocal.x < 0f;
+        if (gripHeight < 0.4f) {
+            if (leftHeld) { tHipA *= 0.15f; tKneeA *= 0.15f; tHipB *= 1.25f; }
+            else { tHipB *= 0.15f; tKneeB *= 0.15f; tHipA *= 1.25f; }
+        } else if (gripHeight < 0.8f && Mathf.Abs(grabLocal.x) > VisualHalfWidth * 0.45f) {
+            if (leftHeld) { tArmA *= 0.15f; tSideA *= 0.15f; tArmB *= 1.25f; }
+            else { tArmB *= 0.15f; tSideB *= 0.15f; tArmA *= 1.25f; }
+        }
         // the swing: limbs trail, the body follows a little
         tHipA += trailX; tHipB += trailX; tArmA += trailX * 0.8f; tArmB += trailX * 0.8f;
         tSideA += trailZ; tSideB += trailZ;
