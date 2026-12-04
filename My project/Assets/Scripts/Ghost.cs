@@ -955,7 +955,7 @@ public class Ghost : MonoBehaviour
     /// <summary>One flick's damage. True when it killed (the caller scores it); else flash and pulse.</summary>
     public bool Hit()
     {
-        if (!Alive) return false;
+        if (!Alive || GhostArgue.Protects(this)) return false;
         hp--;
         if (hp <= 0)
         {
@@ -969,6 +969,7 @@ public class Ghost : MonoBehaviour
     /// <summary>Start the death (the squash), after delayS. Idempotent. Alive is false at once.</summary>
     public void Kill(float delayS = 0f)
     {
+        if (GhostArgue.Protects(this)) return;
         if (Alive)
         {
             dead = true;
@@ -1533,6 +1534,12 @@ public class Ghost : MonoBehaviour
 
     void Tick()
     {
+        if (Alive && !Held && GhostArgue.ConversationActive)
+        {
+            Gaze(Mathf.Min(Time.deltaTime, 0.05f));
+            Repaint(1f);
+            return;
+        }
         float dt = Mathf.Min(Time.deltaTime, 0.05f); // web main loop caps dt at 50 ms
         bobT += tempo * dt;
         lifeT += dt;

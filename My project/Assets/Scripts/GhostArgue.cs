@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
+using TMPro;
 
 /// <summary>
 /// Brief 28, the ghost argues with you. A held ghost always has a conversation going, fed three ways:
@@ -72,6 +73,17 @@ public class GhostArgue : MonoBehaviour
     const int Rate = 16000;
     const int Frame = 320;
 
+    static GhostArgue instance;
+    public static bool ConversationActive => instance != null && GoliathSettings.Talkative > 0.01f &&
+                                              (instance.talks.Count > 0 || instance.held.Count > 0);
+    public static bool Protects(Ghost g)
+    {
+        if (instance == null || g == null || GoliathSettings.Talkative <= 0.01f) return false;
+        if (g.Held) return true;
+        // The conversation outlives a momentary release; damage must use that same lifetime.
+        foreach (Talk t in instance.talks) if (!t.Ended && t.G == g) return true;
+        return false;
+    }
     LocalAI ai;
     GhostGrab grab;
     GhostFactory factory;
@@ -98,6 +110,10 @@ public class GhostArgue : MonoBehaviour
         // with a "say something new" nudge and a hotter temperature; only a second repeat falls to the corpus.
         public readonly List<string> Recent = new List<string>();
         public bool Retried;
+        public float ReleasedAt = -1f;
+        public bool Ended;
+        public TextMeshPro Caption;
+        public string CaptionLine = "";
         public int Epoch;            // bumped on every interruption: stale clips and replies are dropped
         public int ReplyGen = -1;
         public readonly StringBuilder Reply = new StringBuilder();
@@ -112,6 +128,8 @@ public class GhostArgue : MonoBehaviour
         // the latency marks of the current exchange
         public float PhraseLastVoiced = -1f, PhraseClosed = -1f, SttMs, FirstTokenAt = -1f, FirstVoiceAt = -1f;
         public bool Exchange;
+        public float[] NextPhrase;
+        public float NextPhraseClosed, NextPhraseLastVoiced, NextPhraseVoiced;
         public string Heard = "";
         public int Tokens;
         public int Spoken;
@@ -169,6 +187,7 @@ public class GhostArgue : MonoBehaviour
 
     void Awake()
     {
+        instance = this;
         grab = GetComponent<GhostGrab>();
         factory = GetComponent<GhostFactory>();
         game = GetComponent<GameManager>();
@@ -362,8 +381,16 @@ public class GhostArgue : MonoBehaviour
         for (int i = 0; i < talks.Count; i++)
         {
             Talk t = talks[i];
+            UpdateCaption(t);
             Hands(t, now);
             Playback(t, now);
+            if (t.NextPhrase != null && t.St == State.Idle && t.Playing == null &&
+                t.Pending == 0 && t.Clips.Count == 0 && t.ReplyGen < 0)
+            {
+                float[] next = t.NextPhrase;
+                t.NextPhrase = null;
+                Heard(t, next, t.NextPhraseClosed, t.NextPhraseLastVoiced, t.NextPhraseVoiced);
+            }
             Silence(t, now);
         }
     }
@@ -375,7 +402,16 @@ public class GhostArgue : MonoBehaviour
         for (int i = talks.Count - 1; i >= 0; i--)
         {
             Talk t = talks[i];
-            if (t.G != null && t.G.Alive && held.Contains(t.G)) continue;
+            if (t.G != null && t.G.Alive)
+            {
+                if (held.Contains(t.G)) { t.ReleasedAt = -1f; continue; }
+                if (t.ReleasedAt < 0f) t.ReleasedAt = now;
+                // A released nearby ghost can hear and finish an exchange without a perfect sustained pinch.
+                bool responding = t.Exchange || t.St == State.Hearing || t.St == State.Thinking ||
+                                  t.ReplyGen >= 0 || t.Pending > 0 || t.Clips.Count > 0 || t.Playing != null;
+                float grace = responding ? 20f : 8f;
+                if (now - t.ReleasedAt < grace && Vector3.Distance(t.G.Centre, factory.HeadWorld) < 1.6f) continue;
+            }
             End(t, t.G != null && t.G.Alive ? "let go" : "killed");
             talks.RemoveAt(i);
         }
@@ -445,6 +481,8 @@ public class GhostArgue : MonoBehaviour
 
     void End(Talk t, string why)
     {
+        t.Ended = true;
+        if (t.Caption != null) Destroy(t.Caption.gameObject);
         t.Epoch++;
         if (t.PrefixTokens < 0 && ai != null) ai.CancelPrefix(t.Slot); // brief 43: never read a persona nobody holds
         if (t.ReplyGen >= 0) ai.CancelReply(t.ReplyGen);
@@ -735,7 +773,7 @@ public class GhostArgue : MonoBehaviour
                 phrasePeak = 0f;
                 lastVoiced = now;
                 Talk t = Focus();
-                if (t != null) { t.RantNoted = false; if (t.St == State.Idle) { t.St = State.Hearing; grab.SayLine(t.G, "<i>*perks up*</i>"); } } // brief 63: the player SEES it hear them
+                if (t != null) { t.RantNoted = false; if (t.St == State.Idle) { t.St = State.Hearing; Say(t, "<i>*perks up*</i>"); } } // brief 63: the player SEES it hear them
             }
             return;
         }
@@ -779,7 +817,7 @@ public class GhostArgue : MonoBehaviour
         Vector3 eye = factory.HeadWorld;
         for (int i = 0; i < talks.Count; i++)
         {
-            float d = Vector3.Distance(talks[i].G.Centre, eye);
+            float d = Vector3.Distance(talks[i].G.Centre, eye) + (talks[i].G.Held ? 0f : 10f);
             if (d < bd) { bd = d; best = talks[i]; }
         }
         return best;
@@ -795,6 +833,16 @@ public class GhostArgue : MonoBehaviour
 
     void Heard(Talk t, float[] pcm, float now, float lastVoicedAt, float voiced)
     {
+        // Preserve the answer already being generated instead of repeatedly cancelling it.
+        if (t.Exchange && (t.St == State.Thinking || t.ReplyGen >= 0 || t.Pending > 0))
+        {
+            t.NextPhrase = pcm;
+            t.NextPhraseClosed = now;
+            t.NextPhraseLastVoiced = lastVoicedAt;
+            t.NextPhraseVoiced = voiced;
+            Debug.Log($"[GOLIATH ear] {t.Name}: follow-up queued until the current answer finishes");
+            return;
+        }
         phrasesHeard++;
         float dur = pcm.Length / (float)Rate;
         Debug.Log($"[GOLIATH ear] t={now:F2}: VAD phrase {dur:F2} s ({voiced:F2} s voiced, peak {Db(phrasePeak)}, noise floor {Db(noise)}) " +
@@ -809,7 +857,7 @@ public class GhostArgue : MonoBehaviour
         t.St = State.Thinking;
         t.LastActivity = now;
         // The thinking beat: it leans in and sucks air through its teeth.
-        grab.SayLine(t.G, "<i>*leans in* tsss...</i>");
+        Say(t, "<i>*leans in* tsss...</i>");
         if (factory.Voices != null) factory.Voices.Play(Sfx.Whoosh, t.G.Centre, 0.35f, 1.9f);
         int epoch = t.Epoch;
         Normalize(pcm);
@@ -989,7 +1037,7 @@ public class GhostArgue : MonoBehaviour
             }
             else
             {
-                grab.SayLine(t.G, line);
+                Say(t, line);
                 string rest = Clean(t.Sentence.ToString());
                 t.Sentence.Length = 0;
                 if (Words(rest) >= 1) Voice(t, rest, epoch);
@@ -1012,7 +1060,7 @@ public class GhostArgue : MonoBehaviour
                 if (nl >= 0) piece = piece.Substring(0, nl);
                 t.Reply.Append(piece);
                 t.Sentence.Append(piece);
-                grab.SayLine(t.G, Clean(t.Reply.ToString()));
+                Say(t, Clean(t.Reply.ToString()));
                 string sent = t.Sentence.ToString();
                 int cut = Boundary(sent, ".!?", 3);
                 if (cut > 0)
@@ -1111,7 +1159,7 @@ public class GhostArgue : MonoBehaviour
     /// <summary>A line straight to the bubble and the voice (corpus, interjections).</summary>
     void SpeakLine(Talk t, string line, float now, string why)
     {
-        grab.SayLine(t.G, line);
+        Say(t, line);
         t.LastActivity = now;
         Voice(t, line, t.Epoch);
     }
@@ -1269,7 +1317,33 @@ public class GhostArgue : MonoBehaviour
         if (speaking) Debug.Log($"[GOLIATH voice] {t.Name} cut off mid-sentence ({why})");
     }
 
-    static bool Alive(Talk t) => t.G != null && t.G.Alive && t.G.Held;
+    void Say(Talk t, string line)
+    {
+        t.CaptionLine = line;
+        grab.SayLine(t.G, line);
+    }
+
+    void UpdateCaption(Talk t)
+    {
+        bool visible = GoliathSettings.GhostCaptions && !t.G.Held && !string.IsNullOrWhiteSpace(t.CaptionLine);
+        if (!visible) { if (t.Caption != null) t.Caption.gameObject.SetActive(false); return; }
+        var juice = GetComponent<KillJuice>();
+        Camera eye = Camera.main;
+        if (juice == null || eye == null) return;
+        if (t.Caption == null)
+        {
+            t.Caption = juice.MakeText("Ghost dialogue", null, Color.white, TextAlignmentOptions.Bottom, new Vector2(0.5f, 0f));
+            t.Caption.outlineWidth = 0.25f;
+            t.Caption.outlineColor = Color.black;
+        }
+        Vector3 at = t.G.Centre + Vector3.up * (t.G.HeightM * 0.5f + 0.03f);
+        t.Caption.text = t.CaptionLine;
+        t.Caption.fontSize = juice.FontSizeFor(32f, Mathf.Max(0.1f, Vector3.Distance(eye.transform.position, at)));
+        t.Caption.transform.SetPositionAndRotation(at, eye.transform.rotation);
+        t.Caption.gameObject.SetActive(true);
+    }
+
+    static bool Alive(Talk t) => !t.Ended && t.G != null && t.G.Alive;
 
     // ---------------------------------------------------------------- 2. the voice's energy
 
@@ -1297,13 +1371,14 @@ public class GhostArgue : MonoBehaviour
         t.RantNoted = true;
         Debug.Log($"[GOLIATH ear] t={now:F2}: a RANT ({voicedTotal:F1} s and counting): {t.Name} rolls its eyes and waits you out");
         Interrupt(t, "ranted at");
-        grab.SayLine(t.G, "<i>" + RantLines[Random.Range(0, RantLines.Length)] + "</i>");
+        Say(t, "<i>" + RantLines[Random.Range(0, RantLines.Length)] + "</i>");
     }
 
     // ---------------------------------------------------------------- silence: it fills the void
 
     void Silence(Talk t, float now)
     {
+        if (!t.G.Held) return;
         if (t.St != State.Idle || inPhrase || t.Playing != null || t.Clips.Count > 0 || t.Pending > 0 || t.PrefixTokens < 0) return;
         // Brief 48: the gear's HOW TALKATIVE slider: 0 = the AI never starts an argument, 2 = it waits half as long
         float talk = GoliathSettings.Talkative;
@@ -1328,6 +1403,7 @@ public class GhostArgue : MonoBehaviour
 
     void Hands(Talk t, float now)
     {
+        if (!t.G.Held) return;
         Ghost g = t.G;
         float dt = Mathf.Max(Time.unscaledDeltaTime, 1e-3f);
         // the hand's pinch point, not the ghost (it wiggles and struggles on its own), smoothed over ~3 frames
@@ -1348,7 +1424,8 @@ public class GhostArgue : MonoBehaviour
         float low = 1f;
         for (int i = 0; i < t.Press.Count; i++) low = Mathf.Min(low, t.Press[i].p);
 
-        if (now < t.NextHandsAt) return;
+        // Holding/turning the character must not cancel a reply to the player's actual question.
+        if (now < t.NextHandsAt || t.Exchange || t.ReplyGen >= 0 || t.Pending > 0 || t.Playing != null) return;
         if (g.Squeezed > squeezeMinP && g.Squeezed - low > squeezeRise)
         {
             t.NextHandsAt = now + 2.5f;

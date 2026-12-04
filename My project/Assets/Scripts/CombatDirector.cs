@@ -203,7 +203,7 @@ public class CombatDirector : MonoBehaviour
     /// <summary>A ghost ready to attack asks. True: it holds a token (granted now or before). False: queued.</summary>
     public bool Request(Ghost g)
     {
-        if (g == null || !g.Alive) return false;
+        if (g == null || !g.Alive || GhostArgue.ConversationActive) return false;
         var grasp = GetComponent<GhostGrab>();
         if (grasp != null && g.Centre.y < grasp.AttackFloor) {
             Return(g, "below the tracked hands");
@@ -634,8 +634,23 @@ public class CombatDirector : MonoBehaviour
 
     // ------------------------------------------------------------------------------------------ the frame
 
+    float conversationPauseAt = -1f;
     void Update()
     {
+        if (GhostArgue.ConversationActive)
+        {
+            if (conversationPauseAt < 0f) conversationPauseAt = Time.time;
+            return;
+        }
+        if (conversationPauseAt >= 0f)
+        {
+            float waited = Time.time - conversationPauseAt;
+            cooldownUntil += waited;
+            nextSpawnAt += waited;
+            foreach (var g in holders) if (grantedAt.ContainsKey(g)) grantedAt[g] += waited;
+            foreach (var g in waiting) if (waitingSince.ContainsKey(g)) waitingSince[g] += waited;
+            conversationPauseAt = -1f;
+        }
         if (factory == null || waves == null) return;
         float dt = Mathf.Min(Time.deltaTime, 0.05f);
         if (!budgetLogged && waves.RoomIsSettled)
@@ -953,6 +968,7 @@ public class CombatDirector : MonoBehaviour
         Debug.Log($"[GOLIATH tear] t={Time.unscaledTime:F2}: a seam opens at {at.ToString("F2")} ({plan.Kind}, {FlatDist(at, factory.HeadWorld):F1} m), " +
                   $"{h * 100f:F0} cm tall: {plan.Who} emerges in {tearS:F1} s");
         yield return new WaitForSeconds(tearS);
+        while (GhostArgue.ConversationActive) yield return null;
         pending--;
         Ghost g = waves.ExecutePlan(plan);
         if (plan.Lure) lureTearing = false;

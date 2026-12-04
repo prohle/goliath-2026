@@ -1248,6 +1248,7 @@ public class GhostGrab : MonoBehaviour
     /// the squish is the POP: a spatial pop, the burst and the big room shake, this frame.</summary>
     void KillHeld(Ghost g, bool pop = false)
     {
+        if (GhostArgue.Protects(g)) return;
         killBuf.Clear();
         killBuf.Add(g);
         for (int i = 0; i < hands.Count; i++)

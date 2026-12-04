@@ -292,6 +292,7 @@ public class WaveManager : MonoBehaviour
 
     void Update()
     {
+        if (GhostArgue.ConversationActive) return;
         // Brief 44: the CombatDirector owns every spawn (four at a time, by sector, through the entry tear). The old wave
         // timers, the lures, the witch's and the coven's schedules are off while it runs (the coven alone would break the cap).
         if (director == null) director = GetComponent<CombatDirector>();

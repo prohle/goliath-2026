@@ -452,7 +452,7 @@ public class GameManager : MonoBehaviour
     /// </summary>
     public bool FlickHit(Ghost g, Vector3 at, Vector3 vel, string who)
     {
-        if (g == null || !g.Alive) return false;
+        if (g == null || !g.Alive || GhostArgue.Protects(g)) return false;
         float now = Time.unscaledTime;
         Flicks++;
         int hp0 = g.Hp;
@@ -692,7 +692,7 @@ public class GameManager : MonoBehaviour
         killed.Clear();
         for (int i = 0; i < hits.Count; i++)
         {
-            if (Intangible(hits[i], "a hit")) continue;
+            if (GhostArgue.Protects(hits[i]) || Intangible(hits[i], "a hit")) continue;
             int amount = damageByTarget != null && damageByTarget.TryGetValue(hits[i], out int assigned) ? assigned : damage;
             for (int point = 0; point < amount && hits[i].Alive; point++)
                 if (hits[i].Hit()) killed.Add(hits[i]);
@@ -726,7 +726,7 @@ public class GameManager : MonoBehaviour
         killed.Clear();
         for (int i = 0; i < hits.Count; i++)
         {
-            if (!hits[i].Alive) continue;
+            if (!hits[i].Alive || GhostArgue.Protects(hits[i])) continue;
             if (mosquito && hits[i].Smug) hits[i].CrackSmug("slapped flat like a mosquito"); // brief 48: a slap never bounces
             else if (Intangible(hits[i], big ? "the fist" : "a kill")) continue;
             hits[i].Kill();
@@ -786,6 +786,7 @@ public class GameManager : MonoBehaviour
     /// <summary>Brief 34: an archer's arrow hit the head: the squeal. Brief 44: no life is lost, no vignette.</summary>
     public void ArrowHit(string from)
     {
+        if (GhostArgue.ConversationActive) return;
         if (state != State.Playing) return;
         attacks++;
         juice.LifeLost();
@@ -796,7 +797,7 @@ public class GameManager : MonoBehaviour
     /// death. True when it cost a life (the ghost hops back); false outside play (it stands and watches).</summary>
     public bool GhostReached(Ghost g)
     {
-        if (!g.Alive || state != State.Playing || Paused) return false;
+        if (!g.Alive || state != State.Playing || Paused || GhostArgue.ConversationActive) return false;
         attacks++;
         juice.LifeLost();
         float t = Time.unscaledTime;

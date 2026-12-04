@@ -136,6 +136,7 @@ public class Arrows : MonoBehaviour
 
     void Update()
     {
+        if (GhostArgue.ConversationActive) return;
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         float dt = Mathf.Min(Time.deltaTime, 0.05f);
         Vector3 head = f.HeadWorld;
