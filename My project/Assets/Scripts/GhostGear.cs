@@ -472,9 +472,7 @@ public class GhostGear : MonoBehaviour
         cogFlashAt = Time.unscaledTime;
         Click(at);
         Debug.Log($"[GOLIATH gear] t={Time.unscaledTime:F2}: {who} PRESSES the COG");
-        if (offer == null) offer = GetComponent<ScanOffer>();
-        if (offer != null && offer.Open && !soaking) offer.Choose("pinched the cog");
-        else SetOpen(!open, recognizer.Head);
+        SetOpen(!open, recognizer.Head);
     }
 
     void Click(Vector3 at)

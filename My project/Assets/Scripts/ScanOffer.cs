@@ -6,7 +6,7 @@ using UnityEngine;
 /// <summary>
 /// Brief 34, the founder's play-flow trio and the clean room (added at runtime by GhostFactory):
 /// - THE SCAN OFFER, every launch, the game's own head-anchored text beside the play field (never a system
-///   dialog): no scan yet: "Scan the room? - pinch the cog to scan · grab a ghost to play as-is" plus the brief
+///   dialog): no scan yet: "Scan the room? - open settings > RESCAN PLAY AREA · grab a ghost to play as-is" plus the brief
 ///   scan hint; the play spot moved (RoomScene.Moved): "You've moved - re-scan for this spot?"; a scan exists:
 ///   "Re-scan? (optional)". It never blocks: ghosts come and a grab plays with it still up; after 10 s it
 ///   folds to a small corner line, and after 30 more it is gone (the gear's SCAN button stays). Pinching the
@@ -328,10 +328,10 @@ public class ScanOffer : MonoBehaviour
             mode = m;
         }
         string s;
-        if (folded) s = m == "rescan" ? "re-scan: pinch the cog" : "scan the room: pinch the cog";
-        else if (m == "moved") s = "You've moved - re-scan for this spot?\npinch the cog to scan · grab a ghost to play as-is" + Hint;
-        else if (m == "rescan") s = "Re-scan? (optional) - pinch the cog";
-        else s = "Scan the room? - pinch the cog to scan · grab a ghost to play as-is" + Hint;
+        if (folded) s = m == "rescan" ? "re-scan: settings > RESCAN PLAY AREA" : "scan the room: settings > RESCAN PLAY AREA";
+        else if (m == "moved") s = "You've moved - re-scan for this spot?\nopen settings > RESCAN PLAY AREA · grab a ghost to play as-is" + Hint;
+        else if (m == "rescan") s = "Re-scan? (optional) - settings > RESCAN PLAY AREA";
+        else s = "Scan the room? - open settings > RESCAN PLAY AREA · grab a ghost to play as-is" + Hint;
         if (text.text != s) text.text = s;
         Place(folded);
     }

@@ -271,7 +271,14 @@ public class GoliathAudio : MonoBehaviour
     {
         // a Reset (or a new output device) stops every source: the bed starts again; voices re-arm on their next line
         if (music != null) music.Rebuild();
-        if (musicSrc != null) musicSrc.Play();
+        if (musicSrc != null) {
+            AudioClip old = musicSrc.clip;
+            musicSrc.Stop();
+            musicSrc.clip = AudioClip.Create("silence", 1024, 2, Mathf.Max(8000, AudioSettings.outputSampleRate), false);
+            if (old != null) Destroy(old);
+            musicSrc.Play();
+        }
+        if (factory != null && factory.Voices != null) factory.Voices.RestoreGeneratedAudio();
         Debug.Log($"[GOLIATH audio] t={Time.unscaledTime:F2}: the audio configuration changed ({(deviceWasChanged ? "a new output DEVICE" : "the rebuild")}): " +
                   $"the music bed restarted, {AudioSettings.outputSampleRate} Hz");
         if (deviceWasChanged) Due(Time.realtimeSinceStartup, "the output device changed");

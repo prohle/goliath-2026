@@ -148,6 +148,28 @@ public class GhostVoices : MonoBehaviour
     readonly List<float> candW = new List<float>();
 
     public bool Built => built;
+    Coroutine bankRoutine;
+    bool rebuildBankPending;
+    public void RestoreGeneratedAudio() => rebuildBankPending = true;
+
+    void RebuildGeneratedBank()
+    {
+        rebuildBankPending = false;
+        if (bankRoutine != null) StopCoroutine(bankRoutine);
+        foreach (var slot in slots) {
+            slot.Src.Stop(); slot.Src.clip = null; slot.EndAt = -1f; slot.HasNext = false;
+        }
+        foreach (var source in sfx) { source.Stop(); source.clip = null; }
+        foreach (var source in squeakSrc) if (source != null) { source.Stop(); source.clip = null; }
+        foreach (var clip in clips) if (clip != null) Destroy(clip);
+        foreach (var clip in pleas) if (clip != null) Destroy(clip);
+        foreach (var clip in sfxClips) if (clip != null) Destroy(clip);
+        clips = new AudioClip[Timbres.Length, 9, MaxPhrases];
+        pleas = new AudioClip[Timbres.Length, PleaVariants];
+        sfxClips = new AudioClip[SfxCount];
+        built = false;
+        bankRoutine = StartCoroutine(Build());
+    }
 
     void Awake()
     {
@@ -336,7 +358,7 @@ public class GhostVoices : MonoBehaviour
             Debug.Log($"[GOLIATH voice] listener '{listener.name}' (enabled {listener.enabled}, {n} in the scene), master {master:F2}, " +
                       $"rolloff logarithmic, near {KindNearM[(int)VoiceKind.Mutter]:F1}-{KindNearM[(int)VoiceKind.Plea]:F1} m, max {maxDistanceM:F0} m");
         }
-        StartCoroutine(Build());
+        bankRoutine = StartCoroutine(Build());
     }
 
     // ---------------------------------------------------------------- per-creature voice
@@ -778,6 +800,7 @@ public class GhostVoices : MonoBehaviour
 
     void Update()
     {
+        if (rebuildBankPending) RebuildGeneratedBank();
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         float now = Time.unscaledTime;
         for (int i = 0; i < slots.Count; i++)
@@ -1147,6 +1170,8 @@ public class GhostVoices : MonoBehaviour
         frame.Start();
         // what the first wave needs first: the pleas and the moans, then the rest
         var jobs = new List<(int theme, int kind, int variant)>();
+        // Restore interaction feedback before the larger procedural voice bank.
+        for (int j = 0; j < SfxCount; j++) jobs.Add((-1, j, 0));
         for (int t = 0; t < Timbres.Length; t++)
             for (int v = 0; v < PleaVariants; v++) jobs.Add((t, (int)VoiceKind.Plea, v));
         for (int t = 0; t < Timbres.Length; t++) jobs.Add((t, (int)VoiceKind.Moan, 0));
@@ -1158,7 +1183,6 @@ public class GhostVoices : MonoBehaviour
             for (int t = 0; t < Timbres.Length; t++)
                 for (int k = 0; k < (int)VoiceKind.Plea; k++)
                     if (v < PhrasesPerKind[k]) jobs.Add((t, k, v));
-        for (int j = 0; j < SfxCount; j++) jobs.Add((-1, j, 0));
         built = false;
         for (int j = 0; j < jobs.Count; j++)
         {
@@ -1186,7 +1210,7 @@ public class GhostVoices : MonoBehaviour
             else clips[job.theme, job.kind, job.variant] = clip;
             clipCount++;
             samples += data.Length;
-            if (j == Timbres.Length * (PleaVariants + 1) - 1) built = true; // pleas and moans: the director can start
+            if (j == SfxCount + Timbres.Length * (PleaVariants + 1) - 1) built = true; // pleas and moans: the director can start
             if (frame.Elapsed.TotalMilliseconds >= buildBudgetMs)
             {
                 frames++;
