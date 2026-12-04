@@ -283,11 +283,28 @@ public class NightsManager : MonoBehaviour
 
     // ---------------------------------------------------------------- the nights
 
+    public void RestartCampaign()
+    {
+        night = 1;
+        encounters = 0;
+        bloodNight = false;
+        running = false;
+        awaitingBoss = bossAsked = false;
+        boss = null;
+        holdUntil = -1f;
+        PlayerPrefs.SetInt(NightKey, 1);
+        PlayerPrefs.SetInt(BloodKey, 0);
+        PlayerPrefs.DeleteKey("goliath_assaults");
+        PlayerPrefs.DeleteKey("goliath_assault_night");
+        PlayerPrefs.Save();
+    }
+
     void BeginNight(int n, string why)
     {
         running = true;
-        encounters = 0;
-        awaitingBoss = false;
+        encounters = PlayerPrefs.GetInt("goliath_assault_night", 0) == n
+            ? Mathf.Clamp(PlayerPrefs.GetInt("goliath_assaults", 0), 0, encountersPerNight) : 0;
+        awaitingBoss = encounters >= encountersPerNight && BossFor.ContainsKey(n);
         bossAsked = false;
         boss = null;
         night = n;
@@ -392,6 +409,9 @@ public class NightsManager : MonoBehaviour
             return;
         }
         encounters++;
+        PlayerPrefs.SetInt("goliath_assault_night", night);
+        PlayerPrefs.SetInt("goliath_assaults", encounters);
+        PlayerPrefs.Save();
         Debug.Log($"[GOLIATH nights] t={Time.unscaledTime:F2}: NIGHT {night}: encounter {encounters}/{encountersPerNight} cleared ({s})");
         if (encounters < encountersPerNight) {
             game.Telegraph($"ASSAULT CLEARED — {encounters}/{encountersPerNight}", 5f);

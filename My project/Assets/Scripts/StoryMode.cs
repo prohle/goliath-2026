@@ -61,6 +61,9 @@ public class StoryMode : MonoBehaviour
     KillJuice juice;
     AudioSource narrator;
     TextMeshPro caption, title;
+    TextMeshPro resumeLabel, restartLabel;
+    int hoveredChoice = -1;
+    bool resumeRequested;
     TextMeshPro skipLabel; // brief 79: the small SKIP affordance the founder asked for (pinch skips, now visibly)
     Vector3 captionBase; // brief 68: the crawl's jitter orbits this
     static readonly Color CaptionBone = new Color(0.93f, 0.9f, 0.82f);
@@ -341,9 +344,19 @@ public class StoryMode : MonoBehaviour
         skipLabel.fontSize = 0.025f;
         skipLabel.fontStyle = FontStyles.Bold;
         skipLabel.characterSpacing = 8f;
-        skipLabel.text = "SKIP INTRO\nCONTINUE SAVED NIGHT";
+        skipLabel.text = "SKIP INTRO";
+        resumeLabel = Instantiate(skipLabel, stage);
+        resumeLabel.name = "Resume saved game";
+        resumeLabel.transform.localPosition += Vector3.up * 0.22f;
+        resumeLabel.text = "RESUME NIGHT " + PlayerPrefs.GetInt("goliath_night", 1);
+        restartLabel = Instantiate(skipLabel, stage);
+        restartLabel.name = "Restart campaign";
+        restartLabel.transform.localPosition += Vector3.up * 0.11f;
+        restartLabel.text = "RESTART FROM NIGHT 1";
+        resumeLabel.gameObject.SetActive(false);
+        restartLabel.gameObject.SetActive(false);
         skipLabel.gameObject.SetActive(false);
-        foreach (TextMeshPro t in new[] { caption, title, skipLabel })
+        foreach (TextMeshPro t in new[] { caption, title, skipLabel, resumeLabel, restartLabel })
             if (t.fontMaterial != null) t.fontMaterial.renderQueue = 3110;
     }
 
@@ -381,17 +394,27 @@ public class StoryMode : MonoBehaviour
             float cyc = (Time.unscaledTime % 4f) / 4f;
             bloodQuad.transform.localPosition = bloodBase + Vector3.down * (0.15f * Mathf.SmoothStep(0f, 1f, cyc));
         }
-        if (beat == Beat.Intro && skippable && Time.unscaledTime > introAt + 1f && (Pinching() || TouchingSkip()))
+        int choice = TouchingChoice();
+        if (choice < 0 && Pinching()) choice = 2; // Existing two-hand pinch still skips only the intro.
+        if (choice != hoveredChoice) { hoveredChoice = choice; pinchT = 0f; }
+        if (beat == Beat.Intro && skippable && Time.unscaledTime > introAt + 1f && choice >= 0)
         {
             pinchT += Time.unscaledDeltaTime;
             if (pinchT > 0.4f && !skip)
             {
+                resumeRequested = choice == 0;
+                if (choice == 1) {
+                    var nights = FindFirstObjectByType<NightsManager>();
+                    if (nights != null) nights.RestartCampaign();
+                }
                 skip = true;
+                if (resumeLabel != null) resumeLabel.gameObject.SetActive(false);
+                if (restartLabel != null) restartLabel.gameObject.SetActive(false);
                 if (narrator != null) narrator.Stop(); // brief 56: a skip cuts the narrator (the old skip fired every remaining line at once)
                 if (caption != null) caption.text = "";
                 if (title != null && title.text != "GOLIATH") title.text = ""; // brief 63: the name stays even on a skip
                 if (skipLabel != null) skipLabel.gameObject.SetActive(false); // brief 79
-                Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: the intro is SKIPPED (both hands pinching, 1 s) after {Time.unscaledTime - introAt:F1} s");
+                Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: the intro choice {choice} is selected (touch held 0.4 s) after {Time.unscaledTime - introAt:F1} s");
             }
         }
         else pinchT = 0f;
@@ -400,22 +423,28 @@ public class StoryMode : MonoBehaviour
         {
             bool showSkip = beat == Beat.Intro && skippable && !skip && Time.unscaledTime > introAt + 1f;
             if (showSkip != skipLabel.gameObject.activeSelf) skipLabel.gameObject.SetActive(showSkip);
+            if (resumeLabel != null) resumeLabel.gameObject.SetActive(showSkip && PlayerPrefs.HasKey("goliath_night"));
+            if (restartLabel != null) restartLabel.gameObject.SetActive(showSkip);
         }
         if (beat == Beat.Baron) BaronTick();
     }
 
     OVRSkeleton[] skipHands;
-    bool TouchingSkip() {
-        if (skipLabel == null || !skipLabel.gameObject.activeSelf) return false;
+    int TouchingChoice() {
+        if (skipLabel == null || !skipLabel.gameObject.activeSelf) return -1;
         if (skipHands == null || skipHands.Length == 0) skipHands = FindObjectsByType<OVRSkeleton>(FindObjectsSortMode.None);
         foreach (var skeleton in skipHands) {
             if (skeleton == null || !skeleton.IsDataValid) continue;
             Transform tip = HandBones.IndexTip(skeleton);
             if (tip == null) continue;
-            Vector3 local = skipLabel.transform.InverseTransformPoint(tip.position);
-            if (Mathf.Abs(local.x) < 0.21f && local.y >= 0f && local.y < 0.10f && Mathf.Abs(local.z) < 0.035f) return true;
+            for (int i = 0; i < 3; i++) {
+                var label = i == 0 ? resumeLabel : i == 1 ? restartLabel : skipLabel;
+                if (label == null || !label.gameObject.activeSelf) continue;
+                Vector3 local = label.transform.InverseTransformPoint(tip.position);
+                if (Mathf.Abs(local.x) < 0.21f && local.y >= 0f && local.y < 0.08f && Mathf.Abs(local.z) < 0.035f) return i;
+            }
         }
-        return false;
+        return -1;
     }
 
     bool Pinching()
@@ -444,6 +473,7 @@ public class StoryMode : MonoBehaviour
     {
         beat = Beat.Intro;
         skip = false;
+        resumeRequested = false;
         introAt = Time.unscaledTime;
         if (GoliathAudio.Instance != null) GoliathAudio.Instance.Sting(storyAfter ? "story mode begins" : "the intro begins"); // brief 57
         CombatDirector.Hold = true;
@@ -549,7 +579,10 @@ public class StoryMode : MonoBehaviour
             Active = false;
             Opening = false;
             Debug.Log($"[GOLIATH intro] t={Time.unscaledTime:F2}: THE ROOM: play state (Ready), the lure tears in; prompt {(skipped ? "in 3 s (after a skip)" : "now")}");
-            if (game != null) game.ArmPrompt(skipped ? 3f : 0f, skipped ? "3 s after the skipped opening" : "the opening is over");
+            if (game != null) {
+                if (resumeRequested) game.OnTrapStart();
+                else game.ArmPrompt(skipped ? 3f : 0f, skipped ? "3 s after the skipped opening" : "the opening is over");
+            }
             yield break;
         }
         Debug.Log($"[GOLIATH story] t={Time.unscaledTime:F2}: the intro ends after {Time.unscaledTime - introAt:F1} s{(skipped ? " (skipped)" : "")}: the Baron's household comes first");
