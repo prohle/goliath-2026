@@ -96,9 +96,22 @@ public static class PlayFrame
                     try {
                         var saved = JsonUtility.FromJson<SavedEquipment>(PlayerPrefs.GetString(key));
                         if (saved != null && saved.forward.sqrMagnitude > 0.5f) {
-                            equipmentOrigin = reference.position + reference.rotation * saved.position;
-                            equipmentForward = reference.rotation * saved.forward;
-                            Debug.Log("[GOLIATH layout] restored equipment from saved room " + id);
+                            Vector3 restoredOrigin = reference.position + reference.rotation * saved.position;
+                            Vector3 restoredForward = Vector3.ProjectOnPlane(reference.rotation * saved.forward, Vector3.up);
+                            // A recognized room can relocalize its floor frame or be entered from another seat.
+                            // Never restore equipment outside the current seated play area.
+                            Vector3 offset = restoredOrigin - equipmentOrigin;
+                            bool reachable = Vector3.ProjectOnPlane(offset, Vector3.up).sqrMagnitude <= 0.35f * 0.35f
+                                && Mathf.Abs(offset.y) <= 0.20f
+                                && restoredForward.sqrMagnitude > 0.5f
+                                && Vector3.Angle(restoredForward, equipmentForward) <= 30f;
+                            if (reachable) {
+                                equipmentOrigin = restoredOrigin;
+                                equipmentForward = restoredForward.normalized;
+                                Debug.Log("[GOLIATH layout] restored equipment from saved room " + id);
+                            } else {
+                                Debug.Log("[GOLIATH layout] saved room placement is outside seated reach; replacing it with the current stable play frame");
+                            }
                         }
                     } catch (System.Exception e) { Debug.LogWarning("[GOLIATH layout] invalid saved layout: " + e.Message); }
                 }
