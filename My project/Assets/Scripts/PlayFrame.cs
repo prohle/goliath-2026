@@ -75,6 +75,51 @@ public static class PlayFrame
         return o + Forward * ahead + Right * side;
     }
 
+    [System.Serializable]
+    sealed class SavedEquipment { public Vector3 position; public Vector3 forward; }
+    static bool equipmentReady;
+    static Vector3 equipmentOrigin, equipmentForward;
+    public static Vector3 EquipmentForward => equipmentReady ? equipmentForward : Forward;
+
+    public static bool TryEquipmentAt(float ahead, float side, float up, out Vector3 point)
+    {
+        point = default;
+        if (!Valid || StoryMode.Opening) return false;
+        if (!equipmentReady) {
+            var room = Object.FindFirstObjectByType<RoomScene>();
+            if (room != null && !room.Resolved) return false;
+            equipmentOrigin = At(0f, 0f);
+            equipmentForward = Forward;
+            if (room != null && room.TryEquipmentRoomReference(out string id, out Pose reference)) {
+                string key = "goliath_equipment_room_v1_" + id;
+                if (PlayerPrefs.HasKey(key)) {
+                    try {
+                        var saved = JsonUtility.FromJson<SavedEquipment>(PlayerPrefs.GetString(key));
+                        if (saved != null && saved.forward.sqrMagnitude > 0.5f) {
+                            equipmentOrigin = reference.position + reference.rotation * saved.position;
+                            equipmentForward = reference.rotation * saved.forward;
+                            Debug.Log("[GOLIATH layout] restored equipment from saved room " + id);
+                        }
+                    } catch (System.Exception e) { Debug.LogWarning("[GOLIATH layout] invalid saved layout: " + e.Message); }
+                }
+                Quaternion inverse = Quaternion.Inverse(reference.rotation);
+                var state = new SavedEquipment {
+                    position = inverse * (equipmentOrigin - reference.position),
+                    forward = inverse * equipmentForward
+                };
+                PlayerPrefs.SetString(key, JsonUtility.ToJson(state));
+                PlayerPrefs.Save();
+            }
+            equipmentForward.y = 0f;
+            equipmentForward.Normalize();
+            equipmentReady = true;
+            Debug.Log($"[GOLIATH layout] fixed shared equipment origin {equipmentOrigin:F3}, forward {equipmentForward:F3}");
+        }
+        point = equipmentOrigin + equipmentForward * ahead
+            + Vector3.Cross(Vector3.up, equipmentForward) * side + Vector3.up * up;
+        return true;
+    }
+
     /// <summary>After a re-derivation: a world point placed against the previous frame, put at the same place in the new one.</summary>
     public static Vector3 Carry(Vector3 p)
     {
@@ -152,11 +197,11 @@ public static class PlayFrame
                 OVRManager.display.RecenteredPose += OnRecentered;
                 hooked = true;
             }
-            Camera cam = Camera.main;
-            if (cam == null) return;
-            Transform head = cam.transform;
-            float now = Time.realtimeSinceStartup;
             if (Valid) return;
+            var rig = Object.FindFirstObjectByType<OVRCameraRig>();
+            Transform head = rig != null ? rig.centerEyeAnchor : Camera.main != null ? Camera.main.transform : null;
+            if (head == null) return;
+            float now = Time.realtimeSinceStartup;
             bool tracked = OVRPlugin.GetNodePositionTracked(OVRPlugin.Node.Head) && OVRPlugin.GetNodeOrientationTracked(OVRPlugin.Node.Head);
             bool present = OVRManager.instance == null || OVRManager.instance.isUserPresent;
             Transform s = TS;
@@ -171,9 +216,8 @@ public static class PlayFrame
                 Derive(head, recenterPending ? "an OS recenter" : $"the first trustworthy head pose ({now - bootAt:F1} s after boot)");
                 recenterPending = false;
             }
-            else if (!Valid && now - bootAt > GiveUpS)
-                Derive(head, $"no trustworthy pose in {GiveUpS:F0} s (tracked {tracked}, present {present}, focused {Application.isFocused}, " +
-                             $"eye {eyeY:F2} m): the pose as it is, hand height floored");
+            // Never lock a seated layout from an unworn or untracked headset, even after a long launch.
+
         }
     }
 }

@@ -118,7 +118,7 @@ public class Grave : MonoBehaviour
         {
             RoomScene room = factory.Room;
             // brief 58: the black hole hangs at hand height on the RIGHT of the play frame, so it waits for the frame
-            bool ready = PlayFrame.Valid; // Wait for the seated frame; do not fall back to a distant floor spot.
+            bool ready = PlayFrame.TryEquipmentAt(HoleAhead, HoleSide, HoleUp, out _);
             if (ready && now - bootAt > 3f && recognizer != null && recognizer.Head != null) Place();
             FrameCost.Add(FrameCost.Grave, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             return;
@@ -424,7 +424,7 @@ public class Grave : MonoBehaviour
             // Brief 58 (the founder: "the blackhole and garlic and cross should be within reach hand level, right now, they
             // are on the floor"): a level swirl in mid-air on the RIGHT, under hand height, within arm's reach. The capture
             // rule is unchanged (the rendered disc's plane): a ghost let go over it falls onto the swirl and is taken.
-            at = PlayFrame.At(HoleAhead, HoleSide, HoleUp);
+            if (!PlayFrame.TryEquipmentAt(HoleAhead, HoleSide, HoleUp, out at)) return;
             discY = at.y;
             Where = "at hand height, dead ahead"; // brief 68: the user's middle, not off to the right
             Build(at);

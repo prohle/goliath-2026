@@ -567,6 +567,26 @@ public class RoomScene : MonoBehaviour
     /// guardian's play area changed since the last session).</summary>
     public bool Moved { get; private set; }
     public string MovedWhy { get; private set; } = "";
+    public bool TryEquipmentRoomReference(out string id, out Pose reference)
+    {
+        id = null; reference = default;
+        Transform space = TrackingSpace();
+        foreach (var anchor in anchors) {
+            try {
+                if (LabelOf(anchor, out _) != SurfaceLabel.Floor) continue;
+                if (!anchor.TryGetComponent(out OVRLocatable loc) || !loc.IsEnabled) continue;
+                if (!loc.TryGetSceneAnchorPose(out OVRLocatable.TrackingSpacePose pose)) continue;
+                Vector3? p = space != null ? pose.ComputeWorldPosition(space) : pose.Position;
+                Quaternion? q = space != null ? pose.ComputeWorldRotation(space) : pose.Rotation;
+                if (!p.HasValue || !q.HasValue) continue;
+                id = anchor.Uuid.ToString();
+                reference = new Pose(p.Value, q.Value);
+                return true;
+            } catch (Exception e) { Debug.LogWarning("[GOLIATH layout] room reference unavailable: " + e.Message); }
+        }
+        return false;
+    }
+
     public bool Resolved => state == State.Ready || state == State.Failed || denied;
 
     void RequestSetup()

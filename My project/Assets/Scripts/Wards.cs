@@ -138,10 +138,11 @@ public class Wards : MonoBehaviour
     bool Rack(out Vector3 garlic, out Vector3 cross, out float yaw)
     {
         if (rackAnchored) { garlic=fixedGarlic; cross=fixedCross; yaw=fixedRackYaw; return true; }
-        if (PlayFrame.Valid && !StoryMode.Opening) {
-            garlic = fixedGarlic = PlayFrame.At(0.26f, -0.27f, -0.18f);
-            cross = fixedCross = PlayFrame.At(0.26f, 0.27f, -0.18f);
-            yaw = fixedRackYaw = Mathf.Atan2(PlayFrame.Forward.x, PlayFrame.Forward.z) * Mathf.Rad2Deg;
+        if (PlayFrame.TryEquipmentAt(0.26f, -0.27f, -0.18f, out garlic)
+            && PlayFrame.TryEquipmentAt(0.26f, 0.27f, -0.18f, out cross)) {
+            fixedGarlic = garlic;
+            fixedCross = cross;
+            yaw = fixedRackYaw = Mathf.Atan2(PlayFrame.EquipmentForward.x, PlayFrame.EquipmentForward.z) * Mathf.Rad2Deg;
             rackAnchored = true;
             return true;
         }
