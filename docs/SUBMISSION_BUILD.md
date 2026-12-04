@@ -2,12 +2,27 @@
 
 - Native application: GOLIATH, `com.intentionalstudio.goliath`.
 - Unity: 6000.6.2f1, Android IL2CPP build.
-- Build completed at 13:17 EST: **Succeeded, zero errors**. Unity reported 407 warnings; these are not presented as a warning-free build.
-- Installed on the connected Quest 3 at 13:18 EST and launched successfully.
+- Build completed at 13:55 EST: **Succeeded, zero errors**. Unity reported 407 warnings; these are not presented as a warning-free build.
+- Installed and launched on the connected Quest 3 at 13:56 EST. A real-player question and complete spoken answer were verified at 13:59 EST, in both the Quest recording and device logs.
 - APK signature verified with Android apksigner, APK Signature Scheme v2.
-- APK SHA-256: `75a2972e4d951c5b9004f5a2fda3eb02e406bdfe2aef07542cdb7ecce31cf9d8`.
-- The final gameplay change restores optional dialogue above held ghosts. It defaults on, persists the player choice, and is controlled in the gear. Mic Setup in the gear shares the startup route to Quest microphone settings.
+- APK SHA-256: `b4ed30f21f903b7963fea64d02564ff44bcc38bf5ffce9b45b84262c63bea228`.
+- Gameplay source: bc9d1a2. Conversation participants are protected through a nearby release; other ghosts and combat timers wait. Follow-up questions wait for a pending answer instead of cancelling it. The build also restores optional dialogue above held ghosts. It defaults on, persists the player choice, and is controlled in the gear. Mic Setup in the gear shares the startup route to Quest microphone settings.
 - The existing startup microphone check prompts on missing permission or a system-muted microphone. The app does not bypass OS permission or secretly unmute the microphone.
-- Repository history was scanned with Gitleaks before submission documentation changes: 112 commits, no detected secrets. This is a scanner result, not a guarantee that every possible secret is absent.
+- Repository history was scanned with Gitleaks through gameplay commit bc9d1a2: 115 commits, no detected secrets. This is a scanner result, not a guarantee that every possible secret is absent.
 
 The demo uses actual Quest capture. Generated narration is an editorial track, not substituted ghost dialogue. Response latency is only stated if supported by the recorded exchange or matching device logs.
+
+## Recorded conversation check
+
+On December 4 at 13:59 EST, the player asked **“What is your name?”** The device transcribed that question and generated **“Gemmulla Greta, my name is.”** Kokoro then spoke the complete answer. The generated name differs from the character's authored name (Gallows Greta); the demo retains the actual response rather than correcting or replacing it.
+
+- Speech recognition: **918 ms**.
+- Language model: **265 ms to first token**, **727 ms for the complete 10-token reply**.
+- Speech synthesis: **3,073 ms**.
+- Last detected player word to first spoken reply: **5.37 seconds** including endpoint detection, queueing and playback.
+- The conversation ended after **one completed exchange**, rather than being killed mid-answer. Combat director state stayed at Crossfire 3 seconds during the conversation and resumed afterward.
+
+These measurements describe this one recorded exchange, not guaranteed latency. The demo preserves the question, waiting time and reply in one continuous excerpt. A separate synthetic-input test did not complete and is not used as submission proof.
+
+
+
