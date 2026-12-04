@@ -1456,6 +1456,23 @@ public class Ghost : MonoBehaviour
     /// from it, arms up, shrieking at the onset. Off the player, a wall, the ceiling or the rope, it falls
     /// first. Pushed, never killed. A ghost that cannot get farther (a corner, the room's edge) cowers.
     /// </summary>
+    // A visible ballistic shove, without a second damage event on landing.
+    public void Knockback(Vector3 worldDirection, float speed = 2.2f)
+    {
+        if (!Alive || Held || entombed) return;
+        trapped = false;
+        Unhook();
+        if (D != null) D.Return(this, "knocked back");
+        Vector3 direction = Vector3.ProjectOnPlane(worldDirection, Vector3.up);
+        if (direction.sqrMagnitude < 0.001f) direction = PlayFrame.Forward;
+        flying = true;
+        thrown = false;
+        hurtOnLand = false;
+        flightWhy = "attack knockback";
+        vel = f.Horde.InverseTransformVector(direction.normalized * speed + Vector3.up * 0.8f);
+        thrownHits.Clear();
+    }
+
     public void Repel(Vector3 wardWorld)
     {
         if (!Alive || Held || trapped || entombed || Burrowing || spawnMs < f.MaterialiseMs) return;

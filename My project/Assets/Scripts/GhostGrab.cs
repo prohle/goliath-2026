@@ -1267,7 +1267,7 @@ public class GhostGrab : MonoBehaviour
         {
             factory.Voices.Silence(g);
             for (int i = 1; i < killBuf.Count; i++) factory.Voices.Silence(killBuf[i]);
-            if (pop) factory.Voices.Play(Sfx.Pop, g.Centre, 1f, Mathf.Clamp(0.11f / Mathf.Max(g.HeightM, 0.03f), 0.7f, 1.5f));
+            factory.Voices.Play(pop ? Sfx.Pop : Sfx.Tear, g.Centre, 1f, Mathf.Clamp(0.11f / Mathf.Max(g.HeightM, 0.03f), 0.7f, 1.5f));
         }
         if (game != null) game.InstantKills(killBuf, pop);
         else for (int i = 0; i < killBuf.Count; i++) killBuf[i].Kill();

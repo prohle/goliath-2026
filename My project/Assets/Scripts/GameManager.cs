@@ -489,7 +489,7 @@ public class GameManager : MonoBehaviour
         }
         else
         {
-            g.Repel(at - vel.normalized * 0.05f); // knocked back along the flick, it reels, shrieks
+            g.Knockback(vel, 2.8f); // Visible shove, no extra landing damage.
             if (factory.Voices != null) factory.Voices.Say(g, VoiceKind.Shriek);
         }
         if (now >= nextFlickLog || died)
@@ -685,18 +685,20 @@ public class GameManager : MonoBehaviour
     /// Called by GhostFactory when a thrown ghost lands, or hits others in flight. Each takes 1 damage;
     /// the ones it killed score and get the juice. Brief 26: the flick no longer calls this.
     /// </summary>
-    public void DamageKills(List<Ghost> hits)
+    public void DamageKills(List<Ghost> hits, int damage = 1, string attack = "throw")
     {
+        if (state == State.Ready && !StoryMode.Opening) OnTrapStart();
         if (state != State.Playing || hits.Count == 0) return;
         killed.Clear();
         for (int i = 0; i < hits.Count; i++)
         {
             if (Intangible(hits[i], "a hit")) continue;
-            if (hits[i].Hit()) killed.Add(hits[i]);
+            for (int point = 0; point < damage && hits[i].Alive; point++)
+                if (hits[i].Hit()) killed.Add(hits[i]);
         }
         if (killed.Count == 0) return;
         waves.Killed(Counted(killed));
-        Tell(killed, "throw");
+        Tell(killed, attack);
         kills += killed.Count;
         score += killed.Count * juice.PointsPerKill;
         popAt = Time.unscaledTime * 1000f;
@@ -731,6 +733,8 @@ public class GameManager : MonoBehaviour
         }
         if (killed.Count == 0) return;
         waves.Killed(Counted(killed));
+        if (factory.Voices != null)
+            factory.Voices.Play(mosquito ? Sfx.Squelch : Sfx.Thump, killed[0].Centre, 1f, big ? 0.65f : 1.1f);
         Tell(killed, mosquito ? "slap" : big ? "fist" : "crush");
         kills += killed.Count;
         score += killed.Count * juice.PointsPerKill;

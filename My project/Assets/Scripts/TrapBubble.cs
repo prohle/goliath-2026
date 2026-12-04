@@ -362,11 +362,12 @@ public class TrapBubble : MonoBehaviour
                            Random.Range(0.004f, 0.009f), Random.Range(0.45f, 0.85f), 2.2f, 1.5f);
             }
         }
-        int kills = killBuf.Count;
-        if (kills > 0)
+        int kills = 0;
+        if (game != null) game.DamageKills(killBuf, 1, "bubble");
+        foreach (Ghost ghost in killBuf)
         {
-            if (game != null && game.IsPlaying) game.InstantKills(killBuf, false, 1.3f);
-            else foreach (Ghost g in killBuf) g.Kill();
+            if (!ghost.Alive) kills++;
+            else ghost.Knockback(ghost.Centre - at, 1f);
         }
         Debug.Log($"[GOLIATH trap] t={Time.unscaledTime:F2}: POP by {why}: {kills} killed, at {at.ToString("F2")} " +
                   $"({at.y - owner.Factory.FloorY:F2} m up), {age:F1} s after the seal");

@@ -214,6 +214,10 @@ public class Spells : MonoBehaviour
             return false;
         }
     }
+    readonly HashSet<Ghost> tornadoAffected = new HashSet<Ghost>();
+    readonly HashSet<Ghost> galaxyAffected = new HashSet<Ghost>();
+    readonly List<Ghost> damageTargets = new List<Ghost>();
+
     public bool TornadoFlying => tFly;
     public bool GalaxyBusy => gFly || bloomOn;
     /// <summary>Kills by the last tornado cast / the last galaxy cast (the soak reads these).</summary>
@@ -625,6 +629,7 @@ public class Spells : MonoBehaviour
         tPos = h.Pose.Palm;
         tAge = 0f;
         tKills = 0;
+        tornadoAffected.Clear();
         tCaughtTotal = 0;
         tPendingPop = -1f;
         tWhooshAt = now;
@@ -637,7 +642,7 @@ public class Spells : MonoBehaviour
         if (factory.Voices != null) factory.Voices.Play(Sfx.Whoosh, tPos, 1f, 0.6f);
     }
 
-    float SuckRadius() => Mathf.Lerp(1.0f, 2.2f, tK); // brief 76: the thrown tornado pulls a room-scale radius (was 0.8-1.7 m)
+    float SuckRadius() => Mathf.Lerp(0.8f, 1.6f, tK); // brief 76: the thrown tornado pulls a room-scale radius (was 0.8-1.7 m)
 
     void FlyTornado(float now, float dt, Vector3 right, Vector3 up)
     {
@@ -664,7 +669,7 @@ public class Spells : MonoBehaviour
         for (int i = 0; i < live.Count; i++)
         {
             Ghost g = live[i];
-            if (g == null || !g.Alive || g.Held || g.Trapped || g.Entombed) continue;
+            if (g == null || !g.Alive || g.Held || g.Trapped || g.Entombed || tornadoAffected.Contains(g)) continue;
             Vector3 gp = g.transform.position;
             if (gp.y < yMin || gp.y > yMax) continue;
             float dx = gp.x - tPos.x, dz = gp.z - tPos.z;
@@ -675,7 +680,7 @@ public class Spells : MonoBehaviour
                 continue;
             }
             if (dx * dx + dz * dz > suck * suck || IsCaught(g)) continue;
-            if (g.Smug) g.CrackSmug("tornado");
+            if (g.Smug) { g.Rebuff(); tornadoAffected.Add(g); continue; }
             float pop = tPendingPop > now + 0.2f ? tPendingPop : now + popDelayS;
             tPendingPop = pop;
             caught.Add(new Caught { G = g, T0 = now, Ang = Mathf.Atan2(dz, dx), R0 = Mathf.Sqrt(dx * dx + dz * dz), Y0 = gp.y, Pop = pop });
@@ -775,25 +780,31 @@ public class Spells : MonoBehaviour
         if (factory.Voices != null) factory.Voices.Play(Sfx.Pop, at, 1f, 0.8f);
     }
 
-    /// <summary>Smugness is cracked first (a smug ghost shrugs off every kill), the kill goes through the shared scoring,
-    /// extra victims add style points. Returns how many died.</summary>
+    // Ranged spells have one damage budget per target per cast, including direct impact + bloom.
     int KillBatch(string tag, List<Ghost> list, bool big, float shake)
     {
-        if (list.Count == 0) return 0;
-        for (int i = 0; i < list.Count; i++)
-            if (list[i].Alive && list[i].Smug) list[i].CrackSmug(tag);
-        if (game.IsPlaying) game.InstantKills(list, big, shake);
-        else for (int i = 0; i < list.Count; i++) if (list[i].Alive) list[i].Kill();
-        int n = 0;
-        for (int i = 0; i < list.Count; i++)
+        bool galaxy = tag == "galaxy";
+        var affected = galaxy ? galaxyAffected : tornadoAffected;
+        damageTargets.Clear();
+        foreach (Ghost ghost in list)
         {
-            if (list[i].Alive) continue;
-            n++;
-            if (list[i].Locomotion == Ghost.Loco.Broom)
-                Debug.Log($"[GOLIATH {tag}] the witch {list[i].name} is knocked off her broom: it clatters down");
+            if (ghost == null || !ghost.Alive || !affected.Add(ghost)) continue;
+            if (galaxy && ghost.Smug) ghost.CrackSmug(tag);
+            damageTargets.Add(ghost);
         }
-        if (n > 1) game.AddScore((n - 1) * 2);
-        return n;
+        game.DamageKills(damageTargets, galaxy ? 2 : 1, tag);
+        int killed = 0;
+        foreach (Ghost ghost in damageTargets)
+        {
+            if (!ghost.Alive) { killed++; continue; }
+            if (galaxy) ghost.Knockback(ghost.Centre - gPos, 1.5f);
+            else ghost.Banish(tPos, 2f);
+        }
+        if (damageTargets.Count > 0 && factory.Voices != null)
+            factory.Voices.Play(galaxy ? Sfx.Bang : Sfx.Thump,
+                galaxy ? gPos : tPos, 1f, galaxy ? 0.7f : 0.9f);
+        if (killed > 1) game.AddScore((killed - 1) * 2);
+        return killed;
     }
 
     // ---- galaxy -----------------------------------------------------------------------------------------------
@@ -853,6 +864,7 @@ public class Spells : MonoBehaviour
         LastGalaxyDir = gVel.normalized;
         gAge = 0f;
         gKills = 0;
+        galaxyAffected.Clear();
         gFly = true;
         h.State = St.Idle;
         h.ArmT = 0f;
@@ -927,7 +939,7 @@ public class Spells : MonoBehaviour
             for (int i = 0; i < live.Count; i++)
             {
                 Ghost g = live[i];
-                if (g == null || !g.Alive || g.Held || g.Entombed) continue;
+                if (g == null || !g.Alive || g.Held || g.Entombed || galaxyAffected.Contains(g)) continue;
                 if (g.DistanceTo(bloomAt) <= Mathf.Max(R, 0.12f)) batch.Add(g);
             }
             if (batch.Count > 0)
