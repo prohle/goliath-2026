@@ -184,7 +184,7 @@ public class GoliathAudio : MonoBehaviour
         // Only intelligible dialogue ducks the music; routine cries must not suppress the whole game.
         bool narrating = StoryMode.Instance != null && StoryMode.Instance.Narrating;
         bool speaking = factory != null && factory.Voices != null && factory.Voices.Speaking;
-        float targetDuck = narrating ? 0.45f : speaking ? 0.55f : 1f;
+        float targetDuck = narrating ? 0.45f : speaking ? 0.25f : 1f;
         duck = Mathf.MoveTowards(duck, targetDuck, Time.unscaledDeltaTime * (targetDuck < duck ? 4f : 1.5f));
         float gameplayGain = game != null && game.IsPlaying ? 1.25f : 1f;
         music.SetGain(Music * duck * gameplayGain);

@@ -73,7 +73,7 @@ public class GhostVoices : MonoBehaviour
     static readonly float[] KindNearM = { 1.1f, 1.2f, 1.2f, 1.2f, 1.2f, 1.2f, 1.2f, 1.3f, 1.6f };
     // Brief 36: every clip is levelled to this RMS (about -13 dBFS) under a soft limiter: a whisper-hiss theme
     // must be as present as a boom.
-    const float TargetRms = 0.22f;
+    const float TargetRms = 0.30f;
 
     /// <summary>
     /// THE archetype-to-timbre table (one row per bestiary theme). f0: the theme's speaking pitch, Hz.
@@ -263,7 +263,7 @@ public class GhostVoices : MonoBehaviour
         pick.Prio = SpeechPrio;
         pitch = 1f;
         pick.Src.pitch = pitch;
-        pick.Src.spatialBlend = 0.2f; // Keep direction without losing intelligibility to distance.
+        pick.Src.spatialBlend = 0f; // Spoken replies stay as audible as the intro at every gameplay distance.
         pick.Src.volume = Mathf.Clamp01(SpeechGain * master);
         // Brief 81 (the founder: "the voice of the ghost is not clear"): Play dressed the TTS clip in the
         // full voice signature — the theme's throat lowpass (as deep as 850 Hz for the Buried Alive), the
@@ -712,7 +712,7 @@ public class GhostVoices : MonoBehaviour
         s.Echo.decayRatio = 0.45f + 0.2f * rev;
         s.Echo.wetMix = 0.28f + 0.22f * rev;
         s.Echo.dryMix = 1f;
-        s.Src.spatialBlend = 0.65f; // Keep direction while avoiding the narration-to-gameplay distance drop.
+        s.Src.spatialBlend = 0.25f; // Keep direction while avoiding the narration-to-gameplay distance drop.
         s.Src.pitch = pitch;
         s.Src.volume = Mathf.Clamp01(KindGain[(int)kind] * master * 1.4f);
         s.Src.minDistance = KindNearM[(int)kind] * Mathf.Max(1f, roomK); // brief 36: a big room carries farther, a small one never quieter
