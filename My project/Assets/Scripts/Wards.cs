@@ -139,8 +139,8 @@ public class Wards : MonoBehaviour
     {
         if (rackAnchored) { garlic=fixedGarlic; cross=fixedCross; yaw=fixedRackYaw; return true; }
         if (PlayFrame.Valid && !StoryMode.Opening) {
-            garlic = fixedGarlic = PlayFrame.At(0.26f, -0.27f, 0.02f);
-            cross = fixedCross = PlayFrame.At(0.26f, 0.27f, 0.02f);
+            garlic = fixedGarlic = PlayFrame.At(0.26f, -0.27f, -0.18f);
+            cross = fixedCross = PlayFrame.At(0.26f, 0.27f, -0.18f);
             yaw = fixedRackYaw = Mathf.Atan2(PlayFrame.Forward.x, PlayFrame.Forward.z) * Mathf.Rad2Deg;
             rackAnchored = true;
             return true;

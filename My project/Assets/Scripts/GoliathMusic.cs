@@ -20,6 +20,8 @@ public class GoliathMusic : MonoBehaviour
     float rate = 48000f;
     // main thread -> audio thread
     volatile float gainTarget;
+    volatile float presenceTarget = 1f;
+    float presence = 1f;
     volatile float modeTarget; // 0 room, 1 cathedral
     volatile int stingRequests;
     int stingsDone;
@@ -68,6 +70,7 @@ public class GoliathMusic : MonoBehaviour
     /// <summary>Main thread: the bed's gain (the MUSIC slider x the voice duck), 0..1.</summary>
     public void SetGain(float g) => gainTarget = Mathf.Clamp01(g);
     /// <summary>Main thread: 0 the room's bed, 1 the cathedral's.</summary>
+    public void SetGameplayPresence(bool playing) => presenceTarget = playing ? 2f : 1f;
     public void SetMode(bool cathedral) => modeTarget = cathedral ? 1f : 0f;
     /// <summary>Main thread: ring the toll now.</summary>
     public void Sting() => stingRequests++;
@@ -169,6 +172,7 @@ public class GoliathMusic : MonoBehaviour
         for (int i = 0; i < n; i++)
         {
             gain += (gainTarget - gain) * gk;
+            presence += (presenceTarget - presence) * gk;
             mode += (modeTarget - mode) * mk;
             float tt = (float)t;
             // ---- wind: gusts sweep the band and the level
@@ -278,7 +282,7 @@ public class GoliathMusic : MonoBehaviour
                 stingAge += dt;
                 if (stingAge > 9f) stingAge = -1f;
             }
-            float L = bedL + st, R = bedR + st;
+            float L = bedL * presence + st, R = bedR * presence + st;
             L = L > 0.98f ? 0.98f : L < -0.98f ? -0.98f : L;
             R = R > 0.98f ? 0.98f : R < -0.98f ? -0.98f : R;
             if (ch >= 2)

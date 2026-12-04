@@ -188,6 +188,7 @@ public class GoliathAudio : MonoBehaviour
         duck = Mathf.MoveTowards(duck, targetDuck, Time.unscaledDeltaTime * (targetDuck < duck ? 4f : 1.5f));
         float gameplayGain = game != null && game.IsPlaying ? 1.25f : 1f;
         music.SetGain(Music * duck * gameplayGain);
+        music.SetGameplayPresence(game != null && game.IsPlaying && !narrating);
         music.SetMode(WorldMode.On);
         if (!musicSrc.isPlaying && !GameManager.Paused) musicSrc.Play();
 

@@ -1201,10 +1201,8 @@ public class GhostArgue : MonoBehaviour
                 if (game != null) game.Telegraph($"{t.Name}'s voice broke — it still hears you. Try again.", 3f);
             }
             if (pcm == null || epoch != t.Epoch || !Alive(t)) return;
-            float peak = 0f;
-            for (int i = 0; i < pcm.Length; i++) peak = Mathf.Max(peak, Mathf.Abs(pcm[i]));
-            float gain = peak > 0.0001f ? Mathf.Min(3f, 0.9f / peak) : 1f;
-            for (int i = 0; i < pcm.Length; i++) pcm[i] *= gain;
+            // Match the narration's existing loudness processing, with peak headroom.
+            for (int i = 0; i < pcm.Length; i++) pcm[i] = 0.9f * (float)System.Math.Tanh(pcm[i] * 5f);
             AudioClip clip = AudioClip.Create("Speech " + t.Name, pcm.Length, 1, ai.VoiceRate, false);
             clip.SetData(pcm, 0);
             t.Clips.Enqueue((clip, text, epoch, ms));
