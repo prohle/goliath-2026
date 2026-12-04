@@ -341,20 +341,20 @@ public class StoryMode : MonoBehaviour
         // second (pinch anywhere still skips, brief 56; the label makes the affordance visible)
         skipLabel = juice.MakeText("Story Skip", stage, new Color(0.93f, 0.9f, 0.82f, 0.85f), TextAlignmentOptions.Center, new Vector2(0.5f, 0f));
         skipLabel.transform.localPosition = new Vector3(0.40f, -0.28f, 0.48f);
-        skipLabel.rectTransform.sizeDelta = new Vector2(0.42f, 0.1f);
+        skipLabel.rectTransform.sizeDelta = new Vector2(0.42f, 0.12f);
         skipLabel.enableAutoSizing = false;
-        skipLabel.fontSize = 0.025f;
+        skipLabel.fontSize = juice.FontSizeFor(28f, 0.48f);
         skipLabel.fontStyle = FontStyles.Bold;
-        skipLabel.characterSpacing = 8f;
+        skipLabel.characterSpacing = 0f;
         skipLabel.text = "SKIP INTRO";
         resumeLabel = Instantiate(skipLabel, stage);
         resumeLabel.name = "Resume saved game";
-        resumeLabel.transform.localPosition += Vector3.up * 0.22f;
+        resumeLabel.transform.localPosition += Vector3.up * 0.28f;
         resumeLabel.text = "RESUME NIGHT " + PlayerPrefs.GetInt("goliath_night", 1);
         restartLabel = Instantiate(skipLabel, stage);
         restartLabel.name = "Restart campaign";
-        restartLabel.transform.localPosition += Vector3.up * 0.11f;
-        restartLabel.text = "RESTART FROM NIGHT 1";
+        restartLabel.transform.localPosition += Vector3.up * 0.14f;
+        restartLabel.text = "RESTART NIGHT 1";
         resumeLabel.gameObject.SetActive(false);
         restartLabel.gameObject.SetActive(false);
         skipLabel.gameObject.SetActive(false);
@@ -443,7 +443,7 @@ public class StoryMode : MonoBehaviour
                 var label = i == 0 ? resumeLabel : i == 1 ? restartLabel : skipLabel;
                 if (label == null || !label.gameObject.activeSelf) continue;
                 Vector3 local = label.transform.InverseTransformPoint(tip.position);
-                if (Mathf.Abs(local.x) < 0.21f && local.y >= 0f && local.y < 0.08f && Mathf.Abs(local.z) < 0.035f) return i;
+                if (Mathf.Abs(local.x) < 0.21f && local.y >= 0f && local.y < 0.12f && Mathf.Abs(local.z) < 0.035f) return i;
             }
         }
         return -1;

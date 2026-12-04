@@ -175,11 +175,15 @@ public class GhostArgue : MonoBehaviour
         ai = GetComponent<LocalAI>();
     }
 
+    public bool MicrophonePermissionResolved { get; private set; }
+
     void Start()
     {
         MicState("launch");
 #if UNITY_ANDROID && !UNITY_EDITOR
         StartCoroutine(AskMic());
+#else
+        MicrophonePermissionResolved = true;
 #endif
     }
 
@@ -230,14 +234,15 @@ public class GhostArgue : MonoBehaviour
         if (UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Microphone))
         {
             micAllowed = true;
+            MicrophonePermissionResolved = true;
             Debug.Log("[GOLIATH ear] RECORD_AUDIO already granted: the ghosts can hear you");
             MicState("granted");
             yield break;
         }
         var cb = new UnityEngine.Android.PermissionCallbacks();
-        cb.PermissionGranted += id => { micAllowed = true; Debug.Log("[GOLIATH ear] RECORD_AUDIO granted: the ghosts can hear you"); };
-        cb.PermissionDenied += id => Debug.Log("[GOLIATH ear] RECORD_AUDIO denied: no arguing by voice; shouts, hands and silence still talk");
-        cb.PermissionRequestDismissed += id => Debug.Log("[GOLIATH ear] RECORD_AUDIO dismissed: no arguing by voice");
+        cb.PermissionGranted += id => { MicrophonePermissionResolved = true; micAllowed = true; Debug.Log("[GOLIATH ear] RECORD_AUDIO granted: the ghosts can hear you"); };
+        cb.PermissionDenied += id => { MicrophonePermissionResolved = true; Debug.Log("[GOLIATH ear] RECORD_AUDIO denied: voice is optional"); };
+        cb.PermissionRequestDismissed += id => { MicrophonePermissionResolved = true; Debug.Log("[GOLIATH ear] RECORD_AUDIO dismissed"); };
         Debug.Log("[GOLIATH ear] RECORD_AUDIO not granted at launch: asking");
         UnityEngine.Android.Permission.RequestUserPermission(UnityEngine.Android.Permission.Microphone, cb);
         float asked = Time.unscaledTime;
@@ -247,6 +252,7 @@ public class GhostArgue : MonoBehaviour
             if (UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Microphone))
             {
                 micAllowed = true;
+                MicrophonePermissionResolved = true;
                 Debug.Log($"[GOLIATH ear] RECORD_AUDIO granted {Time.unscaledTime - asked:F0} s after asking (polled): the ghosts can hear you");
             }
         }

@@ -51,6 +51,53 @@ public class ScanOffer : MonoBehaviour
     float setupDwell;
     bool setupRelease;
     int speakerVolume = -1;
+    bool settingsPrompted, soundTestPlayed, appAudioReady;
+    float settingsDue = -1f;
+
+    void AutomaticAudioPrompt(bool micAllowed, float now)
+    {
+        if (!appAudioReady) {
+            appAudioReady = true;
+            if (GoliathAudio.Master <= 0.001f) GoliathAudio.SetMaster(1f, "startup sound enabled");
+            if (GoliathAudio.Voices <= 0.001f) GoliathAudio.SetVoices(0.7f, "startup voices enabled");
+            GoliathAudio.Save();
+        }
+        var ear = GetComponent<GhostArgue>();
+        // Let the native permission dialog finish before opening any other system UI.
+        if (ear != null && !ear.MicrophonePermissionResolved) return;
+        bool needsSettings = !micAllowed || systemMicMuted || speakerVolume == 0;
+        if (!needsSettings) {
+            settingsDue = -1f;
+            if (!soundTestPlayed) {
+                soundTestPlayed = true;
+                setupVoice.clip = Resources.Load<AudioClip>("Narration/intro_01");
+                setupVoice.volume = 1f;
+                setupVoice.Play();
+            }
+            return;
+        }
+        if (settingsPrompted) return;
+        if (settingsDue < 0f) settingsDue = now + 2.5f;
+        if (now < settingsDue) return;
+        settingsPrompted = true; // Once per launch: cancelling must never create a settings loop.
+#if UNITY_ANDROID && !UNITY_EDITOR
+        try {
+            using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+            using (var activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
+            using (var intent = new AndroidJavaObject("android.content.Intent", "android.intent.action.VIEW"))
+            using (var uriClass = new AndroidJavaClass("android.net.Uri"))
+            using (var uri = uriClass.CallStatic<AndroidJavaObject>("parse", "systemux://settings")) {
+                using (intent.Call<AndroidJavaObject>("setClassName", "com.oculus.vrshell", "com.oculus.vrshell.MainActivity")) { }
+                using (intent.Call<AndroidJavaObject>("setData", uri)) { }
+                using (intent.Call<AndroidJavaObject>("putExtra", "uri", micAllowed ? "" : "/applications?package=" + Application.identifier)) { }
+                activity.Call("startActivity", intent);
+            }
+            Debug.Log("[GOLIATH setup] detected audio issue: opened Quest settings automatically");
+        } catch (System.Exception e) { Debug.LogWarning("[GOLIATH setup] settings could not open: " + e.Message); }
+#endif
+    }
+
+    void OnApplicationFocus(bool focused) { if (focused) nextMicCheck = 0f; }
 
     void Startup(float now)
     {
@@ -62,16 +109,18 @@ public class ScanOffer : MonoBehaviour
             setupRoot.position = head.position;
             setupRoot.rotation = Quaternion.Euler(0f, head.eulerAngles.y, 0f);
             setupStatus = juice.MakeText("HUD Setup Instructions", setupRoot, Color.white, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
-            setupStatus.transform.localPosition = new Vector3(0f, 0.02f, 0.65f);
-            setupStatus.rectTransform.sizeDelta = new Vector2(0.8f, 0.28f);
-            setupStatus.fontSize = 0.024f;
+            setupStatus.transform.localPosition = new Vector3(0f, 0.08f, 0.65f);
+            setupStatus.rectTransform.sizeDelta = new Vector2(0.9f, 0.40f);
+            setupStatus.enableAutoSizing = false;
+            setupStatus.fontSize = juice.FontSizeFor(30f, 0.65f);
             setupStatus.textWrappingMode = TextWrappingModes.Normal;
-            string[] labels = { "SCAN SPACE", "TURN ON / TEST AUDIO", "CONTINUE" };
+            string[] labels = { "SCAN SPACE", "CONTINUE" };
             for (int i = 0; i < labels.Length; i++) {
                 var button = juice.MakeText("HUD Setup " + labels[i], setupRoot, new Color(0.9f, 1f, 0.94f), TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
-                button.transform.localPosition = new Vector3((i - 1) * 0.25f, -0.19f, 0.5f);
-                button.rectTransform.sizeDelta = new Vector2(0.23f, 0.10f);
-                button.fontSize = 0.022f;
+                button.transform.localPosition = new Vector3((i - 0.5f) * 0.38f, -0.23f, 0.5f);
+                button.rectTransform.sizeDelta = new Vector2(0.35f, 0.12f);
+                button.enableAutoSizing = false;
+                button.fontSize = juice.FontSizeFor(28f, 0.5f);
                 button.textWrappingMode = TextWrappingModes.Normal;
                 button.text = labels[i];
                 setupButtons.Add(button);
@@ -88,11 +137,17 @@ public class ScanOffer : MonoBehaviour
 #if UNITY_ANDROID && !UNITY_EDITOR
         micAllowed = UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Microphone);
 #endif
-        string mic = systemMicMuted ? "Microphone muted: turn it on in Quest Quick Settings."
-            : !micAllowed ? "Allow microphone access to talk to the ghosts." : "Microphone ready: speak to a ghost while holding it.";
-        setupStatus.text = "BEFORE YOU PLAY\nScan your space, then test the sound.\n" + mic
-            + (speakerVolume == 0 ? "\nHeadset sound is off. Press its volume-up button." : "\nUse the headset volume buttons for a comfortable level.")
-            + "\n<size=80%>Scan is optional. Touch and hold a choice briefly.</size>";
+        bool voiceUnavailable = systemMicMuted || !micAllowed;
+        string mic = systemMicMuted
+            ? "<color=#FFD080>MICROPHONE IS OFF</color>\nQuest settings will open. Unmute the microphone,\nthen return here so ghosts can hear you."
+            : !micAllowed ? "<color=#FFD080>MICROPHONE ACCESS NEEDED</color>\nAllow microphone access in the Quest prompt."
+            : "MICROPHONE READY\nHold a ghost and speak to it.";
+        setupStatus.text = mic + (speakerVolume == 0
+            ? "\n<color=#FFD080>SOUND IS OFF</color> — press the headset volume-up button."
+            : "\nSound is checked automatically.")
+            + "\nSCAN SPACE maps your room (optional).";
+        setupButtons[1].text = voiceUnavailable ? "PLAY WITHOUT VOICE" : "CONTINUE";
+        AutomaticAudioPrompt(micAllowed, now);
         if (setupHands == null || setupHands.Length == 0) setupHands = FindObjectsByType<OVRSkeleton>(FindObjectsSortMode.None);
         int hit = -1;
         foreach (var hand in setupHands) {
@@ -101,7 +156,7 @@ public class ScanOffer : MonoBehaviour
             if (tip == null) continue;
             for (int i = 0; i < setupButtons.Count; i++) {
                 Vector3 p = setupButtons[i].transform.InverseTransformPoint(tip.position);
-                if (Mathf.Abs(p.x) < 0.115f && Mathf.Abs(p.y) < 0.05f && Mathf.Abs(p.z) < 0.035f) hit = i;
+                if (Mathf.Abs(p.x) < 0.175f && Mathf.Abs(p.y) < 0.06f && Mathf.Abs(p.z) < 0.035f) hit = i;
             }
         }
         for (int i = 0; i < setupButtons.Count; i++) setupButtons[i].color = hit == i ? new Color(1f, 0.8f, 0.25f) : Color.white;
@@ -112,18 +167,6 @@ public class ScanOffer : MonoBehaviour
         if (setupDwell < 0.4f) return;
         setupRelease = true;
         if (hit == 0) room.RequestScan("startup scan choice");
-        else if (hit == 1) {
-            GoliathAudio.SetMaster(1f, "startup audio enabled");
-            GoliathAudio.SetVoices(0.7f, "startup audio enabled");
-            if (GoliathAudio.Music <= 0.001f) GoliathAudio.SetMusic(0.6f, "startup audio enabled");
-            GoliathAudio.Save();
-#if UNITY_ANDROID && !UNITY_EDITOR
-            if (!micAllowed) UnityEngine.Android.Permission.RequestUserPermission(UnityEngine.Android.Permission.Microphone);
-#endif
-            setupVoice.clip = Resources.Load<AudioClip>("Narration/intro_01");
-            setupVoice.volume = 1f;
-            setupVoice.Play();
-        }
         else {
             setupVoice.Stop();
             setupRoot.gameObject.SetActive(false);
@@ -241,7 +284,7 @@ public class ScanOffer : MonoBehaviour
         }
         CheckMicrophone(now);
         if (systemMicMuted) {
-            text.text = "MICROPHONE MUTED\nEnable the Quest microphone to talk to ghosts.\nPinch the cog to scan your room.";
+            text.text = "MICROPHONE OFF\nOpen Quest settings and unmute your microphone so ghosts can hear you.";
             Place(false);
             shownAt = now; foldedAt = now;
             return;
