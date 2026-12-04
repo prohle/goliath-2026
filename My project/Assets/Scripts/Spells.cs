@@ -482,16 +482,16 @@ public class Spells : MonoBehaviour
             Cancel(h, "the hand grabbed a ghost", now);
             return;
         }
-        Vector3 pk = Peak(h, 0.2f);
+        Vector3 pk = h.Left ? VelOver(h, 0.10f) : Peak(h, 0.2f);
         float ps = pk.magnitude;
         bool closed = p.Spread < closedM;
         // brief 55: ONE release rule for both hands (the galaxy is the tornado's mirror, not its own case). The left
         // galaxy used to need a closing fling only, so the founder's open-handed throw tilted the palm and cancelled.
         // Released by: the open-palm push outward, the closing fling, or a hard swing in any direction (aim = throw).
         Vector3 outward = Outward(p.Palm, eye);
-        string rule = open && Vector3.Dot(pk, outward) >= pushMps ? "open-palm push"
-                    : closed && ps >= throwMps ? "closing fling"
-                    : ps >= swingMps && Vector3.Dot(pk / ps, Flat(factory.HeadForwardWorld).normalized) > -0.5f ? "hard swing" : null; // the rear 120 deg is the wind-up
+        string rule = open && Vector3.Dot(pk, outward) >= (h.Left ? 0.45f : pushMps) ? "open-palm push"
+                    : closed && ps >= (h.Left ? 0.65f : throwMps) ? "closing fling"
+                    : ps >= (h.Left ? 0.9f : swingMps) && Vector3.Dot(pk / ps, Flat(factory.HeadForwardWorld).normalized) > -0.5f ? "hard swing" : null; // the rear 120 deg is the wind-up
         if (rule != null)
         {
             Release(h, pk, outward, rule, now);
@@ -792,7 +792,7 @@ public class Spells : MonoBehaviour
             if (galaxy && ghost.Smug) ghost.CrackSmug(tag);
             damageTargets.Add(ghost);
         }
-        game.DamageKills(damageTargets, galaxy ? 2 : 1, tag);
+        game.DamageKills(damageTargets, 2, tag);
         int killed = 0;
         foreach (Ghost ghost in damageTargets)
         {
@@ -857,9 +857,10 @@ public class Spells : MonoBehaviour
 
     void ThrowGalaxy(SpellHand h, Vector3 peak, float now)
     {
-        float sp = Mathf.Clamp(peak.magnitude, 3.5f, 7f);
-        gVel = peak.normalized * sp;
-        gPos = h.Pose.Palm + h.Axis * 0.17f;
+        float sp = Mathf.Clamp(peak.magnitude, 0.45f, 5f);
+        Vector3 aim = peak.sqrMagnitude > 0.001f ? peak.normalized : Outward(h.Pose.Palm, factory.HeadWorld);
+        gVel = aim * sp;
+        gPos = h.Pose.Palm + aim * 0.05f;
         gNormal = h.Axis;
         LastGalaxyDir = gVel.normalized;
         gAge = 0f;
@@ -870,7 +871,10 @@ public class Spells : MonoBehaviour
         h.ArmT = 0f;
         galaxyReadyAt = now + galaxyCooldownS;
         Debug.Log($"[GOLIATH galaxy] t={now:F2}: LAUNCH (thrown, hand peak {peak.magnitude:F1} m/s -> {sp:F1}) toward {gVel.normalized.ToString("F2")} from {gPos.ToString("F2")}{(h.Synthetic ? " [soak hand]" : "")}; cooldown {galaxyCooldownS:F0} s");
-        if (factory.Voices != null) factory.Voices.Play(Sfx.Whoosh, gPos, 1f, 1.2f);
+        if (factory.Voices != null) {
+            factory.Voices.Play(Sfx.Whoosh, gPos, 0.85f, 1.2f);
+            factory.Voices.Play(Sfx.Chime, gPos, 0.7f, 1.35f);
+        }
     }
 
     void FlyGalaxy(float now, float dt, Vector3 right, Vector3 up)
@@ -893,14 +897,23 @@ public class Spells : MonoBehaviour
             at.y = factory.FloorY + 0.03f;
             why = "the floor";
         }
-        if (why == null && gAge > 0.08f) // brief 55: it clears the palm first (a ghost by the hand never blooms it there)
+        if (why == null) // brief 55: it clears the palm first (a ghost by the hand never blooms it there)
         {
             IReadOnlyList<Ghost> live = factory.Live;
             for (int i = 0; i < live.Count; i++)
             {
                 Ghost g = live[i];
                 if (g == null || !g.Alive || g.Held) continue;
-                if (g.DistanceTo(at) <= 0.1f) {
+                bool contact = false;
+                int samples = Mathf.Clamp(Mathf.CeilToInt(d / 0.04f), 1, 12);
+                for (int sample = 0; sample <= samples; sample++) {
+                    Vector3 probe = Vector3.Lerp(gPos, at, (float)sample / samples);
+                    if (g.DistanceTo(probe) > 0.1f) continue;
+                    at = probe;
+                    contact = true;
+                    break;
+                }
+                if (contact) {
                     batch.Clear(); batch.Add(g);
                     gKills += KillBatch("galaxy", batch, true, 0.3f);
                     why = "ghost " + g.name; break;

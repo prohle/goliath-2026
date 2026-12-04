@@ -674,6 +674,8 @@ public class GhostVoices : MonoBehaviour
         best.clip = c;
         best.pitch = pitch;
         best.volume = Mathf.Clamp01(volume * master * 1.4f);
+        // Keep attack cues directional without making distant impacts disappear.
+        best.spatialBlend = 0.35f;
         best.minDistance = s == Sfx.Chime ? 1.2f : s == Sfx.Tear ? 4f : 1f; // brief 44: the tear carries across the room
         best.Play();
     }
