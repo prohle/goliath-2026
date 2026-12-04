@@ -1,87 +1,71 @@
 # GOLIATH
 
-> Your room is under siege by the ghost army of the dead — and you are the giant. Flick.
+**You are the giant. The ghosts have picked the wrong room.**
 
-Kiroween 2026 entry, category **Frankenstein**. Built with Kiro.
+A hands-first ghost battle for **Meta Quest 3**, with a virtual cathedral and mixed-reality play in your own room. Grab, flick, crush, cast a tornado, or throw a galaxy. Hold a ghost and speak to it: an on-device speech pipeline can turn your words into a spoken reply.
 
-You stand in your real room (Quest 3 passthrough). Endless ghost armies crawl out of your walls and
-march on you. You kill them with a flick of your finger. The flick is your real index finger, tracked.
+**Kiroween 2026 · Frankenstein category · Built with Kiro**
 
-## The chimera
+- [Download the submitted Quest APK](https://github.com/prohle/goliath-2026/releases/tag/kiroween-2026)
+- [Judge setup and five-minute test](docs/JUDGE_GUIDE.md)
+- [Kiro evidence and development history](docs/KIRO_EVIDENCE.md)
+- [Third-party software, models, and attribution](THIRD_PARTY_NOTICES.md)
 
-The category is the build story, and the build story is true:
+## Play
 
-- **haiku** wrote the ghosts' souls — the 100-creature bestiary's grumbles (155 lines of argument)
-  and the first registry;
-- **Opus 5.5** designed each of the 100 creatures individually — appearance, colours, movement,
-  death — in `design/bestiary.md`, then built their bodies procedurally in headless Blender;
-- **Blender** rendered them and exported 18+ glTF bodies;
-- **Unity 6 + Meta XR SDK 209** runs them on the Quest 3 in mixed reality, hand-tracked;
-- **the browser's own speechSynthesis** taught the lifted ghosts to argue;
-- **WebAudio** is the wind, the whispers and the thud — no audio files anywhere;
-- **Kiro CLI + Crew + IDE** drove the whole build against the spec in `.kiro/`.
+Use tracked hands, without controllers. Fight through the cathedral's encounters or switch to mixed reality and defend your real room. Physical gestures have different purposes: a flick knocks an enemy back, close contact can finish it, and spells reach or control a crowd. Ghosts react to being held and to the player's voice.
 
-## What is in this repository
+The speech system combines **Whisper STT → Qwen2.5 LLM → Kokoro TTS**. The submitted build bundles the models and runs inference locally on the headset. Speech recognition and generation use background workers; speech can start sentence by sentence. Spoken exchanges depend on microphone access, a clear phrase, model readiness, and headset load. Scripted reactions and generated replies are separate systems; not every ghost line is an LLM response. We do not claim a universal response time or a measured constant 90 FPS.
 
-| path | what it is |
+## Install the submitted build
+
+Download `Goliath-Kiroween-2026.apk` from the release above. Enable developer mode and USB debugging on your Quest, accept the computer's debugging prompt, then use Android platform-tools:
+
+```powershell
+adb devices
+adb install -r Goliath-Kiroween-2026.apk
+adb shell am start -n com.intentionalstudio.goliath/com.unity3d.player.UnityPlayerGameActivity
+```
+
+If the activity differs on your device, launch **Goliath** from Library → Unknown Sources. With multiple connected headsets, add `-s YOUR_DEVICE_SERIAL` after `adb`. No Goliath account or cloud API key is required. Allow microphone permission and unmute the Quest microphone for conversation; room scanning is optional for the virtual cathedral. Allow the initial model preparation to finish before testing speech.
+
+## Build from source
+
+The active project is **`My project/`**, using Unity **6000.6.2f1**, Android Build Support, the Android SDK/NDK, and OpenJDK installed through Unity Hub. Package versions are recorded in its `Packages/` directory. Open that project, allow package resolution, and close the editor before a batch build.
+
+From the repository root in PowerShell:
+
+```powershell
+.\unity\fetch-ai.ps1 -Brain 0.5b
+& 'C:\Program Files\Unity\Hub\Editor\6000.6.2f1\Editor\Unity.exe' `
+  -batchmode -quit -buildTarget Android -projectPath "$PWD\My project" `
+  -executeMethod GoliathAssembly.FullPipeline -logFile "$PWD\goliath-batch.log"
+```
+
+The output is `My project/Builds/goliath.apk`. Model downloads and some native dependencies are intentionally excluded from Git; `fetch-ai.ps1` retrieves pinned files and checks their hashes. The submitted APK uses **Qwen2.5 0.5B**, so specify that option rather than the fetch script's older default. Native bridge sources and their build instructions live in `unity/native/`. The committed project contains the game source, authored assets, narration, and assembly tooling; large upstream model files are reproducibly fetched rather than checked in.
+
+The older `unity/build-and-install.ps1` and `unity/deploy.ps1` wrappers contain workstation-specific paths; the commands above avoid those assumptions. Do not replace active scripts with the historical copies under `unity/Assets/`.
+
+## Repository map
+
+| Path | Purpose |
 |---|---|
-| `.kiro/` | the spec-driven build: requirements, design, tasks, steering, the agent |
-| `design/bestiary.md` | 100 individually designed creatures — the visual spec |
-| `data/bestiary.json` | the machine-readable bestiary |
-| `blender/` | the procedural creature builder (runs headless: `blender -b --python`) |
-| `My project/` | the Unity 6 Quest 3 project (URP, Meta XR SDK, glTFast) |
-| `unity/` | the C# game layer (8 scripts), the glTF creature exports, the deploy script |
-| `unity/README-ASSEMBLY.md` | the click-by-click editor assembly recipe |
-| `unity/DEPLOY.md` | the one-command APK-to-Quest procedure |
-| `web/` | the three.js equivalent — the playable web build |
-| `tools/out/ghost-sheet.png` etc. | rendered contact sheets of the creatures |
+| `.kiro/` | Original requirements, design, tasks, steering, custom agent and MCP configuration |
+| `briefs/` | Focused implementation briefs and evolving acceptance criteria |
+| `My project/Assets/Scripts/` | Current Quest gameplay, hand interaction, speech, and presentation |
+| `My project/Assets/Editor/` | Scene assembly, checks, and Android build tooling |
+| `unity/native/` | Native STT, LLM and TTS bridges |
+| `unity/fetch-ai.ps1` | Pinned upstream model and runtime downloads |
+| `blender/`, `design/`, `data/` | Procedural creature tooling, bestiary design and data |
+| `web/` | Early browser prototype, frozen on November 22; not Quest feature parity |
+| `docs/` | Submission evidence and judge instructions |
 
-## Run the web build (no install)
+## Kiro and other development tools
 
-```
-cd web && npm ci && npm run dev     # http://localhost:5173
-```
+Kiro's specifications, steering, CLI workflow and `goliath-builder` agent structured development. The public `.kiro` directory and focused briefs show that process. Later testing, debugging and submission preparation also used Codex; we do not attribute every change exclusively to Kiro. [See the evidence map](docs/KIRO_EVIDENCE.md).
 
-Flick = a fast stroke. Fist = right-click (3 s cooldown). Waves are endless.
+## Project origin and license
 
-## Assemble and run the Quest build
+The first repository commit is **November 21, 2026** (`223e4ed`), within the stated Kiroween creation window. The original project disclosure records that Quest deployment procedures and Meta SDK configuration knowledge were adapted from the entrant's earlier Kiln notes, not its game code or assets. Unity, Meta SDKs, open-source libraries, fonts, pretrained speech/language models and development tools predate this entry and are disclosed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Open `My project/` in Unity 6000.6.2f1 and follow the 11-step fast path at the top of
-`unity/README-ASSEMBLY.md`: wait for the package resolve, dismiss the MCP for Unity window, then
-**GOLIATH → Assemble Everything**, **GOLIATH → Verify**, and **Build And Run** to the Quest 3.
-Reinstall later with `unity/deploy.ps1 -Apk "My project\Builds\goliath.apk"`. Sideloaded builds
-appear on the headset under Library → Unknown Sources; no store upload is needed for testing.
-
-All 100 bestiary creatures spawn, in order. Those whose glb is not in the project yet spawn as their
-archetype's base body. When more glbs land in `unity/Assets/Art/Creatures/`, copy them in from the
-repo root and run **GOLIATH → Assemble Everything** again:
-
-```
-Copy-Item -Force unity\Assets\Art\Creatures\*.glb "My project\Assets\Art\Creatures\"   # PowerShell
-cp unity/Assets/Art/Creatures/*.glb "My project/Assets/Art/Creatures/"                     # Git Bash / WSL
-```
-
-## The rules of the game
-
-- **Three verbs only:** flick (1 damage, a fast stroke), fist (instant kill in a radius, 3 s
-  cooldown), lift (grab a ghost — it dangles and argues; drop it for 1 damage).
-- **100 creatures, no duplicates:** every one is individually designed in the bestiary —
-  appearance, colours, movement, death. The five mini-bosses (Grave Gus, Bone Baron, Banshee Bill,
-  Mummy Moose, Gravy Sheryl) have hp 5.
-- **Gross beats cute.** Blood runs, bones show through, decay moves. Comedy lives in the grumbles.
-
-## Prior work
-
-All GOLIATH work was created during the Kiroween 2026 submission period (from 21 November 2026).
-Nothing pre-existing is reused. The Quest deploy procedure and the Meta XR SDK version pin were
-adapted from the entrant's own notes for a separate, earlier Quest project (Kiln) — procedures and
-configuration knowledge only; no Kiln code, assets or data are in this repository.
-
-## Third-party
-
-Meta XR SDK, MCP for Unity (MIT), glTFast (Apache-2.0), three.js (MIT), esbuild, TypeScript, and
-Unity 6 packages. Full list in `THIRD_PARTY_NOTICES.md`. Blender is used as a build tool.
-
-## Licence
-
-AGPL-3.0. See `LICENSE`.
+Original repository code is **AGPL-3.0**; see [LICENSE](LICENSE). Dependencies retain their own licenses. Historical specs document the starting design and are not a claim that every early requirement matches the final game.
