@@ -77,21 +77,21 @@ public static class PlayFrame
 
     [System.Serializable]
     sealed class SavedEquipment { public Vector3 position; public Vector3 forward; }
-    static bool equipmentReady;
+    static bool equipmentReady, startupRecenterPending;
     static Vector3 equipmentOrigin, equipmentForward;
     public static Vector3 EquipmentForward => equipmentReady ? equipmentForward : Forward;
 
     public static bool TryEquipmentAt(float ahead, float side, float up, out Vector3 point)
     {
         point = default;
-        if (!Valid || StoryMode.Opening) return false;
+        if (!Valid || startupRecenterPending || StoryMode.Opening) return false;
         if (!equipmentReady) {
             var room = Object.FindFirstObjectByType<RoomScene>();
             if (room != null && !room.Resolved) return false;
             equipmentOrigin = At(0f, 0f);
             equipmentForward = Forward;
             if (room != null && room.TryEquipmentRoomReference(out string id, out Pose reference)) {
-                string key = "goliath_equipment_room_v1_" + id;
+                string key = "goliath_equipment_room_v2_" + id;
                 if (PlayerPrefs.HasKey(key)) {
                     try {
                         var saved = JsonUtility.FromJson<SavedEquipment>(PlayerPrefs.GetString(key));
@@ -174,14 +174,18 @@ public static class PlayFrame
 
     sealed class Watch : MonoBehaviour
     {
-        float goodSince = -1f, bootAt, driftSince = -1f;
+        float goodSince = -1f, bootAt, lastRecenterAt = -100f;
         bool hooked, recenterPending, wasOff;
 
         void Start() => bootAt = Time.realtimeSinceStartup;
 
         void OnRecentered()
         {
+            if (equipmentReady) return;
             recenterPending = true;
+            startupRecenterPending = true;
+            lastRecenterAt = Time.realtimeSinceStartup;
+            goodSince = -1f;
             Debug.Log($"[GOLIATH recenter] t={Time.realtimeSinceStartup:F2} s: the OS RECENTERED the tracking space: re-deriving");
         }
 
@@ -197,7 +201,7 @@ public static class PlayFrame
                 OVRManager.display.RecenteredPose += OnRecentered;
                 hooked = true;
             }
-            if (Valid) return;
+            if (Valid && !startupRecenterPending) return;
             var rig = Object.FindFirstObjectByType<OVRCameraRig>();
             Transform head = rig != null ? rig.centerEyeAnchor : Camera.main != null ? Camera.main.transform : null;
             if (head == null) return;
@@ -208,13 +212,14 @@ public static class PlayFrame
             float eyeY = s != null ? s.InverseTransformPoint(head.position).y : head.position.y;
             OVRManager m = OVRManager.instance;
             bool floorLevel = m == null || m.trackingOriginType != OVRManager.TrackingOrigin.EyeLevel;
-            bool good = tracked && present && Application.isFocused && (!floorLevel || eyeY >= MinEyeOverFloorM);
+            bool good = now - lastRecenterAt >= 2f && tracked && present && Application.isFocused && (!floorLevel || eyeY >= MinEyeOverFloorM);
             if (!good) { goodSince = -1f; }
             else if (goodSince < 0f) goodSince = now;
             if (good && now - goodSince >= SettleS)
             {
                 Derive(head, recenterPending ? "an OS recenter" : $"the first trustworthy head pose ({now - bootAt:F1} s after boot)");
                 recenterPending = false;
+                startupRecenterPending = false;
             }
             // Never lock a seated layout from an unworn or untracked headset, even after a long launch.
 
