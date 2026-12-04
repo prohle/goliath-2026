@@ -1,6 +1,8 @@
 # GOLIATH submission checklist
 
-Status: **ACTIVE — not yet submitted**. Deadline: December 4, 2026, 2:00 PM PST / 5:00 PM EST.
+Status: **SUBMITTED**. The entrant completed submission; Devpost's “Project submitted!” confirmation was verified on December 4, 2026, at 4:01 PM EST, before the 5:00 PM EST / 2:00 PM PST deadline.
+
+Public entry: https://devpost.com/software/goliath-vcap4m
 
 ## Eligibility and authorship
 
@@ -26,13 +28,15 @@ Status: **ACTIVE — not yet submitted**. Deadline: December 4, 2026, 2:00 PM PS
 
 - [x] Revised non-repeating video exported and visually/audio checked: 177.53 seconds, 40 unique shots, all 100 designs, no reused intervals, real question/reply preserved. Full decode passes; integrated audio -16.1 LUFS, true peak -1.9 dBFS.
 - [ ] Revised video published publicly at https://youtu.be/72pekxaWqvA with English subtitles. YouTube processing/checks complete, public oEmbed and Devpost embed verified; public playback check pending.
-- [ ] Devpost description includes 100-ghost collection, game goal, Kiro evidence and on-device STT/LLM/TTS, with accurate limitations.
-- [ ] Correct APK, repository, judge guide, video and category saved on Devpost.
-- [ ] Bonus selections supported by actual eligibility/evidence.
-- [ ] Representative has reviewed required final attestations.
+- [x] Devpost description includes 100-ghost collection, game goal, Kiro evidence and on-device STT/LLM/TTS, with accurate limitations. Verified on the submitted public page.
+- [x] Correct APK, repository, judge guide, video and Frankenstein category saved on Devpost.
+- [x] Bonus selections supported by entrant-provided eligibility: Best Ghost of Kiroween Past selected after the entrant answered Yes to 2025 registration; organizer verification remains authoritative. No unsupported student/startup/Crew claims.
+- [x] Representative completed the final submission personally; successful submission independently verified in Devpost.
 
 ## After submission
 
-Record the final submission receipt here after Devpost confirms submission. Freeze the submitted repository, video and linked materials by December 4, 2026, 5:00 PM EST; continue later development in a separate copy.
+Devpost displayed “Project submitted!” and listed GOLIATH under Kiroween 2026 in Submission history, with the revised video https://youtu.be/72pekxaWqvA. The local receipt is saved at `C:\QuestDrop\GoliathSubmission\FINAL\Submission-Receipt.txt`. No code or APK changed during receipt recording. The additional live public-playback check above was not completed; the public video availability and embed were verified, and the local export passed full playback/decode review before upload.
+
+Freeze the submitted repository, video and linked materials by December 4, 2026, 5:00 PM EST; continue later development in a separate copy.
 
 Do not mark unresolved items complete merely to permit submission. Each pending item names either a final verification or representative input needed before the deadline.

@@ -6,6 +6,8 @@ A hands-first ghost battle for **Meta Quest 3**, with a virtual cathedral and mi
 
 **Kiroween 2026 · Frankenstein category · Built with Kiro**
 
+[Submitted to Kiroween on December 4, 2026](https://devpost.com/software/goliath-vcap4m).
+
 - [Watch the 2:57 public demo](https://youtu.be/72pekxaWqvA) — actual Quest play, all 100 designs, an uncut conversation and Kiro evidence.
 - [Download the submitted Quest APK](https://github.com/prohle/goliath-2026/releases/tag/kiroween-2026-final)
 - [Judge setup and five-minute test](docs/JUDGE_GUIDE.md)
