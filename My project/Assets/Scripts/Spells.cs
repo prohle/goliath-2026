@@ -401,7 +401,7 @@ public class Spells : MonoBehaviour
         }
         tornadoCloud.Begin();
         galaxyCloud.Begin();
-        if (GameManager.Paused) return;
+        if (GameManager.Paused || StoryMode.Opening) return; // No combat gestures during setup or the opening.
         Transform cam = factory.HeadTransform != null ? factory.HeadTransform : Camera.main != null ? Camera.main.transform : null;
         Vector3 right = cam != null ? cam.right : Vector3.right;
         Vector3 up = cam != null ? cam.up : Vector3.up;

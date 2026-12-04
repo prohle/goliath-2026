@@ -53,6 +53,7 @@ public class ScanOffer : MonoBehaviour
     int speakerVolume = -1;
     bool settingsPrompted, soundTestPlayed, appAudioReady;
     float settingsDue = -1f;
+    float setupReadySeconds;
 
     void AutomaticAudioPrompt(bool micAllowed, float now)
     {
@@ -108,6 +109,7 @@ public class ScanOffer : MonoBehaviour
             setupRoot.SetParent(transform, false);
             setupRoot.position = head.position;
             setupRoot.rotation = Quaternion.Euler(0f, head.eulerAngles.y, 0f);
+            Debug.Log("[GOLIATH setup] startup panel placed using tracked eye " + head.name);
             setupStatus = juice.MakeText("HUD Setup Instructions", setupRoot, Color.white, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f));
             setupStatus.transform.localPosition = new Vector3(0f, 0.08f, 0.65f);
             setupStatus.rectTransform.sizeDelta = new Vector2(0.9f, 0.40f);
@@ -131,7 +133,7 @@ public class ScanOffer : MonoBehaviour
             setupVoice.priority = 0;
         }
         setupRoot.gameObject.SetActive(!room.Scanning);
-        if (room.Scanning || GameManager.Paused) { setupDwell = 0f; return; }
+        if (room.Scanning || GameManager.Paused) { setupReadySeconds = 0f; setupDwell = 0f; return; }
         CheckMicrophone(now);
         bool micAllowed = true;
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -148,6 +150,12 @@ public class ScanOffer : MonoBehaviour
             + "\nSCAN SPACE maps your room (optional).";
         setupButtons[1].text = voiceUnavailable ? "PLAY WITHOUT VOICE" : "CONTINUE";
         AutomaticAudioPrompt(micAllowed, now);
+        var ear = GetComponent<GhostArgue>();
+        bool ready = !voiceUnavailable && speakerVolume != 0
+            && (ear == null || ear.MicrophonePermissionResolved) && Application.isFocused;
+        setupReadySeconds = ready ? setupReadySeconds + Mathf.Min(Time.unscaledDeltaTime, 0.1f) : 0f;
+        if (ready) setupStatus.text += "\nStarting in " + Mathf.CeilToInt(Mathf.Max(0f, 6f - setupReadySeconds)) + " seconds...";
+        if (setupReadySeconds >= 6f) { CompleteSetup(now, "audio ready; continuing automatically"); return; }
         if (setupHands == null || setupHands.Length == 0) setupHands = FindObjectsByType<OVRSkeleton>(FindObjectsSortMode.None);
         int hit = -1;
         foreach (var hand in setupHands) {
@@ -167,13 +175,16 @@ public class ScanOffer : MonoBehaviour
         if (setupDwell < 0.4f) return;
         setupRelease = true;
         if (hit == 0) room.RequestScan("startup scan choice");
-        else {
-            setupVoice.Stop();
-            setupRoot.gameObject.SetActive(false);
-            SetupComplete = true;
-            shownAt = now;
-            Debug.Log("[GOLIATH setup] player continued after room/audio prompt");
-        }
+        else CompleteSetup(now, "player continued");
+    }
+
+    void CompleteSetup(float now, string reason)
+    {
+        if (setupVoice != null) setupVoice.Stop();
+        if (setupRoot != null) setupRoot.gameObject.SetActive(false);
+        SetupComplete = true;
+        shownAt = now;
+        Debug.Log("[GOLIATH setup] completed: " + reason);
     }
 
     void Awake()
@@ -197,7 +208,10 @@ public class ScanOffer : MonoBehaviour
     {
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         float now = Time.unscaledTime;
-        if (head == null && Camera.main != null) head = Camera.main.transform;
+        if (head == null) head = factory != null && factory.HeadTransform != null
+            ? factory.HeadTransform : Camera.main != null ? Camera.main.transform : null;
+        if (room == null) room = GetComponent<RoomScene>();
+        if (juice == null) juice = GetComponent<KillJuice>();
         if (head != null && text == null && juice != null) Build();
         if (head != null && juice != null && room != null && StoryMode.BootIntro && !SetupComplete) {
             Startup(now);
